@@ -90,6 +90,7 @@ pub enum Message {
     CopyError(String),
     DismissError,
     WindowResized(Size),
+    NoOp,
 }
 
 /// 内蔵簡易 Merge ビューアを起動します（`docs/ui.md` 7.2節準拠）。
@@ -545,6 +546,7 @@ impl MergeViewApp {
                 self.window_width = size.width;
                 Task::none()
             }
+            Message::NoOp => Task::none(),
         }
     }
 
@@ -895,91 +897,45 @@ impl MergeViewApp {
     }
     fn render_modal(&self) -> Option<Element<'_, Message>> {
         if self.confirm_zdiff3 {
-            let modal = container(
-                container(
-                    column![
-                        text("Reload with Base (zdiff3)").size(15),
-                        text(tr(self.lang, TextKey::ReloadZdiff3Confirm)).size(13),
-                        row![
-                            space::horizontal(),
-                            button(text("Reload").size(13))
-                                .padding([6, 12])
-                                .on_press(Message::ConfirmZdiff3(true)),
-                            button(text(tr(self.lang, TextKey::CancelButton)).size(13))
-                                .padding([6, 12])
-                                .on_press(Message::ConfirmZdiff3(false)),
-                        ]
-                        .spacing(8),
-                    ]
-                    .spacing(12),
-                )
-                .padding(16)
-                .width(440)
-                .style(|theme| container::Style {
-                    background: Some(Background::Color(crate::theme::ColorKey::SurfaceCardBg.from_iced(theme))),
-                    border: Border {
-                        width: 1.0,
-                        color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
-                        radius: 6.0.into(),
-                    },
-                    ..Default::default()
-                }),
-            )
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
-                ..Default::default()
-            });
-            return Some(modal.into());
+            return Some(crate::views::message_modal(
+                crate::views::ModalSeverity::Info,
+                "Reload with Base (zdiff3)",
+                text(tr(self.lang, TextKey::ReloadZdiff3Confirm)).size(13),
+                440.0,
+                None,
+                vec![
+                    button(text("Reload").size(13))
+                        .padding([6, 12])
+                        .on_press(Message::ConfirmZdiff3(true))
+                        .into(),
+                    button(text(tr(self.lang, TextKey::CancelButton)).size(13))
+                        .padding([6, 12])
+                        .on_press(Message::ConfirmZdiff3(false))
+                        .into(),
+                ],
+                Message::NoOp,
+            ));
         }
 
         if let Some(err) = &self.action_error {
             let err_clone = err.clone();
-            let modal = container(
-                container(
-                    column![
-                        text("Operation Failed").size(15),
-                        scrollable(text(err.replace('\t', "    ")).size(13).color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextError)))
-                            .height(100),
-                        row![
-                            space::horizontal(),
-                            crate::views::copy_icon_button(
-                                tr(self.lang, TextKey::CopyButton),
-                                Message::CopyError(err_clone),
-                            ),
-                            button(text(tr(self.lang, TextKey::CloseButton)).size(13))
-                                .padding([6, 12])
-                                .on_press(Message::DismissError),
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
-                    ]
-                    .spacing(12),
-                )
-                .padding(16)
-                .width(460)
-                .style(|theme| container::Style {
-                    background: Some(Background::Color(crate::theme::ColorKey::SurfaceCardBg.from_iced(theme))),
-                    border: Border {
-                        width: 1.0,
-                        color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
-                        radius: 6.0.into(),
-                    },
-                    ..Default::default()
+            return Some(crate::views::message_modal(
+                crate::views::ModalSeverity::Error,
+                "Operation Failed",
+                scrollable(text(err.replace('\t', "    ")).size(13)).height(100),
+                460.0,
+                Some(crate::views::ModalCopy {
+                    tooltip_label: tr(self.lang, TextKey::CopyButton),
+                    on_press: Message::CopyError(err_clone),
                 }),
-            )
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
-                ..Default::default()
-            });
-            return Some(modal.into());
+                vec![
+                    button(text(tr(self.lang, TextKey::CloseButton)).size(13))
+                        .padding([6, 12])
+                        .on_press(Message::DismissError)
+                        .into(),
+                ],
+                Message::NoOp,
+            ));
         }
 
         None

@@ -2157,36 +2157,12 @@ impl LogsViewApp {
         };
 
         let body: Element<'_, Message> = if self.is_loading_logs {
-            let loading_overlay = mouse_area(
-                container(
-                    container(text("Loading commits...").size(13))
-                        .padding([8, 16])
-                        .style(|theme| container::Style {
-                            background: Some(Background::Color(
-                                crate::theme::ColorKey::SurfaceCardBg.from_iced(theme),
-                            )),
-                            border: Border {
-                                color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
-                                width: 1.0,
-                                radius: 4.0.into(),
-                            },
-                            ..Default::default()
-                        }),
-                )
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill)
-                .style(|theme| container::Style {
-                    background: Some(Background::Color(
-                        crate::theme::ColorKey::OverlayBackdrop.from_iced(theme),
-                    )),
-                    ..Default::default()
-                }),
-            )
-            .on_press(Message::Noop)
-            .on_right_press(Message::Noop)
-            .on_scroll(|_| Message::Noop);
+            let loading_overlay = crate::views::modal_backdrop(
+                container(text("Loading commits...").size(13))
+                    .padding([8, 16])
+                    .style(crate::views::card_container_style),
+                Message::Noop,
+            );
 
             stack![base, loading_overlay]
                 .width(Length::Fill)
@@ -3222,54 +3198,23 @@ impl LogsViewApp {
 
     /// 通知・エラーメッセージ表示用のモーダルダイアログ（コピーボタン・OKボタン付き）を構築します。
     fn view_notice_dialog<'a>(&self, msg: &'a str) -> Element<'a, Message> {
-        let card = container(
-            column![
-                text("Notice").size(16),
-                scrollable(text(msg).size(13)).height(Length::Shrink),
-                row![
-                    space::horizontal(),
-                    crate::views::copy_icon_button(
-                        tr(self.lang, TextKey::CopyButton),
-                        Message::CopyNotice,
-                    ),
-                    button(text("OK").size(13))
-                        .padding([6, 16])
-                        .on_press(Message::CloseNotice),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            ]
-            .spacing(12)
-            .width(420),
+        crate::views::message_modal(
+            crate::views::ModalSeverity::Warning,
+            "Notice",
+            scrollable(text(msg).size(13)).height(Length::Shrink),
+            420.0,
+            Some(crate::views::ModalCopy {
+                tooltip_label: tr(self.lang, TextKey::CopyButton),
+                on_press: Message::CopyNotice,
+            }),
+            vec![
+                button(text("OK").size(13))
+                    .padding([6, 16])
+                    .on_press(Message::CloseNotice)
+                    .into(),
+            ],
+            Message::Noop,
         )
-        .padding(16)
-        .style(|theme| container::Style {
-            background: Some(Background::Color(crate::theme::ColorKey::SurfaceCardBg.from_iced(theme))),
-            border: Border {
-                color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
-                width: 1.0,
-                radius: 6.0.into(),
-            },
-            ..Default::default()
-        });
-
-        mouse_area(
-            container(card)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill)
-                .style(|theme| container::Style {
-                    background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
-                    ..Default::default()
-                }),
-        )
-        .on_press(Message::Noop)
-        .on_right_press(Message::Noop)
-        .on_middle_press(Message::Noop)
-        .on_scroll(|_| Message::Noop)
-        .on_move(|_| Message::Noop)
-        .into()
     }
 }
 

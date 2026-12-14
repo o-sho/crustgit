@@ -27,7 +27,7 @@ pub const EMPTY_TREE_HASH: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// 作業ツリー上のファイルを直接読み込むための特別リビジョン識別子。
 pub const WORKING_TREE_REV: &str = "WORKING_TREE";
 
-use iced::widget::{button, container, row, text, tooltip, Container};
+use iced::widget::{button, column, container, mouse_area, row, space, text, tooltip, Container, Row};
 use crate::theme::ColorKey;
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
@@ -193,7 +193,6 @@ pub fn splitter_handle_style(theme: &iced::Theme) -> container::Style {
 }
 
 /// アイコンフォント（`CONTENT_COPY`）のみのクリップボードコピーボタン（ツールチップ付き）を生成します。
-#[allow(dead_code)]
 pub fn copy_icon_button<'a, Message: Clone + 'a>(
     tooltip_label: &'a str,
     on_press: Message,
@@ -215,6 +214,89 @@ pub fn copy_icon_button<'a, Message: Clone + 'a>(
         tooltip::Position::Top,
     )
     .into()
+}
+
+/// メッセージモーダルの重要度レベル。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModalSeverity {
+    /// 通常情報（タイトル色: `TextPrimary`、コピーボタン非表示）。
+    Info,
+    /// 警告（タイトル色: `TextWarning`）。
+    Warning,
+    /// エラー（タイトル色: `TextError`）。
+    Error,
+}
+
+/// モーダルフッター左端に配置するコピーボタンの設定。
+pub struct ModalCopy<'a, Message> {
+    pub tooltip_label: &'a str,
+    pub on_press: Message,
+}
+
+/// モーダルコンテンツを半透明オーバーレイで中央配置し、背面へのクリック・右クリック・中クリック・スクロール貫通を遮断します。
+pub fn modal_backdrop<'a, Message: Clone + 'a>(
+    content: impl Into<Element<'a, Message>>,
+    noop: Message,
+) -> Element<'a, Message> {
+    let scroll_noop = noop.clone();
+    mouse_area(
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .style(overlay_backdrop_style),
+    )
+    .on_press(noop.clone())
+    .on_right_press(noop.clone())
+    .on_middle_press(noop)
+    .on_scroll(move |_| scroll_noop.clone())
+    .into()
+}
+
+/// 共通スタイル（タイトル色・コピーボタン・右寄せアクション行・背面イベント遮断）を備えたメッセージモーダルを構築します。
+pub fn message_modal<'a, Message: Clone + 'a>(
+    severity: ModalSeverity,
+    title: impl Into<String>,
+    body: impl Into<Element<'a, Message>>,
+    width: f32,
+    copy: Option<ModalCopy<'a, Message>>,
+    actions: Vec<Element<'a, Message>>,
+    noop: Message,
+) -> Element<'a, Message> {
+    let title_color_key = match severity {
+        ModalSeverity::Info => ColorKey::TextPrimary,
+        ModalSeverity::Warning => ColorKey::TextWarning,
+        ModalSeverity::Error => ColorKey::TextError,
+    };
+    let title_widget = text(title.into()).size(16).style(move |theme| text::Style {
+        color: Some(title_color_key.from_iced(theme)),
+    });
+
+    let mut footer = Row::new().spacing(8).align_y(Alignment::Center);
+    if severity != ModalSeverity::Info {
+        if let Some(cp) = copy {
+            footer = footer.push(copy_icon_button(cp.tooltip_label, cp.on_press));
+        }
+    }
+    footer = footer.push(space::horizontal());
+    if !actions.is_empty() {
+        footer = footer.push(
+            Row::with_children(actions)
+                .spacing(8)
+                .align_y(Alignment::Center),
+        );
+    }
+
+    let card = container(
+        column![title_widget, body.into(), footer]
+            .spacing(12)
+            .width(width),
+    )
+    .padding(16)
+    .style(card_container_style);
+
+    modal_backdrop(card, noop)
 }
 
 /// フラットボタンの共通スタイルを返します。

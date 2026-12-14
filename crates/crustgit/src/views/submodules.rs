@@ -139,6 +139,8 @@ pub enum Message {
     CloseErrorDialog,
     /// Close ボタン押下によるウィンドウ終了。
     CloseWindow,
+    /// モーダル背面イベント吸収用の何もしないメッセージ。
+    NoOp,
 }
 
 /// Submodules 管理画面ビュー構造体。
@@ -434,6 +436,7 @@ impl SubmodulesView {
             Message::CloseWindow => {
                 return iced::window::latest().and_then(iced::window::close);
             }
+            Message::NoOp => {}
         }
         Task::none()
     }
@@ -763,49 +766,23 @@ impl SubmodulesView {
 
         // 4-b. エラーダイアログオーバーレイ（読み込み失敗時等）
         if let Some(err_msg) = &self.error_dialog {
-            let dialog = container(
-                column![
-                    text("Operation Failed").size(16),
-                    scrollable(text(err_msg.replace('\t', "    ")).size(13)).height(Length::Fixed(120.0)),
-                    row![
-                        space::horizontal(),
-                        crate::views::copy_icon_button(
-                            tr(self.lang, TextKey::CopyButton),
-                            Message::CopyError,
-                        ),
-                        button(text(tr(self.lang, TextKey::CloseButton)).size(13))
-                            .padding([5, 12])
-                            .on_press(Message::CloseErrorDialog),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                ]
-                .spacing(12),
-            )
-            .width(Length::Fixed(460.0))
-            .padding(16)
-            .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::SurfaceCardBg.from_iced(theme))),
-                border: Border {
-                    color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
-                    width: 1.0,
-                    radius: 8.0.into(),
-                },
-                ..Default::default()
-            });
-
-            layers.push(
-                container(dialog)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill)
-                    .style(|theme| container::Style {
-                        background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
-                        ..Default::default()
-                    })
-                    .into(),
-            );
+            layers.push(crate::views::message_modal(
+                crate::views::ModalSeverity::Error,
+                "Operation Failed",
+                scrollable(text(err_msg.replace('\t', "    ")).size(13)).height(Length::Fixed(120.0)),
+                460.0,
+                Some(crate::views::ModalCopy {
+                    tooltip_label: tr(self.lang, TextKey::CopyButton),
+                    on_press: Message::CopyError,
+                }),
+                vec![
+                    button(text(tr(self.lang, TextKey::CloseButton)).size(13))
+                        .padding([5, 12])
+                        .on_press(Message::CloseErrorDialog)
+                        .into(),
+                ],
+                Message::NoOp,
+            ));
         }
 
         stack(layers).into()

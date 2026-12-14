@@ -2145,27 +2145,22 @@ impl BranchTagView {
 
     /// エラーメッセージ表示用モーダルダイアログの UI を構築します（Copy / OK ボタン付き）。
     fn view_error_modal<'a>(&'a self, err: &'a str) -> Element<'a, Message> {
-        modal_backdrop(
-            column![
-                text("Error")
-                    .size(16)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextError)),
-                scrollable(text(err).size(13)).height(Length::Shrink),
-                row![
-                    space::horizontal(),
-                    crate::views::copy_icon_button(
-                        tr(self.lang, TextKey::CopyButton),
-                        Message::CopyError,
-                    ),
-                    button(text("OK").size(13))
-                        .padding([6, 16])
-                        .on_press(Message::DismissError),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            ]
-            .spacing(12)
-            .width(460),
+        crate::views::message_modal(
+            crate::views::ModalSeverity::Error,
+            "Error",
+            scrollable(text(err).size(13)).height(Length::Shrink),
+            460.0,
+            Some(crate::views::ModalCopy {
+                tooltip_label: tr(self.lang, TextKey::CopyButton),
+                on_press: Message::CopyError,
+            }),
+            vec![
+                button(text("OK").size(13))
+                    .padding([6, 16])
+                    .on_press(Message::DismissError)
+                    .into(),
+            ],
+            Message::NoOp,
         )
     }
 }
@@ -2348,38 +2343,12 @@ fn ref_row_container<'a>(
 }
 
 /// モーダルダイアログ用の共通背景オーバーレイ（半透明バックドロップ＋中央カード）を構築します。
-///
-/// 背後のリストへのクリック・スクロール・マウス移動をすべて `Message::NoOp` で吸収します。
 fn modal_backdrop<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     let card = container(content)
         .padding(18)
-        .style(|theme| container::Style {
-            background: Some(Background::Color(crate::theme::ColorKey::SurfaceCardBg.from_iced(theme))),
-            border: Border {
-                radius: 8.0.into(),
-                width: 1.0,
-                color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
-            },
-            ..Default::default()
-        });
+        .style(crate::views::card_container_style);
 
-    mouse_area(
-        container(card)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
-                ..Default::default()
-            }),
-    )
-    .on_press(Message::NoOp)
-    .on_right_press(Message::NoOp)
-    .on_middle_press(Message::NoOp)
-    .on_scroll(|_| Message::NoOp)
-    .on_move(|_| Message::NoOp)
-    .into()
+    crate::views::modal_backdrop(card, Message::NoOp)
 }
 
 /// デフォルトリモート名を取得します（`origin` 優先、なければ先頭リモート）。

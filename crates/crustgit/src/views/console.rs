@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use iced::futures::channel::mpsc::{self, UnboundedReceiver};
 use iced::futures::{stream, StreamExt};
 use iced::widget::{
-    button, checkbox, column, container, mouse_area, radio, rich_text, row, scrollable, span, text,
+    button, checkbox, column, container, radio, rich_text, row, scrollable, span, text,
     text_input,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Subscription, Task};
@@ -1103,18 +1103,7 @@ impl ConsoleView {
             let modal = self.view_confirm_dialog(dialog);
             iced::widget::stack![
                 base,
-                mouse_area(
-                    container(modal)
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .center_x(Length::Fill)
-                        .center_y(Length::Fill)
-                        .style(|theme| container::Style {
-                            background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
-                            ..Default::default()
-                        })
-                )
-                .on_press(Message::Noop)
+                crate::views::modal_backdrop(modal, Message::Noop),
             ]
             .into()
         } else {

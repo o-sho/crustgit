@@ -303,6 +303,8 @@ pub enum Message {
     EditorSplitterPressed,
     /// マウス左ボタン解放（ドラッグ終了）。
     MouseReleased,
+    /// モーダル背面イベント吸収用の何もしないメッセージ。
+    NoOp,
 }
 
 /// 競合解決モード。
@@ -1283,6 +1285,7 @@ impl ChangesApp {
                     return self.trigger_refresh();
                 }
             }
+            Message::NoOp => {}
         }
         Task::none()
     }
@@ -2474,25 +2477,35 @@ impl ChangesApp {
             .spacing(12)
             .width(440.0)
             .into(),
-            ActiveModal::RemoveIndexLockConfirm(path) => column![
-                text(tr(self.lang(), TextKey::ConfirmIndexLockTitle)).size(16),
-                text(tr(self.lang(), TextKey::ConfirmIndexLockExists)).size(13),
-                text(path.display().to_string())
-                    .font(crate::fonts::mono_font())
-                    .size(12),
-                text(tr(self.lang(), TextKey::ConfirmIndexLock)).size(13),
-                row![
-                    space::horizontal(),
-                    button(text(tr(self.lang(), TextKey::UnlockButton)))
-                        .on_press(Message::RemoveIndexLock),
-                    button(text(tr(self.lang(), TextKey::CancelButton)))
-                        .on_press(Message::CloseModal),
+            ActiveModal::RemoveIndexLockConfirm(path) => {
+                let body = column![
+                    text(tr(self.lang(), TextKey::ConfirmIndexLockExists)).size(13),
+                    text(path.display().to_string())
+                        .font(crate::fonts::mono_font())
+                        .size(12),
+                    text(tr(self.lang(), TextKey::ConfirmIndexLock)).size(13),
                 ]
-                .spacing(8),
-            ]
-            .spacing(12)
-            .width(460.0)
-            .into(),
+                .spacing(8);
+                return crate::views::message_modal(
+                    crate::views::ModalSeverity::Warning,
+                    tr(self.lang(), TextKey::ConfirmIndexLockTitle),
+                    body,
+                    460.0,
+                    Some(crate::views::ModalCopy {
+                        tooltip_label: tr(self.lang(), TextKey::CopyButton),
+                        on_press: Message::CopyError(path.display().to_string()),
+                    }),
+                    vec![
+                        button(text(tr(self.lang(), TextKey::UnlockButton)))
+                            .on_press(Message::RemoveIndexLock)
+                            .into(),
+                        button(text(tr(self.lang(), TextKey::CancelButton)))
+                            .on_press(Message::CloseModal)
+                            .into(),
+                    ],
+                    Message::NoOp,
+                );
+            }
             ActiveModal::CommitHistory => {
                 let mut list = Column::new().spacing(4).width(Length::Fill);
                 if self.settings.commit_message_history.is_empty() {
@@ -2536,61 +2549,37 @@ impl ChangesApp {
                 .width(480.0)
                 .into()
             }
-            ActiveModal::Error(err) => column![
-                text(tr(self.lang(), TextKey::ErrorLabel))
-                    .size(16)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextError)),
-                scrollable(text(err.as_str()).size(13)).height(Length::Shrink),
-                row![
-                    space::horizontal(),
-                    crate::views::copy_icon_button(
-                        tr(self.lang(), TextKey::CopyButton),
-                        Message::CopyError(err.clone()),
-                    ),
-                    button(text(tr(self.lang(), TextKey::CloseButton))).on_press(Message::CloseModal),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            ]
-            .spacing(12)
-            .width(440.0)
-            .into(),
+            ActiveModal::Error(err) => {
+                return crate::views::message_modal(
+                    crate::views::ModalSeverity::Error,
+                    tr(self.lang(), TextKey::ErrorLabel),
+                    scrollable(text(err.as_str()).size(13)).height(Length::Shrink),
+                    440.0,
+                    Some(crate::views::ModalCopy {
+                        tooltip_label: tr(self.lang(), TextKey::CopyButton),
+                        on_press: Message::CopyError(err.clone()),
+                    }),
+                    vec![
+                        button(text(tr(self.lang(), TextKey::CloseButton)))
+                            .on_press(Message::CloseModal)
+                            .into(),
+                    ],
+                    Message::NoOp,
+                );
+            }
             ActiveModal::CreateStash(state) => {
-                return container(state.view(self.lang()).map(Message::CreateStash))
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill)
-                    .style(|theme| container::Style {
-                        background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
-                        ..Default::default()
-                    })
-                    .into();
+                return crate::views::modal_backdrop(
+                    state.view(self.lang()).map(Message::CreateStash),
+                    Message::NoOp,
+                );
             }
         };
 
         let card = container(card_content)
             .padding(16)
-            .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::SurfaceCardBg.from_iced(theme))),
-                border: Border {
-                    color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
-                    width: 1.0,
-                    radius: 6.0.into(),
-                },
-                ..Default::default()
-            });
+            .style(crate::views::card_container_style);
 
-        container(card)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
-                ..Default::default()
-            })
-            .into()
+        crate::views::modal_backdrop(card, Message::NoOp)
     }
 }
 

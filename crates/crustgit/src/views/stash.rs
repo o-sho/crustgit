@@ -1186,31 +1186,34 @@ impl StashManagerState {
             .padding(16)
             .style(modal_card_style);
 
-            layers.push(wrap_modal_backdrop(card, StashManagerMsg::NoOp));
+            layers.push(crate::views::modal_backdrop(card, StashManagerMsg::NoOp));
         } else if let Some(sel) = &self.drop_confirm {
-            let card = container(
-                column![
-                    text(tr(lang, TextKey::DropStashTitle)).size(16),
-                    text(tr(lang, TextKey::StashDropConfirm)).size(13),
-                    text(sel).size(12).color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextSecondary)),
-                    row![
-                        space::horizontal(),
-                        button(text(tr(lang, TextKey::DropButton)).size(13))
-                            .padding([6, 14])
-                            .on_press(StashManagerMsg::ConfirmDrop),
-                        button(text(tr(lang, TextKey::CancelButton)).size(13))
-                            .padding([6, 14])
-                            .on_press(StashManagerMsg::CancelDrop),
-                    ]
-                    .spacing(8),
-                ]
-                .spacing(10),
-            )
-            .width(440)
-            .padding(16)
-            .style(modal_card_style);
+            let body = column![
+                text(tr(lang, TextKey::StashDropConfirm)).size(13),
+                text(sel)
+                    .size(12)
+                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextSecondary)),
+            ]
+            .spacing(8);
 
-            layers.push(wrap_modal_backdrop(card, StashManagerMsg::NoOp));
+            layers.push(crate::views::message_modal(
+                crate::views::ModalSeverity::Warning,
+                tr(lang, TextKey::DropStashTitle),
+                body,
+                440.0,
+                None,
+                vec![
+                    button(text(tr(lang, TextKey::DropButton)).size(13))
+                        .padding([6, 14])
+                        .on_press(StashManagerMsg::ConfirmDrop)
+                        .into(),
+                    button(text(tr(lang, TextKey::CancelButton)).size(13))
+                        .padding([6, 14])
+                        .on_press(StashManagerMsg::CancelDrop)
+                        .into(),
+                ],
+                StashManagerMsg::NoOp,
+            ));
         } else if self.clear_confirm {
             let warning_badge = badge_container(
                 row![
@@ -1221,29 +1224,30 @@ impl StashManagerState {
                 .align_y(Alignment::Center),
                 crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeErrorBg),
             );
-            let card = container(
-                column![
-                    text(tr(lang, TextKey::ClearAllStashesTitle)).size(16),
-                    warning_badge,
-                    text(tr(lang, TextKey::StashClearAllConfirm)).size(13),
-                    row![
-                        space::horizontal(),
-                        button(text(tr(lang, TextKey::ClearAllButton)).size(13))
-                            .padding([6, 14])
-                            .on_press(StashManagerMsg::ConfirmClearAll),
-                        button(text(tr(lang, TextKey::CancelButton)).size(13))
-                            .padding([6, 14])
-                            .on_press(StashManagerMsg::CancelClearAll),
-                    ]
-                    .spacing(8),
-                ]
-                .spacing(10),
-            )
-            .width(460)
-            .padding(16)
-            .style(modal_card_style);
+            let body = column![
+                warning_badge,
+                text(tr(lang, TextKey::StashClearAllConfirm)).size(13),
+            ]
+            .spacing(10);
 
-            layers.push(wrap_modal_backdrop(card, StashManagerMsg::NoOp));
+            layers.push(crate::views::message_modal(
+                crate::views::ModalSeverity::Warning,
+                tr(lang, TextKey::ClearAllStashesTitle),
+                body,
+                460.0,
+                None,
+                vec![
+                    button(text(tr(lang, TextKey::ClearAllButton)).size(13))
+                        .padding([6, 14])
+                        .on_press(StashManagerMsg::ConfirmClearAll)
+                        .into(),
+                    button(text(tr(lang, TextKey::CancelButton)).size(13))
+                        .padding([6, 14])
+                        .on_press(StashManagerMsg::CancelClearAll)
+                        .into(),
+                ],
+                StashManagerMsg::NoOp,
+            ));
         }
 
         stack(layers)
@@ -1447,57 +1451,41 @@ impl StashManagerApp {
         let mut layers: Vec<Element<'_, StashManagerAppMsg>> = vec![base];
 
         if let Some(err) = &self.error_dialog {
-            let card = container(
-                column![
-                    text(tr(self.lang, TextKey::OperationFailedTitle))
-                        .size(16)
-                        .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextError)),
-                    scrollable(text(err.replace('\t', "    ")).size(13)).height(Length::Fixed(120.0)),
-                    row![
-                        space::horizontal(),
-                        crate::views::copy_icon_button(
-                            tr(self.lang, TextKey::CopyButton),
-                            StashManagerAppMsg::CopyError(err.clone()),
-                        ),
-                        button(text(tr(self.lang, TextKey::CloseButton)).size(13))
-                            .padding([5, 12])
-                            .on_press(StashManagerAppMsg::DismissError),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                ]
-                .spacing(12),
-            )
-            .width(460)
-            .padding(16)
-            .style(modal_card_style);
-
-            layers.push(wrap_modal_backdrop(card, StashManagerAppMsg::NoOp));
+            layers.push(crate::views::message_modal(
+                crate::views::ModalSeverity::Error,
+                tr(self.lang, TextKey::OperationFailedTitle),
+                scrollable(text(err.replace('\t', "    ")).size(13)).height(Length::Fixed(120.0)),
+                460.0,
+                Some(crate::views::ModalCopy {
+                    tooltip_label: tr(self.lang, TextKey::CopyButton),
+                    on_press: StashManagerAppMsg::CopyError(err.clone()),
+                }),
+                vec![
+                    button(text(tr(self.lang, TextKey::CloseButton)).size(13))
+                        .padding([5, 12])
+                        .on_press(StashManagerAppMsg::DismissError)
+                        .into(),
+                ],
+                StashManagerAppMsg::NoOp,
+            ));
         } else if let Some(notice) = &self.notice_dialog {
-            let card = container(
-                column![
-                    text(tr(self.lang, TextKey::NoticeTitle)).size(16),
-                    scrollable(text(notice.as_str()).size(13)).height(Length::Shrink),
-                    row![
-                        space::horizontal(),
-                        crate::views::copy_icon_button(
-                            tr(self.lang, TextKey::CopyButton),
-                            StashManagerAppMsg::CopyNotice(notice.clone()),
-                        ),
-                        button(text(tr(self.lang, TextKey::CloseButton)).size(13))
-                            .padding([5, 12])
-                            .on_press(StashManagerAppMsg::DismissNotice),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                ]
-                .spacing(12),
-            )
-            .width(420)
-            .padding(16)
-            .style(modal_card_style);
-
-            layers.push(wrap_modal_backdrop(card, StashManagerAppMsg::NoOp));
+            layers.push(crate::views::message_modal(
+                crate::views::ModalSeverity::Warning,
+                tr(self.lang, TextKey::NoticeTitle),
+                scrollable(text(notice.as_str()).size(13)).height(Length::Shrink),
+                420.0,
+                Some(crate::views::ModalCopy {
+                    tooltip_label: tr(self.lang, TextKey::CopyButton),
+                    on_press: StashManagerAppMsg::CopyNotice(notice.clone()),
+                }),
+                vec![
+                    button(text(tr(self.lang, TextKey::CloseButton)).size(13))
+                        .padding([5, 12])
+                        .on_press(StashManagerAppMsg::DismissNotice)
+                        .into(),
+                ],
+                StashManagerAppMsg::NoOp,
+            ));
         }
 
         stack(layers)
@@ -1555,28 +1543,6 @@ fn build_stash_tooltip(entry: &StashDetailEntry) -> Option<String> {
         "Commit: {short_hash} ({})\nMessage: {truncated}",
         entry.date_formatted
     ))
-}
-
-/// モーダルカードを画面中央に配置し、背面のクリック・スクロール・マウス移動を吸収するラッパーを構築します。
-fn wrap_modal_backdrop<'a, M: Clone + 'a>(
-    card: impl Into<Element<'a, M>>,
-    block_msg: M,
-) -> Element<'a, M> {
-    let block_scroll = block_msg.clone();
-    let block_move = block_msg.clone();
-    mouse_area(
-        container(card)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill),
-    )
-    .on_press(block_msg.clone())
-    .on_right_press(block_msg.clone())
-    .on_middle_press(block_msg)
-    .on_scroll(move |_| block_scroll.clone())
-    .on_move(move |_| block_move.clone())
-    .into()
 }
 
 fn tooltip_box_style(theme: &iced::Theme) -> container::Style {

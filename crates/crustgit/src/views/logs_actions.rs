@@ -7,10 +7,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::widget::{
-    button, checkbox, column, container, mouse_area, radio, row, scrollable, space, text,
+    button, checkbox, column, container, radio, row, scrollable, space, text,
     text_editor, text_input, Column,
 };
-use iced::{Alignment, Background, Border, Element, Length, Task};
+use iced::{Alignment, Element, Length, Task};
 
 use crate::git_runner::{
     format_git_command_error, new_git_command, resolve_default_remote, resolve_git_dir,
@@ -1530,36 +1530,9 @@ impl LogsActionController {
         // モーダル本体をカード型のコンテナで包む（背景色・枠線・角丸を適用）
         let card = container(body)
             .padding(16)
-            .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::SurfaceCardBg.from_iced(theme))),
-                border: Border {
-                    color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
-                    width: 1.0,
-                    radius: 6.0.into(),
-                },
-                ..Default::default()
-            });
+            .style(crate::views::card_container_style);
 
-        // 画面全体を覆う半透明バックドロップとマウスイベント吸収レイヤー
-        // 各マウスイベントを Noop へ流すことで、背後のコミット一覧へのクリック・スクロール貫通を防ぐ
-        let backdrop = mouse_area(
-            container(card)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill)
-                .style(|theme| container::Style {
-                    background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
-                    ..Default::default()
-                }),
-        )
-        .on_press(LogsActionMessage::Noop)
-        .on_right_press(LogsActionMessage::Noop)
-        .on_middle_press(LogsActionMessage::Noop)
-        .on_scroll(|_| LogsActionMessage::Noop)
-        .on_move(|_| LogsActionMessage::Noop);
-
-        Some(backdrop.into())
+        Some(crate::views::modal_backdrop(card, LogsActionMessage::Noop))
     }
 }
 
