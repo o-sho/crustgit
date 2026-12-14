@@ -2726,17 +2726,22 @@ impl LogsViewApp {
                 let is_single = selected.len() == 1;
                 let locked = self.header.special_status.is_some() || self.action_ctrl.is_busy();
                 let is_head_branch = self.target_ref == self.header.current_branch;
+                let can_cherry_pick = !locked
+                    && !selected.iter().any(|c| c.is_merge())
+                    && !(is_head_branch && self.action_ctrl.cached_all_ancestors());
 
                 if is_single {
                     let c = selected[0];
                     let mut has_git_ops = false;
                     if !locked {
                         has_git_ops = true;
-                        items = items.push(icon_menu_button(
-                            icons::GIT_COMMIT,
-                            "Cherry-pick",
-                            Message::OpenActionCherryPick,
-                        ));
+                        if can_cherry_pick {
+                            items = items.push(icon_menu_button(
+                                icons::GIT_COMMIT,
+                                "Cherry-pick",
+                                Message::OpenActionCherryPick,
+                            ));
+                        }
                         items = items.push(icon_menu_button(
                             icons::GIT_BRANCH,
                             "Create new branch...",
@@ -2836,7 +2841,7 @@ impl LogsViewApp {
                     ));
                 } else if !selected.is_empty() {
                     let mut has_git_ops = false;
-                    if !locked {
+                    if can_cherry_pick {
                         has_git_ops = true;
                         items = items.push(icon_menu_button(
                             icons::GIT_COMMIT,

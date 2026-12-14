@@ -313,7 +313,7 @@
 | `Create Tag` | ON | OFF | ON | タグ名・注釈・Push 有無ダイアログ（リモート未登録時は Push チェック非活性）。 |
 | `Delete Tag` | タグありのみ | OFF | ON | `git tag -d`。1 件なら確認ダイアログ、複数件ならサブウィンドウまたはモーダルで選択削除。 |
 | `Edit Message` | `Target` が `HEAD` または現在ブランチ閲覧時のみ（かつ HEAD 祖先・非マージ） | OFF | OFF | モーダルで編集（空欄時 `[Save]` 非活性、別 Author 時は注意バッジ、Push 済み時は改変警告）。`HEAD` は `commit --amend --only -F`、過去コミットは `CRUSTGIT_EDIT_MSG_FILE` ＋自動 `reword` リベース（途中失敗時は自動 `rebase --abort`）。 |
-| `Cherry-pick` | ON | ON | OFF | 現在ブランチ（HEAD）へ適用。複数選択時は古い順に `git cherry-pick -x` で実行し `(cherry picked from commit <hash>)` を自動記録。コンフリクト時は Changes 画面へ誘導。 |
+| `Cherry-pick` | 非マージのみ（現在ブランチ閲覧時は `HEAD` 非祖先のみ） | 非マージのみ（同条件、`HEAD` 祖先のみ選択不可） | OFF | 現在ブランチ（HEAD）へ適用（マージコミットを含む場合、および現在ブランチ閲覧時に `HEAD` の祖先のみを選択した場合は非活性／非表示）。複数選択時は古い順に `git cherry-pick -x` で実行し `(cherry picked from commit <hash>)` を自動記録。コンフリクト時は Changes 画面へ誘導。 |
 | `Create new branch...` | ON | OFF | OFF | 選択コミット（フルハッシュ）を起点に新規ブランチを作成（`Detached HEAD` 時も可）。「作成後に切り替える」ON 時は `git switch -c <branch> <hash>` を実行し、`Target` を新ブランチへ切り替えてリフレッシュ（OFF 時は `git branch <branch> <hash>`）。 |
 | `Copy Hash` / `Copy Details` | ON | ON | ON | クリップボードへコピー（`Copy Details` は Commit / Author / Date / Message / Files を整形してコピーし、複数選択時は `---` で連結）。 |
 
