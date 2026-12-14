@@ -784,7 +784,7 @@ impl ChangesApp {
             }
             Message::ModifiersChanged(m) => self.modifiers = m,
             Message::CommitTitleChanged(title) => {
-                self.commit_title = title;
+                self.commit_title = title.replace("\r\n", " ").replace(['\r', '\n'], " ");
             }
             Message::CommitBodyAction(action) => {
                 self.commit_body.perform(action);
@@ -1323,6 +1323,8 @@ impl ChangesApp {
             }
             Message::WindowResized(size) => {
                 self.window_size = size;
+                let max_h = (size.height - 180.0).max(128.0);
+                self.footer_height = self.footer_height.clamp(128.0, max_h);
             }
             Message::WindowFocused => {
                 if !self.loading
@@ -3944,6 +3946,65 @@ mod tests {
         assert!(app.active_modal.is_none());
         assert_eq!(app.commit_title, "prev title");
         assert_eq!(app.commit_body.text().trim_end(), "prev body");
+    }
+
+    #[test]
+    fn test_commit_title_sanitizes_newlines_and_window_resize_clamps_footer_height() {
+        let mut app = ChangesApp {
+            working_dir: PathBuf::from("."),
+            window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            snapshot: ChangesSnapshot::default(),
+            loading: false,
+            busy: false,
+            request_id: 1,
+            filter_text: String::new(),
+            show_ignored: false,
+            collapsed_unmerged: false,
+            collapsed_staged: false,
+            collapsed_unstaged: false,
+            collapsed_ignored: false,
+            scroll_offset_y: 0.0,
+            viewport_height: 600.0,
+            list_scroll_id: Id::unique(),
+            cached_rows: Vec::new(),
+            row_offsets: Vec::new(),
+            last_refresh_at: None,
+            selected_section: None,
+            selected_paths: HashSet::new(),
+            last_selected_path: None,
+            modifiers: Modifiers::empty(),
+            cursor_position: Point::ORIGIN,
+            last_click: None,
+            commit_title: String::new(),
+            commit_body: text_editor::Content::new(),
+            footer_height: 400.0,
+            dragging_editor_splitter: false,
+            drag_start_y: 0.0,
+            drag_start_height: 400.0,
+            preset_applied_for_special: false,
+            pending_commit_message: None,
+            amend: false,
+            new_branch: false,
+            new_branch_name: String::new(),
+            context_menu: None,
+            active_modal: None,
+            settings: AppSettings::default(),
+        };
+
+        // タイトル欄への改行混入は単一の半角スペースへ正規化される
+        let _ = app.update(Message::CommitTitleChanged(
+            "feat: line1\r\nline2\nline3\rline4".to_string(),
+        ));
+        assert_eq!(app.commit_title, "feat: line1 line2 line3 line4");
+
+        // ウィンドウ縮小時に footer_height が (size.height - 180.0).max(128.0) に再クランプされる
+        let _ = app.update(Message::WindowResized(iced::Size::new(800.0, 400.0)));
+        assert_eq!(app.window_size, iced::Size::new(800.0, 400.0));
+        assert_eq!(app.footer_height, 220.0);
+
+        // 極端に小さいウィンドウでも最小値 128.0 を下回らない
+        let _ = app.update(Message::WindowResized(iced::Size::new(800.0, 200.0)));
+        assert_eq!(app.footer_height, 128.0);
     }
 }
 
