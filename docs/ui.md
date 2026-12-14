@@ -294,7 +294,7 @@
   - Submodule 行は `[Submodule: a1b2c3d → e4f5g6h]` を添え、ダブルクリック／`Diff` 時はツール設定に関わらず `--internal-submodule-diff` を起動する。
   - 全セクションを単一の仮想スクロール（`VirtualList`）で描画する。
   - `Filter:` 入力中は `path` およびリネーム元パス（`orig_path`）を大文字・小文字非区別で部分一致照合し、見出しを `表示件数 / 全件数` 表記として一括 `[+]` / `[-]` ボタンを非活性化する（フィルタ変更・クリア時は選択状態をクリアする）。
-  - 変更 0 件時は「変更はありません」を表示し `[Commit]` / `[Commit & Push]` を無効化する（コミットメッセージ未入力時も同様に無効化）。内蔵ビューア（`BuiltIn`）選択時のみ、バイナリファイルの Diff / Merge 起動をスキップする（ダブルクリック時はバイナリ非対応ダイアログを表示。外部ツール選択時はそのまま外部ツールへ渡す）。
+  - 変更 0 件時は「変更はありません」を表示し `[Commit]` / `[Commit & Push]` を無効化する（コミットメッセージ未入力時、および `REBASING` 中も同様に無効化し、`REBASING` 中はヘッダーの `[Continue]` ボタンを使用する）。特殊ステータス中（`MERGING` / `REBASING` / `CHERRY-PICKING` / `REVERTING`）は誤操作防止のため `[ ] Amend`（自動 OFF）および `[ ] New Branch` を非活性化する。内蔵ビューア（`BuiltIn`）選択時のみ、バイナリファイルの Diff / Merge 起動をスキップする（ダブルクリック時はバイナリ非対応ダイアログを表示。外部ツール選択時はそのまま外部ツールへ渡す）。
 - **デフォルトメッセージ自動読込・ディスパッチ**:
   - 特殊ステータス時は `<git_dir>/MERGE_MSG`（Rebase 時は `rebase-merge/message` / `rebase-apply/final-commit`）を読み込む。マージ中は 1 行目に ` into <current_branch>` を自動補完し、`# Conflicts:` ブロックは `#` を除去せず `#` 付きコメントアウト形式のまま保持する（Merge 以外の特殊状態にも共通適用）。
   - 通常状態時は `.git/SQUASH_MSG` が存在すれば同様に読み込み、それも存在しない場合に限り `git config commit.template` のテンプレートファイルを読み込む（優先順位：`MERGE_MSG` 等 ＞ `SQUASH_MSG` ＞ `commit.template`）。

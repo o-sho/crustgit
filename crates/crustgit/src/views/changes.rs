@@ -517,6 +517,9 @@ impl ChangesApp {
                         } else {
                             self.preset_applied_for_special = false;
                         }
+                        if snap.special_status.is_some() {
+                            self.amend = false;
+                        }
                         self.snapshot = snap;
                         self.rebuild_cached_rows();
                     }
@@ -752,6 +755,9 @@ impl ChangesApp {
                 self.commit_message.perform(action);
             }
             Message::ToggleAmend(v) => {
+                if self.snapshot.special_status.is_some() {
+                    return Task::none();
+                }
                 self.amend = v;
                 if v && self.commit_message.text().trim().is_empty() {
                     if let Some(msg) = load_last_commit_message(&self.working_dir) {
@@ -762,6 +768,10 @@ impl ChangesApp {
             Message::ToggleNewBranch(v) => self.new_branch = v,
             Message::NewBranchNameChanged(v) => self.new_branch_name = filter_ascii_ref(&v),
             Message::Commit { push_after } => {
+                if self.snapshot.special_status == Some(SpecialStatus::Rebasing) {
+                    return Task::none();
+                }
+                let amend = self.amend && self.snapshot.special_status.is_none();
                 // 入力・競合・ステージ状態の事前バリデーション
                 let msg = self.commit_message.text().trim().to_string();
                 if msg.is_empty() {
@@ -776,14 +786,14 @@ impl ChangesApp {
                     ));
                     return Task::none();
                 }
-                if self.snapshot.staged.is_empty() && !self.amend {
+                if self.snapshot.staged.is_empty() && !amend {
                     self.active_modal = Some(ActiveModal::Error(
                         tr(self.lang(), TextKey::NoStagedFilesCommitError).to_string(),
                     ));
                     return Task::none();
                 }
                 let mut cmds: Vec<Vec<String>> = Vec::new();
-                if self.new_branch && !self.amend && self.snapshot.special_status.is_none() {
+                if self.new_branch && !amend && self.snapshot.special_status.is_none() {
                     let b = self.new_branch_name.trim().to_string();
                     if b.is_empty() {
                         self.active_modal = Some(ActiveModal::Error(
@@ -794,7 +804,7 @@ impl ChangesApp {
                     cmds.push(vec!["switch".into(), "-c".into(), b]);
                 }
                 let mut commit_cmd = vec!["commit".into(), "-m".into(), msg.clone()];
-                if self.amend {
+                if amend {
                     commit_cmd.push("--amend".into());
                 }
                 cmds.push(commit_cmd);
@@ -2039,7 +2049,18 @@ impl ChangesApp {
             }),
         );
 
-        let can_new_branch = !self.amend && self.snapshot.special_status.is_none();
+        let in_special = self.snapshot.special_status.is_some();
+        let is_rebasing = self.snapshot.special_status == Some(SpecialStatus::Rebasing);
+        let amend_checked = !in_special && self.amend;
+        let mut amend_cb = checkbox(amend_checked)
+            .label(tr(lang, TextKey::AmendLabel))
+            .size(15)
+            .text_size(13);
+        if !in_special {
+            amend_cb = amend_cb.on_toggle(Message::ToggleAmend);
+        }
+
+        let can_new_branch = !amend_checked && !in_special;
         let new_branch_checked = can_new_branch && self.new_branch;
         let mut new_branch_cb = checkbox(new_branch_checked)
             .label("New Branch")
@@ -2052,11 +2073,7 @@ impl ChangesApp {
         // フッター最下段: 履歴ボタン / Amend / New Branch / Commit / Commit & Push ボタン行
         let mut action_row = row![
             history_btn,
-            checkbox(self.amend)
-                .label(tr(lang, TextKey::AmendLabel))
-                .on_toggle(Message::ToggleAmend)
-                .size(15)
-                .text_size(13),
+            amend_cb,
             new_branch_cb,
         ]
         .spacing(10)
@@ -2076,8 +2093,9 @@ impl ChangesApp {
 
         let has_message = !self.commit_message.text().trim().is_empty();
         let can_commit = self.snapshot.unmerged.is_empty()
-            && (!self.snapshot.staged.is_empty() || self.amend)
+            && (!self.snapshot.staged.is_empty() || amend_checked)
             && has_message
+            && !is_rebasing
             && !self.busy;
 
         let mut commit_btn = button(text("Commit").size(13)).padding([5, 12]);
@@ -3627,6 +3645,75 @@ mod tests {
         assert_eq!(app.selected_section, Some(ContextSection::Unstaged));
         assert_eq!(app.selected_paths.len(), 1);
         assert!(app.selected_paths.contains("d.rs"));
+    }
+
+    #[test]
+    fn test_special_status_guards_amend_and_rebasing_commit() {
+        let mut app = ChangesApp {
+            working_dir: PathBuf::from("."),
+            window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            snapshot: ChangesSnapshot::default(),
+            loading: false,
+            busy: false,
+            request_id: 1,
+            filter_text: String::new(),
+            show_ignored: false,
+            collapsed_unmerged: false,
+            collapsed_staged: false,
+            collapsed_unstaged: false,
+            collapsed_ignored: false,
+            scroll_offset_y: 0.0,
+            viewport_height: 600.0,
+            list_scroll_id: Id::unique(),
+            cached_rows: Vec::new(),
+            row_offsets: Vec::new(),
+            last_refresh_at: None,
+            selected_section: None,
+            selected_paths: HashSet::new(),
+            last_selected_path: None,
+            modifiers: Modifiers::empty(),
+            cursor_position: Point::ORIGIN,
+            last_click: None,
+            commit_message: text_editor::Content::with_text("msg"),
+            commit_editor_height: 96.0,
+            dragging_editor_splitter: false,
+            drag_start_y: 0.0,
+            drag_start_height: 96.0,
+            preset_applied_for_special: false,
+            pending_commit_message: None,
+            amend: true,
+            new_branch: false,
+            new_branch_name: String::new(),
+            context_menu: None,
+            active_modal: None,
+            settings: AppSettings::default(),
+        };
+
+        // 1. SnapshotLoaded で特殊状態になった場合、amend が false にリセットされること
+        let _ = app.update(Message::SnapshotLoaded {
+            request_id: 1,
+            result: Ok(ChangesSnapshot {
+                special_status: Some(SpecialStatus::Merging),
+                ..Default::default()
+            }),
+        });
+        assert!(!app.amend);
+
+        // 2. 特殊状態中は ToggleAmend(true) が無視されること
+        let _ = app.update(Message::ToggleAmend(true));
+        assert!(!app.amend);
+
+        // 3. Rebasing 中は Message::Commit が早期 return し busy にもエラーにもならないこと
+        let _ = app.update(Message::SnapshotLoaded {
+            request_id: 1,
+            result: Ok(ChangesSnapshot {
+                special_status: Some(SpecialStatus::Rebasing),
+                ..Default::default()
+            }),
+        });
+        let _ = app.update(Message::Commit { push_after: false });
+        assert!(!app.busy);
+        assert!(app.active_modal.is_none());
     }
 }
 
