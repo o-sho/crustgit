@@ -2769,6 +2769,7 @@ impl LogsViewApp {
                         }
                         if is_head_branch
                             && self.action_ctrl.cached_all_ancestors()
+                            && self.action_ctrl.cached_single_on_first_parent()
                             && !c.is_merge()
                         {
                             items = items.push(icon_menu_button(
