@@ -157,7 +157,7 @@ pub fn load_changes_snapshot(
 
     let out = status_out?;
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stderr = crate::git_runner::format_git_command_error(&out, "git status");
         if stderr.to_ascii_lowercase().contains("dubious ownership") {
             let lang = crate::settings::AppSettings::load().language;
             let hint = crate::i18n::tr_dubious_ownership_hint(
@@ -289,15 +289,18 @@ fn load_commit_template(working_dir: &Path) -> Option<String> {
     } else {
         working_dir.join(path)
     };
-    fs::read_to_string(&resolved).ok()
+    fs::read_to_string(&resolved)
+        .ok()
+        .map(|s| crate::git_runner::sanitize_display_text(&s))
 }
 
 /// `.git/MERGE_MSG` 等の内容を整形します（`into <current_branch>` 補完および `# Conflicts:` セクションの保持）。
 pub fn clean_merge_msg(content: &str, current_branch: Option<&str>) -> Option<String> {
+    let sanitized = crate::git_runner::sanitize_display_text(content);
     let mut out_lines: Vec<String> = Vec::new();
     let mut in_conflicts = false;
 
-    for line in content.lines() {
+    for line in sanitized.lines() {
         let trimmed_start = line.trim_start();
         if let Some(after_hash) = trimmed_start.strip_prefix('#') {
             if after_hash.trim() == "Conflicts:" {
@@ -891,7 +894,7 @@ mod tests {
         let cleaned = clean_merge_msg(raw, Some("main")).unwrap();
         assert_eq!(
             cleaned,
-            "Merge branch 'test2' into main\n\n# Conflicts:\n#\tsrc/main.rs\n#\tsrc/config.rs"
+            "Merge branch 'test2' into main\n\n# Conflicts:\n#    src/main.rs\n#    src/config.rs"
         );
     }
 
@@ -901,7 +904,20 @@ mod tests {
         let cleaned = clean_merge_msg(raw, None).unwrap();
         assert_eq!(
             cleaned,
-            "feat: cherry-pick target\n\n# Conflicts:\n#   src/space.rs\n#\tsrc/tab.rs"
+            "feat: cherry-pick target\n\n# Conflicts:\n#   src/space.rs\n#    src/tab.rs"
+        );
+    }
+
+    #[test]
+    fn test_clean_merge_msg_sanitizes_crlf_and_tabs() {
+        let raw = "Merge branch 'feat'\r\n\tindented detail\x07\r\n# Conflicts:\r\n#\ta.rs\r\n";
+        let cleaned = clean_merge_msg(raw, Some("main")).unwrap();
+        assert!(!cleaned.contains('\r'));
+        assert!(!cleaned.contains('\t'));
+        assert!(!cleaned.contains('\x07'));
+        assert_eq!(
+            cleaned,
+            "Merge branch 'feat' into main\n    indented detail\n# Conflicts:\n#    a.rs"
         );
     }
 

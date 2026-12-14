@@ -168,14 +168,7 @@ impl RenameView {
                 .stdin(Stdio::null());
             match cmd.output() {
                 Ok(out) if out.status.success() => Ok(()),
-                Ok(out) => {
-                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    Err(if err.is_empty() {
-                        format!("git mv failed (exit {:?})", out.status.code())
-                    } else {
-                        err
-                    })
-                }
+                Ok(out) => Err(crate::git_runner::format_git_command_error(&out, "git mv")),
                 Err(e) => Err(format!("Failed to run git mv: {e}")),
             }
         } else {

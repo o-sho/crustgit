@@ -806,15 +806,10 @@ fn fetch_remerge_left_bytes(
         .output()
         .map_err(|e| format!("Failed to run git show --remerge-diff: {e}"))?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            format!(
-                "git show --remerge-diff failed (exit code: {:?})",
-                output.status.code()
-            )
-        } else {
-            format!("git show --remerge-diff failed: {stderr}")
-        });
+        return Err(crate::git_runner::format_git_command_error(
+            &output,
+            "git show --remerge-diff",
+        ));
     }
     Ok(apply_reverse_unified_patch(right_bytes, &output.stdout))
 }
@@ -957,7 +952,10 @@ fn fetch_revision_bytes(working_dir: &Path, rev: &str, rel_path: &str) -> Result
         {
             return Ok(Vec::new());
         }
-        return Err(stderr.trim().to_string());
+        return Err(crate::git_runner::format_git_command_error(
+            &out,
+            "git cat-file",
+        ));
     }
     Ok(out.stdout)
 }

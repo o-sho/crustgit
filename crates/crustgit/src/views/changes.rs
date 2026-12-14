@@ -16,7 +16,9 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Task};
 
 use crate::fonts::{icons, ICON_FONT};
-use crate::git_runner::{decode_git_output, new_git_command, resolve_git_dir, strip_unc_prefix};
+use crate::git_runner::{
+    format_git_command_error, new_git_command, resolve_git_dir, strip_unc_prefix,
+};
 use crate::i18n::{tr, Lang, TextKey};
 use crate::logger;
 use crate::settings::{detect_external_tools, AppSettings, DiffMergeToolKind};
@@ -2921,14 +2923,10 @@ fn run_git_sequence(working_dir: &Path, commands: &[Vec<String>]) -> Result<(), 
             .output()
             .map_err(|e| format!("Failed to run git: {e}"))?;
         if !output.status.success() {
-            let stderr = decode_git_output(&output.stderr).trim().to_string();
-            let stdout = decode_git_output(&output.stdout).trim().to_string();
-            let msg = if !stderr.is_empty() { stderr } else { stdout };
-            return Err(if msg.is_empty() {
-                format!("git {} failed", args.join(" "))
-            } else {
-                msg
-            });
+            return Err(format_git_command_error(
+                &output,
+                &format!("git {}", args.join(" ")),
+            ));
         }
     }
     Ok(())
@@ -2938,9 +2936,20 @@ fn run_git_sequence(working_dir: &Path, commands: &[Vec<String>]) -> Result<(), 
 fn delete_untracked_files(working_dir: &Path, paths: &[String]) -> Result<(), String> {
     for rel in paths {
         let target = working_dir.join(rel);
-        if target.is_dir() {
+        let meta = match fs::symlink_metadata(&target) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("{}: {e}", target.display())),
+        };
+        if meta.file_type().is_symlink() {
+            // シンボリックリンク／Windows ジャンクションはリンク先を辿らずリンクエントリのみ削除する。
+            // Windows のディレクトリリンク／ジャンクションは remove_dir が必要なためフォールバックする。
+            if let Err(file_err) = fs::remove_file(&target) {
+                fs::remove_dir(&target).map_err(|_| format!("{}: {file_err}", target.display()))?;
+            }
+        } else if meta.is_dir() {
             fs::remove_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))?;
-        } else if target.exists() {
+        } else {
             fs::remove_file(&target).map_err(|e| format!("{}: {e}", target.display()))?;
         }
     }

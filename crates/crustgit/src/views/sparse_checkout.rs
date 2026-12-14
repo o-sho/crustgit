@@ -861,7 +861,11 @@ fn load_sparse_state(working_dir: &PathBuf) -> SparseLoadResult {
     };
 
     if !ls_out.status.success() {
-        let stderr = String::from_utf8_lossy(&ls_out.stderr).trim().to_string();
+        let stderr = crate::git_runner::sanitize_display_text(
+            &crate::git_runner::decode_git_output(&ls_out.stderr),
+        )
+        .trim()
+        .to_string();
         return SparseLoadResult {
             enabled,
             is_cone,

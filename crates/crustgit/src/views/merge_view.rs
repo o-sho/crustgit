@@ -18,7 +18,7 @@ use iced::{Alignment, Background, Border, Color, Element, Font, Length, Size, Ta
 
 use crate::encoding::{detect_and_decode, FileFormat, LineEnding};
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
-use crate::git_runner::{decode_git_output, new_git_command, strip_unc_prefix};
+use crate::git_runner::{format_git_command_error, new_git_command, strip_unc_prefix};
 use crate::i18n::{tr, Lang, TextKey};
 use crate::logger;
 use crate::settings::AppSettings;
@@ -354,12 +354,10 @@ impl MergeViewApp {
                 self.reload_file();
             }
             Ok(out) => {
-                let err = decode_git_output(&out.stderr).trim().to_string();
-                self.action_error = Some(if err.is_empty() {
-                    "git checkout --conflict=zdiff3 failed.".to_string()
-                } else {
-                    err
-                });
+                self.action_error = Some(format_git_command_error(
+                    &out,
+                    "git checkout --conflict=zdiff3",
+                ));
             }
             Err(e) => {
                 self.action_error = Some(format!("Failed to run git checkout: {e}"));
@@ -396,12 +394,7 @@ impl MergeViewApp {
                 true
             }
             Ok(out) => {
-                let err = decode_git_output(&out.stderr).trim().to_string();
-                self.action_error = Some(if err.is_empty() {
-                    "git add failed.".to_string()
-                } else {
-                    err
-                });
+                self.action_error = Some(format_git_command_error(&out, "git add"));
                 false
             }
             Err(e) => {

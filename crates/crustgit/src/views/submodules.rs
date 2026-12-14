@@ -875,8 +875,10 @@ pub fn load_submodules(working_dir: &Path) -> Result<Vec<SubmoduleEntry>, String
         .map_err(|e| format!("Failed to run git submodule status: {e}"))?;
 
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("git submodule status failed: {}", stderr.trim()));
+        return Err(crate::git_runner::format_git_command_error(
+            &out,
+            "git submodule status",
+        ));
     }
 
     // `.gitmodules` から各サブモジュールの追従ブランチ設定を事前に読み込む

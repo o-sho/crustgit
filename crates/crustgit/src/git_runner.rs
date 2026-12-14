@@ -302,8 +302,21 @@ fn pump_stream<R: Read>(mut reader: R, tx: UnboundedSender<GitStreamEvent>) -> b
 
 /// ストリームから受信した1行分のバイト列をデコードします。
 /// まず UTF-8 として検証し、無効なバイト列が含まれる場合のみ CP932 (`SHIFT_JIS`) でデコードします。
+/// ANSI エスケープシーケンス（`\x1b`）は保持したまま、`\t` を半角スペース 4 つに展開し、
+/// `\x1b` 以外の制御文字を除去します。
 fn decode_stream_line(bytes: &[u8]) -> String {
-    decode_git_output(bytes)
+    let decoded = decode_git_output(bytes);
+    let mut out = String::with_capacity(decoded.len());
+    for ch in decoded.chars() {
+        if ch == '\t' {
+            out.push_str("    ");
+        } else if ch.is_control() && ch != '\x1b' {
+            continue;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// Git のコマンド出力（`stdout` / `stderr`）バイト列をデコードします。
@@ -538,6 +551,15 @@ mod tests {
         assert_eq!(
             format_git_output_error(conflict_stderr, b"", Some(1), "git cherry-pick"),
             "error: could not apply abc1234\n    hint: Resolve conflicts"
+        );
+    }
+
+    #[test]
+    fn test_decode_stream_line_expands_tab_and_preserves_ansi() {
+        let raw = b"\x1b[31merror:\x1b[0m\thint: check\x07\tfile";
+        assert_eq!(
+            decode_stream_line(raw),
+            "\x1b[31merror:\x1b[0m    hint: check    file"
         );
     }
 }

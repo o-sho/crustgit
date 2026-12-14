@@ -477,15 +477,8 @@ impl BranchTagView {
                     let result = match cmd.output() {
                         Ok(out) if out.status.success() => Ok(()),
                         Ok(out) => {
-                            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                            let msg = if err.is_empty() {
-                                format!(
-                                    "`{cmd_str}` failed (exit code {})",
-                                    out.status.code().unwrap_or(-1)
-                                )
-                            } else {
-                                err
-                            };
+                            let msg =
+                                crate::git_runner::format_git_command_error(&out, &cmd_str);
                             logger::log_line("ERROR", &msg);
                             Err(msg)
                         }
@@ -520,18 +513,10 @@ impl BranchTagView {
                     cmd.args(["branch", "-d", &branch_c]).stdin(Stdio::null());
                     let result = match cmd.output() {
                         Ok(out) if out.status.success() => Ok(()),
-                        Ok(out) => {
-                            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                            Err(if err.is_empty() {
-                                format!(
-                                    "git branch -d {} failed (exit code {})",
-                                    branch_c,
-                                    out.status.code().unwrap_or(-1)
-                                )
-                            } else {
-                                err
-                            })
-                        }
+                        Ok(out) => Err(crate::git_runner::format_git_command_error(
+                            &out,
+                            &format!("git branch -d {branch_c}"),
+                        )),
                         Err(e) => Err(format!("Failed to execute git branch -d: {e}")),
                     };
                     let _ = tx.send(result);
@@ -2439,12 +2424,10 @@ pub fn load_branch_tag_snapshot(working_dir: &Path) -> Result<BranchTagSnapshot,
         .output()
         .map_err(|e| format!("Failed to execute git for-each-ref: {e}"))?;
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if err.is_empty() {
-            "git for-each-ref failed".to_string()
-        } else {
-            err
-        });
+        return Err(crate::git_runner::format_git_command_error(
+            &out,
+            "git for-each-ref",
+        ));
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
     let mut snap = parse_for_each_ref(&stdout);
@@ -2664,18 +2647,7 @@ fn format_git_failure_message(
     stderr: &[u8],
     exit_code: Option<i32>,
 ) -> String {
-    let stderr_str = String::from_utf8_lossy(stderr).trim().to_string();
-    if !stderr_str.is_empty() {
-        return stderr_str;
-    }
-    let stdout_str = String::from_utf8_lossy(stdout).trim().to_string();
-    if !stdout_str.is_empty() {
-        return stdout_str;
-    }
-    format!(
-        "`{cmd_str}` failed (exit code {})",
-        exit_code.unwrap_or(-1)
-    )
+    crate::git_runner::format_git_output_error(stderr, stdout, exit_code, cmd_str)
 }
 
 /// 指定文字数を超える文字列を中央省略（`head...tail`）形式に整形します。
@@ -2779,11 +2751,11 @@ mod tests {
         );
         assert_eq!(
             format_git_failure_message("git tag -d v1.0", b"", b"", Some(128)),
-            "`git tag -d v1.0` failed (exit code 128)"
+            "git tag -d v1.0 failed with exit code 128"
         );
         assert_eq!(
             format_git_failure_message("git tag -d v1.0", b"", b"", None),
-            "`git tag -d v1.0` failed (exit code -1)"
+            "git tag -d v1.0 failed (terminated by signal)"
         );
     }
 
