@@ -48,14 +48,16 @@ CrustGit/
 
 ## セットアップ方法
 
-1. Zip を任意のフォルダ（例: `C:\Tools\CrustGit`）に展開します（`crustgit_shell.dll` が参照されるため、アンインストールまで移動・削除しないでください）。
+1. Zip を管理者のみ書き込み可能なフォルダ（推奨例: `C:\Program Files\CrustGit`）に展開します（`crustgit_shell.dll` が参照されるため、アンインストールまで移動・削除しないでください）。
+   - ※ 複数ユーザー環境やセキュリティを重視する環境では、一般ユーザーが書き込み可能なフォルダ（例: `C:\Tools\CrustGit` やユーザー配下）への配置は避けてください（詳細は「セキュリティ上の注意」を参照）。
+   - ※ `C:\Program Files\CrustGit` へ展開する場合は管理者権限が必要です。
 2. **`install.bat`** を右クリックし、**「管理者として実行」** を選択します。
-3. 「この操作を正しく終了しました。」と表示されたら完了です。
+3. 「CrustGit Shell Extension registered successfully.」と表示されたら完了です。
    - **Windows 11 の場合**: 右クリックメニュー最下部の **「その他のオプションを表示」**（または `Shift + F10`）から使用します。
 
 ## アップデート方法（上書き更新）
 
-1. 新バージョンのファイルを既存フォルダへ**上書きコピー**します（パスが変わらないため `install.bat` の再実行は不要です）。
+1. 新バージョンのファイルを既存フォルダへ**上書きコピー**します（パスが変わらないため `install.bat` の再実行は不要です）。`C:\Program Files\CrustGit` 等に配置している場合は管理者権限で上書きしてください。
 2. DLL がロックされて上書きできない場合は、タスクマネージャーから **「エクスプローラー」を再起動** してから上書きしてください。
 
 ## アンインストール方法
@@ -66,9 +68,12 @@ CrustGit/
 ## 設定ファイルとログ
 
 - **設定**: `%APPDATA%\CrustGit\settings.json`（言語・テーマ・Diff/Merge ツール設定）
-- **ログ**: `crustgit.exe` と同階層の `crustgit.log`（書き込み不可時は `%TEMP%\crustgit\crustgit.log`、4MB で自動ローテーション）。About 画面の `[Open Log Folder]` から開けます。
+- **ログ**: `crustgit.exe` と同階層の `crustgit.log`（`C:\Program Files\CrustGit` 配下など書き込み権限がない場合は自動的に `%TEMP%\crustgit\crustgit.log` へフォールバック、4MB で自動ローテーション）。About 画面の `[Open Log Folder]` から現在使用中のログフォルダを開けます。
 
 ## セキュリティ上の注意
+
+- **配置ディレクトリの権限境界（Binary Planting 対策）**:
+  `install.bat` はシステム全体のレジストリ（`HKCR\CLSID\...` および `HKLM\...\Shell Extensions\Approved`）へ `crustgit_shell.dll` のパスを登録します。一般ユーザー（非管理者）が書き込み可能なフォルダに配置すると、別ユーザーや非特権プロセスが `crustgit_shell.dll` や `crustgit.exe` を差し替え、管理者権限で動作するエクスプローラー等へ任意のコードを読み込ませられるリスクがあります。複数ユーザー環境やセキュリティを重視する環境では、必ず `C:\Program Files\CrustGit` のような**管理者のみ書き込み可能なディレクトリ**へ配置してください（この場合もログは `%TEMP%\crustgit\crustgit.log` へフォールバックするため一般ユーザー権限のまま利用できます）。
 
 - **信頼できないリポジトリを開く際のリスク**:
   CrustGit は `libgit2` ではなく OS 上の `git.exe` を直接呼び出す **Git CLI ラッパー**です。悪意ある第三者から取得した信頼できないリポジトリを開いたり操作したりした場合、Git 本体の仕様によりリポジトリ内の設定やスクリプト（`.git/config` の `core.fsmonitor`・`core.sshCommand`・外部 diff/merge/filter ドライバ、`.git/hooks` 等）が実行されるリスクがあります。信頼できるリポジトリのみを開いてください。

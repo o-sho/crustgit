@@ -3,10 +3,16 @@ setlocal
 cd /d "%~dp0"
 
 set "DLL_PATH=%~dp0crustgit_shell.dll"
+set "EXE_PATH=%~dp0crustgit.exe"
 set "CLSID={7E4A9D3B-8F2C-4E1A-9B6D-3C5E7F1A2D8E}"
 
 if not exist "%DLL_PATH%" (
     echo [Error] crustgit_shell.dll not found in "%~dp0"
+    pause
+    exit /b 1
+)
+if not exist "%EXE_PATH%" (
+    echo [Error] crustgit.exe not found in "%~dp0"
     pause
     exit /b 1
 )

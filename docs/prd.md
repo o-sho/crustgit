@@ -71,6 +71,7 @@
   - `ICED_BACKEND=tiny-skia` を起動時に適用することで、KVM / SPICE / Hyper-V 等の GPU 非搭載 VM でも DXGI エラーや `opengl32.dll`（Mesa3D）の追加配置なしでそのまま軽快に動作する。
 - **配布パッケージ構成**:
   - 専用インストーラーや Rust 側のインストール処理は実装せず、以下の 4 ファイルを同梱した単一の Zip アーカイブとして配布する（セーフモード版の分離配布は不要）。
+  - **配置ディレクトリの推奨（Binary Planting 対策）**: `install.bat` はシステム全体（`HKCR` / `HKLM`）へ COM DLL を登録するため、複数ユーザー環境やセキュリティを重視する環境では、一般ユーザーが書き込めない `C:\Program Files\CrustGit` 等の**管理者のみ書き込み可能なディレクトリ**への配置を推奨する。
 
 | 同梱ファイル | 役割 |
 |---|---|
@@ -87,7 +88,7 @@
 
 - **操作ログ出力**:
   - 各操作トリガーと結果を `crustgit.exe` 横の `crustgit.log` に記録する（最大 4MB）。
-  - 権限エラー等で EXE 同階層へ書き込めない場合は `%TEMP%\crustgit\crustgit.log` へフォールバックする。
+  - `C:\Program Files\CrustGit` 配下への配置時など、権限エラー等で EXE 同階層へ書き込めない場合は `%TEMP%\crustgit\crustgit.log` へフォールバックし、一般ユーザー権限でも支障なく動作する。
   - 複数プロセス同時書き込みに備えて排他制御を行い、ログフォーマットにプロセス ID（PID）を含める。
   - URL に含まれる認証情報（`scheme://user:pass@host` / `scheme://token@host` の userinfo 部）は `scheme://***@host` にマスキングして記録する（`git@github.com:...` のような SSH 形式は対象外）。
 - **メニューアイコン**: コンテキストメニュー内の各アクション項目には、Codicons（EXE 側）および埋め込みアイコンフォントリソース（DLL 側）から描画したアイコンを付与する。

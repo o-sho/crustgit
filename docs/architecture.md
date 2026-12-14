@@ -53,6 +53,10 @@ DLL 自体は自己登録関数を持たず、バッチファイルから以下�
 | `HKCR\*\shellex\ContextMenuHandlers\CrustGit` | ファイル右クリック |
 | `HKCR\Directory\shellex\ContextMenuHandlers\CrustGit` | ディレクトリ右クリック |
 | `HKCR\Directory\Background\shellex\ContextMenuHandlers\CrustGit` | フォルダ背景右クリック |
+| `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved` | 承認済みシェル拡張の登録 |
+
+- **配置ディレクトリの権限境界（Binary Planting 対策）**:
+  システム全体（`HKCR` / `HKLM`）へ DLL の絶対パスを登録する性質上、一般ユーザーが書き込み可能なディレクトリに配置すると、非特権ユーザーや別プロセスによる `crustgit_shell.dll` / `crustgit.exe` の差し替え（管理者権限エクスプローラー等での任意コード実行）を許すリスクがある。複数ユーザー環境やセキュリティを重視する環境では、`C:\Program Files\CrustGit` など**管理者のみ書き込み可能なディレクトリ**への配置を推奨・前提とする（その場合、ログ出力は自動的に `%TEMP%\crustgit\crustgit.log` へフォールバックする）。
 
 #### リポジトリ判定・HEAD 取得・状態警告ロジック
 - **アンカーパス特定**:
@@ -424,7 +428,7 @@ pub struct FileFormat {
 
 ## 4. エラーハンドリングとログ
 
-- **出力先**: EXE 同階層の `crustgit.log`（書き込み不可時は `%TEMP%\crustgit\crustgit.log` へフォールバックし、実ディレクトリを About の `[Open Log Folder]` から参照）。
+- **出力先**: EXE 同階層の `crustgit.log`。`C:\Program Files\CrustGit` 配下など一般ユーザー権限で EXE 同階層へ書き込めないディレクトリに配置した場合は、自動的に `%TEMP%\crustgit\crustgit.log` へフォールバックし、実ディレクトリを About の `[Open Log Folder]` から参照できるようにする（2.1 項の管理者専用ディレクトリ配置推奨と整合）。
 - **排他制御**: 複数プロセス同時書き込み防止のためファイルロックを使用（ロック取得失敗時はエラー無視で続行）。
 - **ローテーション**: 起動時に 4MB 超過していれば `crustgit.log.old` へリネーム（旧ファイルは破棄）して新規作成する。
 - **記録内容**:
