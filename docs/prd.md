@@ -89,6 +89,7 @@
   - 各操作トリガーと結果を `crustgit.exe` 横の `crustgit.log` に記録する（最大 4MB）。
   - 権限エラー等で EXE 同階層へ書き込めない場合は `%TEMP%\crustgit\crustgit.log` へフォールバックする。
   - 複数プロセス同時書き込みに備えて排他制御を行い、ログフォーマットにプロセス ID（PID）を含める。
+  - URL に含まれる認証情報（`scheme://user:pass@host` / `scheme://token@host` の userinfo 部）は `scheme://***@host` にマスキングして記録する（`git@github.com:...` のような SSH 形式は対象外）。
 - **メニューアイコン**: コンテキストメニュー内の各アクション項目には、Codicons（EXE 側）および埋め込みアイコンフォントリソース（DLL 側）から描画したアイコンを付与する。
 
 ### 3.1. 複数選択および対象アイテムのスコープ仕様（COM DLL 側の責務）
@@ -182,11 +183,12 @@
   - **クローズ保護**: `iced::window::close_requests()` を購読し、実行中はウィンドウ終了をブロックして `.git/index.lock` 残留を防ぐ。
   - **認証プロンプトの GUI 委譲**: `stdin` は `Stdio::null()` で閉じ、`GIT_ASKPASS` / `SSH_ASKPASS` 経由で認証要求があった場合のみ自アプリのパスワード入力ダイアログを起動する。
 - **3. 確認フェーズ**:
-  - **実行コマンド表示**: 上部に実際に実行したコマンド文字列を表示する。
+  - **実行コマンド表示**: 上部に実際に実行したコマンド文字列を表示する（URL 内の認証情報 `scheme://user:pass@host` / `scheme://token@host` は `scheme://***@host` にマスキングして表示し、実際に `git.exe` へ渡す引数自体はマスキングしない）。
   - **出力ログ領域**:
     - コンソールログ領域は黒背景 `container::Style` を基調とし、`color.ui=always` を強制して ANSI カラーコードをパースし `rich_text!` の `Span` 列へ変換・再現描画する。
     - ANSI 未付与行でも `fatal:` / `error:`（赤）、`warning:`（黄）、`hint:`（シアン）はフォールバック色付けを行う。
     - `\r` を検知した場合はログ末尾行を上書き更新し、プログレスバーを再現する。
+    - ストリーミング出力・エラーダイアログ・`[Copy Log]` 対象テキストに含まれる URL 内の認証情報（userinfo 部）も同様に `scheme://***@host` にマスキングする。
   - **ステータスフッター**:
     - 結果要約バッジを背景色＋白文字で表示する（正常: 緑 `CHECK` + `Success` / 警告: アンバー `WARNING` + `Completed with warnings` / 失敗: 赤 `X` + `Failed`）。
     - 出力ログ全文コピー用の `[Copy Log]` ボタンを配置する（`iced::clipboard::write`）。

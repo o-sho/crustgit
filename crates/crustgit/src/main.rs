@@ -408,6 +408,7 @@ fn relative_repo_path(working_dir: &std::path::Path, anchor_path: &std::path::Pa
 
 /// エラー表示用の独立ウィンドウモーダルダイアログを起動します。
 fn show_error_dialog(title: &str, message: String) {
+    let message = logger::mask_url_credentials(&message);
     struct ErrorDialogApp {
         message: String,
     }

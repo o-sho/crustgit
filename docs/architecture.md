@@ -428,6 +428,10 @@ pub struct FileFormat {
 - **記録内容**:
   - プロセス ID（PID）
   - DLL から受け取った起動引数
-  - 実行した Git コマンド完全文字列
+  - 実行した Git コマンド完全文字列（URL 内の認証情報 `scheme://user:pass@host` / `scheme://token@host` は `scheme://***@host` にマスキングして記録）
   - 終了コード（Exit Code）および標準エラー出力（`stderr`）
   - パニック時のスタックトレース（panic hook 設定）
+- **機密情報のマスキング**:
+  - `logger::mask_url_credentials` により、`scheme://user:pass@host` や `scheme://token@host` 形式の URL userinfo 部を `scheme://***@host` に置換する。
+  - `crustgit.log` へのログ出力、コンソール画面の表示・`[Copy Log]`・`command_preview`、およびエラーダイアログ出力時にマスキングを適用する（実際に `std::process::Command` へ渡す引数自体はマスキングしない）。
+  - `scheme://` を伴わない SSH 形式（`git@github.com:...`）やパス・クエリ内の `@` は誤検知防止のためマスキング対象外とする。

@@ -114,8 +114,9 @@ pub fn spawn_streaming_git_sequence_with_stdin(
 
         for (idx, args) in commands.into_iter().enumerate() {
             let cmd_str = format!("git {}", args.join(" "));
-            logger::log_line("EXEC", &format!("cwd={:?} cmd={cmd_str}", working_dir_owned));
-            let _ = tx.unbounded_send(GitStreamEvent::AppendLine(format!("> {cmd_str}")));
+            let masked_cmd = logger::mask_url_credentials(&cmd_str);
+            logger::log_line("EXEC", &format!("cwd={:?} cmd={masked_cmd}", working_dir_owned));
+            let _ = tx.unbounded_send(GitStreamEvent::AppendLine(format!("> {masked_cmd}")));
 
             let current_stdin = stdin_opt.take();
             let mut cmd = new_git_command(&working_dir_owned, true);
@@ -131,10 +132,10 @@ pub fn spawn_streaming_git_sequence_with_stdin(
             let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => {
-                    let msg = format!(
+                    let msg = logger::mask_url_credentials(&format!(
                         "Failed to execute git in {}: {e}",
                         working_dir_owned.display()
-                    );
+                    ));
                     logger::log_line("ERROR", &msg);
                     let _ = tx.unbounded_send(GitStreamEvent::SpawnError(msg));
                     return;
@@ -175,7 +176,7 @@ pub fn spawn_streaming_git_sequence_with_stdin(
                 Err(_) => -1,
             };
 
-            logger::log_line("DONE", &format!("cmd=`{cmd_str}` exit_code={exit_code}"));
+            logger::log_line("DONE", &format!("cmd=`{masked_cmd}` exit_code={exit_code}"));
 
             if exit_code != 0 || idx + 1 == total {
                 let _ = tx.unbounded_send(GitStreamEvent::Finished {
@@ -316,7 +317,7 @@ fn decode_stream_line(bytes: &[u8]) -> String {
             out.push(ch);
         }
     }
-    out
+    logger::mask_url_credentials(&out)
 }
 
 /// Git のコマンド出力（`stdout` / `stderr`）バイト列をデコードします。
@@ -355,7 +356,7 @@ pub fn sanitize_display_text(input: &str) -> String {
             out.push(ch);
         }
     }
-    out
+    logger::mask_url_credentials(&out)
 }
 
 /// `stderr` / `stdout` バイト列と終了コードから Git コマンド失敗時のエラーメッセージを整形します。
@@ -561,5 +562,28 @@ mod tests {
             decode_stream_line(raw),
             "\x1b[31merror:\x1b[0m    hint: check    file"
         );
+    }
+
+    #[test]
+    fn test_stream_and_error_output_mask_url_credentials() {
+        let stream_raw = b"\x1b[31mfatal:\x1b[0m repository 'https://user:secret@github.com/org/repo.git/' not found";
+        assert_eq!(
+            decode_stream_line(stream_raw),
+            "\x1b[31mfatal:\x1b[0m repository 'https://***@github.com/org/repo.git/' not found"
+        );
+
+        let err = format_git_output_error(
+            b"fatal: unable to access 'https://token123@example.com/org/repo.git/': Failed\n",
+            b"",
+            Some(128),
+            "git clone https://token123@example.com/org/repo.git",
+        );
+        assert_eq!(
+            err,
+            "fatal: unable to access 'https://***@example.com/org/repo.git/': Failed"
+        );
+
+        let ssh = decode_stream_line(b"Cloning from git@github.com:org/repo.git");
+        assert_eq!(ssh, "Cloning from git@github.com:org/repo.git");
     }
 }

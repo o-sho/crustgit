@@ -688,7 +688,7 @@ impl ConsoleView {
         // 実行状態へ遷移し、バックグラウンドストリーミングスレッドを開始
         self.suggest_pull_rebase = false;
         self.command_preview = if cmds.len() == 1 {
-            format!("git {}", cmds[0].join(" "))
+            crate::logger::mask_url_credentials(&format!("git {}", cmds[0].join(" ")))
         } else {
             String::new()
         };
