@@ -10,7 +10,7 @@ use iced::keyboard::{self, key::Named, Key};
 use iced::widget::{
     button, column, container, row, rule, scrollable, space, text, Space,
 };
-use iced::{Alignment, Background, Border, Color, Element, Font, Length, Subscription, Task};
+use iced::{Alignment, Background, Border, Color, Element, Length, Subscription, Task};
 
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
 use crate::git_runner::{decode_git_output, new_git_command, strip_unc_prefix};
@@ -229,10 +229,7 @@ impl SubmoduleDiffViewApp {
                     .font(ICON_FONT)
                     .size(16)
                     .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderIcon)),
-                text("Submodule Diff").size(16).font(Font {
-                    weight: iced::font::Weight::Bold,
-                    ..Default::default()
-                }),
+                text("Submodule Diff").size(16).font(crate::fonts::ui_bold_font()),
                 text("|")
                     .size(14)
                     .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderSeparator)),
@@ -308,7 +305,7 @@ impl SubmoduleDiffViewApp {
                         content = content.push(
                             row![
                                 text(format!("Commit: {}", c.full_hash))
-                                    .font(crate::fonts::MONO_FONT)
+                                    .font(crate::fonts::mono_font())
                                     .size(13),
                                 copy_icon_button(c.full_hash.clone()),
                                 text(tr(self.lang, TextKey::SubmoduleNoPointerChange))
@@ -322,14 +319,14 @@ impl SubmoduleDiffViewApp {
                         if !meta.is_empty() {
                             content = content.push(
                                 text(format!("  {meta}"))
-                                    .font(Font::MONOSPACE)
+                                    .font(crate::fonts::mono_font())
                                     .size(13),
                             );
                         }
                         if !c.subject.is_empty() {
                             content = content.push(
                                 text(format!("  {}", c.subject))
-                                    .font(Font::MONOSPACE)
+                                    .font(crate::fonts::mono_font())
                                     .size(13),
                             );
                         }
@@ -337,7 +334,7 @@ impl SubmoduleDiffViewApp {
                     None => {
                         content = content.push(
                             row![
-                                text("Commit: (none)").font(Font::MONOSPACE).size(13),
+                                text("Commit: (none)").font(crate::fonts::mono_font()).size(13),
                                 text(tr(self.lang, TextKey::SubmoduleNoPointerChange))
                                     .size(12)
                                     .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)),
@@ -490,7 +487,7 @@ fn copy_icon_button<'a>(value: String) -> Element<'a, Message> {
 
 /// パネル横幅いっぱいの背景色付き帯としてテキストを描画します。
 fn render_full_width_band<'a>(bg: Color, fg: Color, content: String) -> Element<'a, Message> {
-    container(text(content).font(Font::MONOSPACE).size(13).color(fg))
+    container(text(content).font(crate::fonts::mono_font()).size(13).color(fg))
         .width(Length::Fill)
         .padding([4, 8])
         .style(move |_theme| container::Style {

@@ -1075,7 +1075,7 @@ impl LogsActionController {
                         ))
                         .size(13),
                         text(short_list.as_str())
-                            .font(crate::fonts::MONO_FONT)
+                            .font(crate::fonts::mono_font())
                             .size(13),
                     ]
                     .align_y(Alignment::Center),
@@ -1117,7 +1117,7 @@ impl LogsActionController {
                     row![
                         text(format!("Reset '{current_branch}' to ")).size(16),
                         text(short_hash.as_str())
-                            .font(crate::fonts::MONO_FONT)
+                            .font(crate::fonts::mono_font())
                             .size(16),
                     ]
                     .align_y(Alignment::Center),
@@ -1223,7 +1223,7 @@ impl LogsActionController {
                     row![
                         text(format!("Restore {} file(s) from commit ", paths.len())).size(13),
                         text(newest_short_hash.as_str())
-                            .font(crate::fonts::MONO_FONT)
+                            .font(crate::fonts::mono_font())
                             .size(13),
                         text(" into working tree?").size(13),
                     ]
@@ -1269,7 +1269,7 @@ impl LogsActionController {
                     row![
                         text("Create Tag at ").size(16),
                         text(short_hash.as_str())
-                            .font(crate::fonts::MONO_FONT)
+                            .font(crate::fonts::mono_font())
                             .size(16),
                     ]
                     .align_y(Alignment::Center),
@@ -1384,7 +1384,7 @@ impl LogsActionController {
                     row![
                         text("Edit Commit Message (").size(16),
                         text(short_hash.as_str())
-                            .font(crate::fonts::MONO_FONT)
+                            .font(crate::fonts::mono_font())
                             .size(16),
                         text(")").size(16),
                     ]
@@ -1452,7 +1452,7 @@ impl LogsActionController {
                     row![
                         text("Create New Branch from ").size(16),
                         text(short_hash.as_str())
-                            .font(crate::fonts::MONO_FONT)
+                            .font(crate::fonts::mono_font())
                             .size(16),
                     ]
                     .align_y(Alignment::Center),

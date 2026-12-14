@@ -270,7 +270,7 @@ pub fn table_row_button_style(
         background: Some(Background::Color(bg)),
         text_color: ColorKey::TextPrimary.from_iced(theme),
         border: Border {
-            radius: 2.0.into(),
+            radius: 0.0.into(),
             ..Default::default()
         },
         ..Default::default()

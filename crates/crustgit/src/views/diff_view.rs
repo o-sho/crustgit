@@ -12,7 +12,7 @@ use iced::futures::channel::oneshot;
 use iced::widget::{
     button, column, container, operation, row, scrollable, space, text, Id, Space,
 };
-use iced::{Alignment, Background, Border, Element, Font, Length, Subscription, Task};
+use iced::{Alignment, Background, Border, Element, Length, Subscription, Task};
 use similar::{DiffOp, TextDiff};
 
 use crate::encoding::{detect_and_decode, FileFormat, LineEnding};
@@ -514,7 +514,7 @@ impl DiffViewApp {
 
     /// 指定した行インデックスへ仮想スクロールを移動します。
     fn scroll_to_hunk(&mut self, row_idx: usize) -> Task<Message> {
-        const ROW_HEIGHT: f32 = 20.0;
+        const ROW_HEIGHT: f32 = 22.0;
         let total_rows = match &self.state {
             ViewState::Ready { rows, .. } => rows.len(),
             _ => 0,
@@ -588,7 +588,7 @@ fn render_diff_table<'a>(
     viewport_height: f32,
     scroll_id: Id,
 ) -> Element<'a, Message> {
-    const ROW_HEIGHT: f32 = 20.0;
+    const ROW_HEIGHT: f32 = 22.0;
     let total_rows = rows.len();
     // 仮想スクロールの可視範囲を計算（スクロール時のちらつき防止のため前後 5 行を余分に描画）
     let overscan = 5usize;
@@ -603,7 +603,7 @@ fn render_diff_table<'a>(
 
     let visible_count_actual = end.saturating_sub(start);
     // 最長行の文字数から横幅を概算（最低 900px を確保）
-    let row_width = (140.0 + max_chars as f32 * 7.5).max(900.0);
+    let row_width = (140.0 + max_chars as f32 * 8.0).max(900.0);
 
     let mut row_elements: Vec<Element<'a, Message>> = Vec::with_capacity(visible_count_actual + 2);
     if top_spacer > 0.0 {
@@ -671,15 +671,16 @@ fn render_unified_diff_row<'a>(
     let left_ln = format_line_no(row_data.left_line_no, left_empty);
     let right_ln = format_line_no(row_data.right_line_no, right_empty);
 
-    let left_ln_widget = text(left_ln).font(Font::MONOSPACE).size(12.0).color(ln_color);
-    let right_ln_widget = text(right_ln).font(Font::MONOSPACE).size(12.0).color(ln_color);
+    let mono = crate::fonts::mono_font();
+    let left_ln_widget = text(left_ln).font(mono).size(13.0).color(ln_color);
+    let right_ln_widget = text(right_ln).font(mono).size(13.0).color(ln_color);
     let marker_widget = text(marker)
-        .font(Font::MONOSPACE)
-        .size(12.0)
+        .font(mono)
+        .size(13.0)
         .color(fg);
     let code_widget = text(row_data.text.as_str())
-        .font(Font::MONOSPACE)
-        .size(12.0)
+        .font(mono)
+        .size(13.0)
         .color(fg)
         .wrapping(iced::widget::text::Wrapping::None);
 
@@ -1142,7 +1143,7 @@ fn render_header_meta_cell<'a>(
         ),
     };
 
-    container(text(label.to_string()).font(Font::MONOSPACE).size(11.5).color(fg))
+    container(text(label.to_string()).font(crate::fonts::mono_font()).size(11.5).color(fg))
         .width(width)
         .center_x(width)
         .padding([3, 4])

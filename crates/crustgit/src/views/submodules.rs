@@ -552,10 +552,7 @@ impl SubmodulesView {
             .on_press(Message::ClearSelection)
             .into()
         } else {
-            let bold_font = iced::Font {
-                weight: iced::font::Weight::Bold,
-                ..iced::Font::DEFAULT
-            };
+            let bold_font = crate::fonts::ui_bold_font();
             // 2-a. テーブルヘッダー行（Status / Path / Commit / Branch）
             let header = container(
                 row![
@@ -603,7 +600,7 @@ impl SubmodulesView {
 
                 // Commit 列：短縮ハッシュ（等幅フォント）＋初期化済みならコミット詳細ツールチップ
                 let commit_label = text(&entry.short_hash)
-                    .font(crate::fonts::MONO_FONT)
+                    .font(crate::fonts::mono_font())
                     .size(13);
                 let commit_cell: Element<'_, Message> = if let Some(tip) = &entry.commit_tooltip {
                     container(tooltip(

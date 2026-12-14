@@ -1484,10 +1484,7 @@ impl ConsoleView {
                     spans.push(sp);
                 }
             }
-            #[cfg(target_os = "windows")]
-            let console_font = iced::Font::with_name("Consolas");
-            #[cfg(not(target_os = "windows"))]
-            let console_font = iced::Font::MONOSPACE;
+            let console_font = crate::fonts::mono_font();
             log_col = log_col.push(rich_text(spans).font(console_font));
         }
 

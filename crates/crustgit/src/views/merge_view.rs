@@ -14,7 +14,7 @@ use iced::widget::{
     button, column, container, operation, row, scrollable, space, stack, text, text_editor,
     tooltip, Column, Id, Space,
 };
-use iced::{Alignment, Background, Border, Color, Element, Font, Length, Size, Task};
+use iced::{Alignment, Background, Border, Color, Element, Length, Size, Task};
 
 use crate::encoding::{detect_and_decode, FileFormat, LineEnding};
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
@@ -625,7 +625,7 @@ impl MergeViewApp {
                 crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeNeutralBg)
             };
             header_left = header_left.push(badge_container(
-                text(&self.encoding_badge).font(Font::MONOSPACE).size(11.5),
+                text(&self.encoding_badge).font(crate::fonts::mono_font()).size(11.5),
                 badge_bg,
             ));
         }
@@ -1056,7 +1056,7 @@ impl MergeViewApp {
                 card_col = card_col.push(
                     container(
                         crate::views::multiline_editor::scrollable_text_editor(editor_content)
-                            .font(Font::MONOSPACE)
+                            .font(crate::fonts::mono_font())
                             .on_action(move |action| Message::ManualEditorAction(index, action))
                             .style(|theme: &iced::Theme, status| {
                                 let mut s = text_editor::default(theme, status);
@@ -1126,17 +1126,18 @@ impl MergeViewApp {
 
 /// 競合していない通常行（1行分）を行番号付きで描画します（仮想スクロール用）。
 fn render_normal_line<'a>(line_no: usize, line_text: &'a str) -> Element<'a, Message> {
+    let mono = crate::fonts::mono_font();
     container(
         row![
             text(format!("{line_no:>4}"))
-                .font(Font::MONOSPACE)
+                .font(mono)
                 .size(12.5)
                 .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
                     NORMAL_LINE_HEIGHT
                 )))
                 .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
             text(line_text)
-                .font(Font::MONOSPACE)
+                .font(mono)
                 .size(12.5)
                 .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
                     NORMAL_LINE_HEIGHT
@@ -1206,7 +1207,7 @@ fn render_labeled_section<'a>(
                 )))
                 .color(fg),
             text(body)
-                .font(Font::MONOSPACE)
+                .font(crate::fonts::mono_font())
                 .size(12.5)
                 .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
                     NORMAL_LINE_HEIGHT

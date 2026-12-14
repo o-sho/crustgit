@@ -40,6 +40,8 @@ const MIN_WINDOW_HEIGHT: f32 = 420.0;
 const ROW_HEIGHT: f32 = 24.0;
 /// セクション見出し行の高さ（本体 `22px` + 下マージン `6px` 込み、px）。
 const HEADER_ROW_HEIGHT: f32 = 28.0;
+/// リスト上下の内側余白（px、スクロールクリップ境界を外枠と一致させるため内側に配置）。
+const LIST_VERTICAL_PADDING: f32 = 6.0;
 
 /// Branch / Tag ウィンドウを起動します。
 pub fn run_branch_tag_view(working_dir: PathBuf) {
@@ -746,7 +748,8 @@ impl BranchTagView {
                 self.context_menu = None;
                 self.hovered_tooltip = None;
                 self.rebuild_cached_rows();
-                let max_y = (self.total_cached_height() - self.list_viewport_height.max(100.0))
+                let max_y = (self.total_cached_height() + LIST_VERTICAL_PADDING * 2.0
+                    - self.list_viewport_height.max(100.0))
                     .max(0.0);
                 let clamped = self.current_scroll_offset().clamp(0.0, max_y);
                 self.set_current_scroll_offset(clamped);
@@ -760,7 +763,8 @@ impl BranchTagView {
                 self.context_menu = None;
                 self.hovered_tooltip = None;
                 self.rebuild_cached_rows();
-                let max_y = (self.total_cached_height() - self.list_viewport_height.max(100.0))
+                let max_y = (self.total_cached_height() + LIST_VERTICAL_PADDING * 2.0
+                    - self.list_viewport_height.max(100.0))
                     .max(0.0);
                 let clamped = self.current_scroll_offset().clamp(0.0, max_y);
                 self.set_current_scroll_offset(clamped);
@@ -1349,7 +1353,7 @@ impl BranchTagView {
         let (first_idx, last_idx, top_spacer, bottom_spacer) =
             crate::views::compute_virtual_window_variable(
                 total,
-                scroll_offset,
+                (scroll_offset - LIST_VERTICAL_PADDING).max(0.0),
                 vp_h,
                 6,
                 |i| match self.cached_rows[i] {
@@ -1408,9 +1412,9 @@ impl BranchTagView {
             mouse_area(
                 container(content)
                     .padding(iced::Padding {
-                        top: 0.0,
+                        top: LIST_VERTICAL_PADDING,
                         right: 14.0,
-                        bottom: 0.0,
+                        bottom: LIST_VERTICAL_PADDING,
                         left: 0.0,
                     })
                     .width(Length::Fill),
@@ -1423,7 +1427,7 @@ impl BranchTagView {
         .height(Length::Fill);
 
         container(scroll)
-            .padding([4, 4])
+            .padding([0, 4])
             .width(Length::Fill)
             .height(Length::Fill)
             .style(crate::views::panel_container_style)
@@ -2244,10 +2248,7 @@ fn section_header<'a>(title: &str, open: bool, on_toggle: Message) -> Element<'a
     let toggle_btn = button(
         row![
             text(icon.to_string()).font(ICON_FONT).size(11),
-            text(title.to_string()).size(13).font(iced::Font {
-                weight: iced::font::Weight::Bold,
-                ..iced::Font::DEFAULT
-            }),
+            text(title.to_string()).size(13).font(crate::fonts::ui_bold_font()),
         ]
         .spacing(6)
         .align_y(Alignment::Center)
@@ -2279,7 +2280,7 @@ fn section_header<'a>(title: &str, open: bool, on_toggle: Message) -> Element<'a
 fn row_meta<'a>(item: &'a RefItem) -> Element<'a, Message> {
     row![
         text(&item.short_hash)
-            .font(crate::fonts::MONO_FONT)
+            .font(crate::fonts::mono_font())
             .size(13)
             .wrapping(text::Wrapping::None)
             .color(crate::theme::color(

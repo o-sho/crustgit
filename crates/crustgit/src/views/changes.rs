@@ -10,8 +10,8 @@ use std::process::{Command, Stdio};
 
 use iced::keyboard::Modifiers;
 use iced::widget::{
-    button, checkbox, column, container, mouse_area, row, rule, scrollable, space, stack, text,
-    text_editor, text_input, tooltip, Column, Space,
+    button, checkbox, column, container, mouse_area, operation, row, rule, scrollable, space,
+    stack, text, text_editor, text_input, tooltip, Column, Id, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Task};
 
@@ -34,6 +34,8 @@ const EMPTY_TREE_HASH: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const ROW_HEIGHT: f32 = 24.0;
 /// 仮想スクロール用のセクション見出し行高さ（本体 `22px` + 下マージン `6px` 込み、px）。
 const HEADER_ROW_HEIGHT: f32 = 28.0;
+/// ファイルリスト上下の内側余白（px、スクロールクリップ境界を外枠と一致させるため内側に配置）。
+const LIST_VERTICAL_PADDING: f32 = 6.0;
 
 /// Changes 画面のデフォルトウィンドウ幅。
 pub const DEFAULT_WINDOW_WIDTH: f32 = 900.0;
@@ -327,6 +329,7 @@ pub struct ChangesApp {
     collapsed_ignored: bool,
     scroll_offset_y: f32,
     viewport_height: f32,
+    list_scroll_id: Id,
     /// 仮想スクロール用にフラット化した表示行キャッシュ。
     cached_rows: Vec<CachedRow>,
 
@@ -377,6 +380,7 @@ impl ChangesApp {
             collapsed_ignored: false,
             scroll_offset_y: 0.0,
             viewport_height: 600.0,
+            list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
             selected_paths: HashSet::new(),
             last_selected_path: None,
@@ -538,6 +542,10 @@ impl ChangesApp {
                 self.last_selected_path = None;
                 self.context_menu = None;
                 self.rebuild_cached_rows();
+                return operation::scroll_to(
+                    self.list_scroll_id.clone(),
+                    operation::AbsoluteOffset { x: 0.0, y: 0.0 },
+                );
             }
             Message::ToggleShowIgnored(v) => {
                 self.show_ignored = v;
@@ -1550,7 +1558,7 @@ impl ChangesApp {
         let overscan = 6usize;
         let (start, end, top_spacer, bottom_spacer) = crate::views::compute_virtual_window_variable(
             total_rows,
-            self.scroll_offset_y,
+            (self.scroll_offset_y - LIST_VERTICAL_PADDING).max(0.0),
             self.viewport_height,
             overscan,
             |i| match &self.cached_rows[i] {
@@ -1588,10 +1596,7 @@ impl ChangesApp {
                         text(arrow).size(11).color(text_primary),
                         text(format!("{title} ({count_str})"))
                             .size(13)
-                            .font(iced::Font {
-                                weight: iced::font::Weight::Bold,
-                                ..iced::Font::DEFAULT
-                            })
+                            .font(crate::fonts::ui_bold_font())
                             .color(text_primary),
                     ]
                     .spacing(6)
@@ -1691,21 +1696,22 @@ impl ChangesApp {
             mouse_area(
                 container(content)
                     .padding(iced::Padding {
-                        top: 0.0,
+                        top: LIST_VERTICAL_PADDING,
                         right: 14.0,
-                        bottom: 0.0,
+                        bottom: LIST_VERTICAL_PADDING,
                         left: 0.0,
                     })
                     .width(Length::Fill),
             )
             .on_press(Message::ClearSelection),
         )
+        .id(self.list_scroll_id.clone())
         .on_scroll(Message::ListScrolled)
         .width(Length::Fill)
         .height(Length::Fill);
 
         container(scroll)
-            .padding([4, 4])
+            .padding([0, 4])
             .width(Length::Fill)
             .height(Length::Fill)
             .style(crate::views::panel_container_style)
@@ -3444,6 +3450,7 @@ mod tests {
             collapsed_ignored: false,
             scroll_offset_y: 0.0,
             viewport_height: 600.0,
+            list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
             selected_paths: HashSet::new(),
             last_selected_path: None,

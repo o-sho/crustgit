@@ -52,7 +52,7 @@
   - **UI 描画**: `iced`（Elm アーキテクチャ: `State` / `Message` / `update` / `view`）＋ `tiny-skia` ソフトウェア 2D レンダラーをデフォルトとする。各ウィンドウは `window::Position::Centered` を指定し、デフォルトサイズで画面中央に起動する。
   - **フォント構成**:
     - アイコン表示用に **Microsoft Codicons（`crates/common/assets/codicon.ttf`、約 150KB、CC-BY-4.0）を `crustgit-common` クレート経由で埋め込み**、`iced::Settings::fonts` へ登録する。
-    - 日本語・一般テキスト表示用にはバイナリサイズ肥大化を防ぐためフォントファイルは同梱せず、`iced` 内蔵 `cosmic-text` エンジンによる Windows システムフォントフォールバック（`Meiryo` / `Yu Gothic` / `Segoe UI Emoji` 等）を利用する。
+    - 日本語・一般テキスト表示用にはバイナリサイズ肥大化を防ぐためフォントファイルは同梱せず、`iced` 内蔵 `cosmic-text` エンジンによる Windows システムフォントフォールバック（`Meiryo` 優先（未導入時は `Yu Gothic UI` / `Yu Gothic` / `MS Gothic` へフォールバック） / `Segoe UI Emoji` 等）を利用する。
   - **多言語対応方針**:
     - DLL と EXE 間の設定共有は行わず、DLL 側の右クリックメニュー表記は英語固定とする。
     - EXE 側は初回起動時に Windows API（`GetUserDefaultUILanguage` 等）で OS 表示言語を自動判定する（日本語環境は `日本語`、それ以外は `English`）。
@@ -288,7 +288,7 @@
 - **①ログリスト（仮想スクロールテーブル）**:
   - 仮想スクロール（`VirtualList`）、4 カラム（`Date`（`yyyy/MM/dd HH:mm:ss`） / `Hash` / `Author` / `Message`）、全カラム幅ドラッグ調整可能（`mouse_area` ヘッダー境界ハンドル）。
   - `origin/HEAD` は除外し、対象ブランチ固有の追跡リモートを解決してローカル・追跡リモート双方を起点に取得する。
-  - `Hash` カラムは `[コミットタイプバッジ] ハッシュ [先端バッジ]` 形式で表示する（短縮ハッシュは等幅フォント・Windows は `Consolas` で描画し、その前に第 1 親本線／本線外と通常／マージを組み合わせた 4 種の Codicons アイコン、後ろにローカル先端 `PIN`・追跡リモート先端 `GLOBE`・タグ有無 `TAG` の各 Codicons アイコンをコンパクトに表示）。進行・分岐ハイライト（未 Push＝薄い青、未 Pull / 分岐＝薄い赤）も行う。
+  - `Hash` カラムは `[コミットタイプバッジ] ハッシュ [先端バッジ]` 形式で表示する（短縮ハッシュは等幅フォント・Windows は `Cascadia Mono`（未導入時は `Consolas` へフォールバック）で描画し、その前に第 1 親本線／本線外と通常／マージを組み合わせた 4 種の Codicons アイコン、後ろにローカル先端 `PIN`・追跡リモート先端 `GLOBE`・タグ有無 `TAG` の各 Codicons アイコンをコンパクトに表示）。進行・分岐ハイライト（未 Push＝薄い青、未 Pull / 分岐＝薄い赤）も行う。
   - 単一・複数選択を問わず、最古選択コミットの第 1 親（`<oldest>^1`、初回コミット時は空ツリーハッシュ）〜最新選択コミット（`<newest>`）の 2 点間差分を表示する。
 - **②コミット詳細プレビューペイン**:
   - 単一選択時: フルハッシュ、作成者、日時（`yyyy/MM/dd HH:mm:ss`）、フルメッセージ（本文含む）、付与タグ名・リモート参照名一覧を表示。マージコミット時は取り込まれた子コミット一覧（`Merged Commits (N)`、日時 `yyyy/MM/dd HH:mm:ss`）も列挙する。

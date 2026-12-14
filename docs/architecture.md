@@ -101,7 +101,7 @@ DLL 自体は自己登録関数を持たず、バッチファイルから以下�
 - **フォント初期化（Codicons + システムフォントフォールバック）**:
   - アイコン描画用には **Microsoft Codicons（`codicon.ttf`、約 150KB、CC-BY-4.0 License）** を共通クレート `crustgit-common` 経由で `include_bytes!` でバイナリ内に埋め込み、`iced::Settings::fonts` で起動時に登録する。
   - `crustgit-common::icons` にアイコンの Unicode コードポイント（`char`）定数を集約し、`crustgit` 側の `fonts.rs` で `ICON_FONT` 定数と `icons` を再エクスポートして `text(icon).font(ICON_FONT)` で描画する。
-  - 日本語・一般テキスト表示用には配布サイズ削減のため外部フォントを同梱せず、`iced` 内蔵の `cosmic-text` テキストエンジンによる OS システムフォントフォールバック（Windows 環境の `Meiryo` / `Yu Gothic` / `MS Gothic` / `Segoe UI Emoji` 等）を利用する。環境により絵文字が豆腐化する場合は Codicons グリフまたは ASCII バッジへフォールバック可能とする。
+  - 日本語・一般テキスト表示用には配布サイズ削減のため外部フォントを同梱せず、`iced` 内蔵の `cosmic-text` テキストエンジンによる OS システムフォントフォールバック（Windows 環境は `Meiryo` 優先（未導入時は `Yu Gothic UI` / `Yu Gothic` / `MS Gothic` へフォールバック） / `Segoe UI Emoji` 等）を利用する。環境により絵文字が豆腐化する場合は Codicons グリフまたは ASCII バッジへフォールバック可能とする。
 - **日本語 IME 入力ガード**:
   - `iced`（`cosmic-text` + `winit`）はネイティブの IME プリエディット（変換中文字列表示）をサポートする。
   - 検索ボックスや単一行入力モーダル（Askpass / Rename / Create Tag / Create New Branch / Create Stash 等）において、`text_input::on_submit` は IME 変換確定の `Enter` と区別して処理し、変換確定直後の誤送信やフォーカス喪失を防ぐ。
@@ -255,7 +255,7 @@ enum ViewState<T> {
   - 対象ブランチごとの追跡リモートを `git rev-parse --abbrev-ref --symbolic-full-name <target_ref>@{upstream}` で解決する。
   - ローカルブランチかつ追跡リモートありの場合は `git log <target> <upstream>` で双方を起点に取得する。
   - `git rev-list <upstream>..<target>`（未 Push＝薄い青）と `git rev-list <target>..<upstream>`（未 Pull / 分岐＝薄い赤）で `Hash` セル背景を塗り分ける。
-  - `Hash` カラムのレイアウトは `[コミットタイプバッジ] ハッシュ [先端バッジ]` 形式に統一する。`git rev-list --first-parent` で対象ブランチの第 1 親本線集合を取得し、短縮ハッシュ（等幅フォント、Windows は `Consolas`）の**前**に固定幅（`14px`）でコミットタイプバッジ（本流通常: `COMMIT_MAINLINE`、本流マージ: `COMMIT_MERGE_MAINLINE`、本線外通常: `COMMIT_MERGED`、本線外マージ: `COMMIT_MERGE_MERGED`）を描画し、短縮ハッシュの**後ろ**に先端バッジ（ローカル先端 `PIN`（リモート閲覧時は非表示）・追跡リモート先端 `GLOBE`・タグ有無 `TAG` の各 Codicons アイコン）を各最大 1 つ配置する（ホバーで詳細ツールチップ）。
+  - `Hash` カラムのレイアウトは `[コミットタイプバッジ] ハッシュ [先端バッジ]` 形式に統一する。`git rev-list --first-parent` で対象ブランチの第 1 親本線集合を取得し、短縮ハッシュ（等幅フォント、Windows は `Cascadia Mono`（未導入時は `Consolas` へフォールバック））の**前**に固定幅（`14px`）でコミットタイプバッジ（本流通常: `COMMIT_MAINLINE`、本流マージ: `COMMIT_MERGE_MAINLINE`、本線外通常: `COMMIT_MERGED`、本線外マージ: `COMMIT_MERGE_MERGED`）を描画し、短縮ハッシュの**後ろ**に先端バッジ（ローカル先端 `PIN`（リモート閲覧時は非表示）・追跡リモート先端 `GLOBE`・タグ有無 `TAG` の各 Codicons アイコン）を各最大 1 つ配置する（ホバーで詳細ツールチップ）。
 
 #### 変更ファイル取得・3 ペインレイアウト
 - **変更ファイル取得（`request_id` 世代管理）**:

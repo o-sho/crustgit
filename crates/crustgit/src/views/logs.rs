@@ -2197,7 +2197,7 @@ impl LogsViewApp {
             hash_row = hash_row.push(marker_icon);
             hash_row = hash_row.push(
                 text(&c.short_hash)
-                    .font(crate::fonts::MONO_FONT)
+                    .font(crate::fonts::mono_font())
                     .size(13),
             );
             if is_head {
@@ -2326,7 +2326,7 @@ impl LogsViewApp {
             col = col.push(
                 row![
                     text("Hash: ").size(13),
-                    text(&c.full_hash).font(crate::fonts::MONO_FONT).size(13),
+                    text(&c.full_hash).font(crate::fonts::mono_font()).size(13),
                     text(format!(" ({})", c.date)).size(13),
                 ]
                 .align_y(Alignment::Center),
@@ -2394,7 +2394,7 @@ impl LogsViewApp {
                         row![
                             text("  ").size(12),
                             text(&sub.short_hash)
-                                .font(crate::fonts::MONO_FONT)
+                                .font(crate::fonts::mono_font())
                                 .size(12)
                                 .color(secondary),
                             text(format!(
