@@ -13,7 +13,8 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Task};
 
 use crate::git_runner::{
-    format_git_command_error, new_git_command, resolve_default_remote, resolve_git_dir,
+    format_git_command_error, new_git_command, new_git_command_with_askpass,
+    resolve_default_remote, resolve_git_dir,
 };
 use crate::i18n::{tr, Lang, TextKey};
 use crate::views::filter_ascii_ref;
@@ -986,7 +987,7 @@ impl LogsActionController {
                                 if let Err(e) = crate::git_runner::validate_remote_name(&remote) {
                                     return LogsActionOutcome::RefreshWithError(e.to_string());
                                 }
-                                let push_out = new_git_command(&wd, false)
+                                let push_out = new_git_command_with_askpass(&wd, false)
                                     .args(["push", "--", &remote, &format!("refs/tags/{tag_name}")])
                                     .output();
                                 match push_out {

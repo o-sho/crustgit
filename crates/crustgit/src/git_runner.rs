@@ -152,7 +152,10 @@ pub fn new_git_command(working_dir: &Path, force_color: bool) -> Command {
     cmd
 }
 
-/// 共通の Git 環境変数（`CREATE_NO_WINDOW`, `LC_ALL=C.UTF-8`, `GIT_ASKPASS`等）を適用します。
+/// 共通の Git 環境変数（`CREATE_NO_WINDOW`, `LC_ALL=C.UTF-8`, `GIT_TERMINAL_PROMPT=0`）を適用します。
+///
+/// 最小権限の原則に基づき、通常コマンドには Askpass 関連環境変数を付与しません。
+/// 親プロセスから継承された `CRUSTGIT_ASKPASS` による誤起動を防ぐため明示的に除去します。
 pub fn apply_common_git_env(cmd: &mut Command, _force_color: bool) {
     #[cfg(target_os = "windows")]
     {
@@ -163,6 +166,14 @@ pub fn apply_common_git_env(cmd: &mut Command, _force_color: bool) {
     cmd.env("LC_ALL", "C.UTF-8");
     cmd.env("GIT_EDITOR", ":");
     cmd.env("GIT_TERMINAL_PROMPT", "0");
+    cmd.env_remove("CRUSTGIT_ASKPASS");
+}
+
+/// 認証プロンプトを自アプリの Askpass ダイアログへ委譲するための環境変数を適用します。
+///
+/// `Clone`, `Fetch`, `Pull`, `Push`, `DeleteRemoteBranch`, `SubmoduleUpdate`, `SparseCheckout` 等、
+/// リモート通信に伴い認証が必要となり得るコマンドにのみ使用します。
+pub fn apply_askpass_git_env(cmd: &mut Command) {
     cmd.env("SSH_ASKPASS_REQUIRE", "force");
     cmd.env("CRUSTGIT_ASKPASS", "1");
 
@@ -170,6 +181,22 @@ pub fn apply_common_git_env(cmd: &mut Command, _force_color: bool) {
         cmd.env("GIT_ASKPASS", &exe);
         cmd.env("SSH_ASKPASS", &exe);
     }
+}
+
+/// 親プロセス環境から継承した Askpass 関連環境変数をすべて除去し、サイレント実行（`GIT_TERMINAL_PROMPT=0`）を強制します。
+pub fn suppress_askpass_git_env(cmd: &mut Command) {
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    cmd.env_remove("GIT_ASKPASS");
+    cmd.env_remove("SSH_ASKPASS");
+    cmd.env_remove("SSH_ASKPASS_REQUIRE");
+    cmd.env_remove("CRUSTGIT_ASKPASS");
+}
+
+/// 指定した作業ディレクトリで構成済みの Git コマンド（Askpass 認証委譲付き）を生成します。
+pub fn new_git_command_with_askpass(working_dir: &Path, force_color: bool) -> Command {
+    let mut cmd = new_git_command(working_dir, force_color);
+    apply_askpass_git_env(&mut cmd);
+    cmd
 }
 
 /// `git --version` を実行してシステム Git のバージョン文字列を取得します。
@@ -202,6 +229,7 @@ pub fn spawn_streaming_git_sequence_with_stdin(
     working_dir: &Path,
     commands: Vec<Vec<String>>,
     stdin_data: Option<String>,
+    use_askpass: bool,
     tx: UnboundedSender<GitStreamEvent>,
 ) {
     let working_dir_owned = working_dir.to_path_buf();
@@ -218,7 +246,11 @@ pub fn spawn_streaming_git_sequence_with_stdin(
             let _ = tx.unbounded_send(GitStreamEvent::AppendLine(format!("> {masked_cmd}")));
 
             let current_stdin = stdin_opt.take();
-            let mut cmd = new_git_command(&working_dir_owned, true);
+            let mut cmd = if use_askpass {
+                new_git_command_with_askpass(&working_dir_owned, true)
+            } else {
+                new_git_command(&working_dir_owned, true)
+            };
             cmd.args(&args)
                 .stdin(if current_stdin.is_some() {
                     Stdio::piped()
@@ -996,5 +1028,70 @@ mod tests {
             sanitize_dir_name_input("my-repo\t\n\x1b"),
             "my-repo"
         );
+    }
+
+    #[test]
+    fn test_git_command_askpass_env_scoping() {
+        use std::collections::HashMap;
+        use std::ffi::OsStr;
+
+        let collect_envs = |cmd: &Command| -> HashMap<String, Option<String>> {
+            cmd.get_envs()
+                .map(|(k, v)| {
+                    (
+                        k.to_string_lossy().into_owned(),
+                        v.map(|val| val.to_string_lossy().into_owned()),
+                    )
+                })
+                .collect()
+        };
+
+        // 通常コマンド: GIT_TERMINAL_PROMPT=0 のみ設定し、Askpass 系環境変数は付与しない
+        let normal_cmd = new_git_command(Path::new("."), false);
+        let normal_envs = collect_envs(&normal_cmd);
+        assert_eq!(
+            normal_envs.get("GIT_TERMINAL_PROMPT"),
+            Some(&Some("0".to_string()))
+        );
+        assert_eq!(normal_envs.get("LC_ALL"), Some(&Some("C.UTF-8".to_string())));
+        assert_eq!(normal_envs.get("GIT_EDITOR"), Some(&Some(":".to_string())));
+        assert_eq!(normal_envs.get("CRUSTGIT_ASKPASS"), Some(&None));
+        assert!(!normal_envs.contains_key("GIT_ASKPASS"));
+        assert!(!normal_envs.contains_key("SSH_ASKPASS"));
+        assert!(!normal_envs.contains_key("SSH_ASKPASS_REQUIRE"));
+
+        // Askpass 付きコマンド: 必要な Askpass 関連環境変数がすべて付与される
+        let mut askpass_cmd = new_git_command_with_askpass(Path::new("."), false);
+        let askpass_envs = collect_envs(&askpass_cmd);
+        assert_eq!(
+            askpass_envs.get("GIT_TERMINAL_PROMPT"),
+            Some(&Some("0".to_string()))
+        );
+        assert_eq!(
+            askpass_envs.get("SSH_ASKPASS_REQUIRE"),
+            Some(&Some("force".to_string()))
+        );
+        assert_eq!(
+            askpass_envs.get("CRUSTGIT_ASKPASS"),
+            Some(&Some("1".to_string()))
+        );
+        assert!(matches!(askpass_envs.get("GIT_ASKPASS"), Some(Some(_))));
+        assert!(matches!(askpass_envs.get("SSH_ASKPASS"), Some(Some(_))));
+
+        // サイレント実行抑止: Askpass 関連環境変数がすべて除去される
+        suppress_askpass_git_env(&mut askpass_cmd);
+        let suppressed_envs = collect_envs(&askpass_cmd);
+        assert_eq!(
+            suppressed_envs.get("GIT_TERMINAL_PROMPT"),
+            Some(&Some("0".to_string()))
+        );
+        for key in ["GIT_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "CRUSTGIT_ASKPASS"] {
+            assert_eq!(
+                suppressed_envs.get(key),
+                Some(&None),
+                "{key} should be removed"
+            );
+        }
+        let _ = OsStr::new("");
     }
 }

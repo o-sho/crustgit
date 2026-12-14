@@ -18,7 +18,9 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Size, Task};
 
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
-use crate::git_runner::{new_git_command, resolve_git_dir};
+use crate::git_runner::{
+    new_git_command, new_git_command_with_askpass, resolve_git_dir, suppress_askpass_git_env,
+};
 use crate::i18n::{
     tr, tr_behind_warning, tr_delete_branch_confirm, tr_force_delete_branch_confirm,
     tr_use_upstream_latest, Lang, TextKey,
@@ -475,7 +477,7 @@ impl BranchTagView {
     }
 
     /// 対話入力不要な軽量 Git コマンド（`branch`, `tag -d`, `fetch` 等）をバックグラウンドで実行します。
-    fn run_light_action(&mut self, args: Vec<String>) -> Task<Message> {
+    fn run_light_action(&mut self, args: Vec<String>, use_askpass: bool) -> Task<Message> {
         self.loading = true;
         let dir = self.working_dir.clone();
         Task::perform(
@@ -484,7 +486,11 @@ impl BranchTagView {
                 thread::spawn(move || {
                     let cmd_str = format!("git {}", args.join(" "));
                     logger::log_line("BRANCH_TAG_ACT", &format!("cwd={:?} cmd={cmd_str}", dir));
-                    let mut cmd = new_git_command(&dir, false);
+                    let mut cmd = if use_askpass {
+                        new_git_command_with_askpass(&dir, false)
+                    } else {
+                        new_git_command(&dir, false)
+                    };
                     cmd.args(&args).stdin(Stdio::null());
                     let result = match cmd.output() {
                         Ok(out) if out.status.success() => Ok(()),
@@ -558,7 +564,7 @@ impl BranchTagView {
                         "BRANCH_TAG_ACT",
                         &format!("cwd={:?} cmd={push_cmd_str}", dir),
                     );
-                    let mut push_cmd = new_git_command(&dir, false);
+                    let mut push_cmd = new_git_command_with_askpass(&dir, false);
                     push_cmd.args(push_args).stdin(Stdio::null());
                     let result = match push_cmd.output() {
                         Ok(out) if out.status.success() => {
@@ -866,11 +872,14 @@ impl BranchTagView {
                 if let Some(item) = self.snapshot.local.iter().find(|b| b.name == name) {
                     if let Some(up) = &item.upstream {
                         if let Some((remote, remote_branch)) = up.split_once('/') {
-                            return self.run_light_action(vec![
-                                "fetch".to_string(),
-                                remote.to_string(),
-                                format!("{remote_branch}:{name}"),
-                            ]);
+                            return self.run_light_action(
+                                vec![
+                                    "fetch".to_string(),
+                                    remote.to_string(),
+                                    format!("{remote_branch}:{name}"),
+                                ],
+                                true,
+                            );
                         }
                     }
                 }
@@ -946,12 +955,15 @@ impl BranchTagView {
             }
             Message::CreateLocalBranch(local_short, remote_ref) => {
                 self.context_menu = None;
-                return self.run_light_action(vec![
-                    "branch".to_string(),
-                    "--".to_string(),
-                    local_short,
-                    remote_ref,
-                ]);
+                return self.run_light_action(
+                    vec![
+                        "branch".to_string(),
+                        "--".to_string(),
+                        local_short,
+                        remote_ref,
+                    ],
+                    false,
+                );
             }
             Message::DeleteRemoteBranch(name) => {
                 self.context_menu = None;
@@ -1043,7 +1055,7 @@ impl BranchTagView {
                             args.push(branch_name);
                             args.push(actual_base);
                         }
-                        return self.run_light_action(args);
+                        return self.run_light_action(args, false);
                     }
                 } else if self.create_dialog.is_some() {
                     self.error_dialog = Some(tr(self.lang, TextKey::InvalidRefName).to_string());
@@ -1067,13 +1079,16 @@ impl BranchTagView {
                 if valid {
                     if let Some(d) = self.rename_dialog.take() {
                         let new_name = d.new_name.trim().to_string();
-                        return self.run_light_action(vec![
-                            "branch".to_string(),
-                            "-m".to_string(),
-                            "--".to_string(),
-                            d.old_name,
-                            new_name,
-                        ]);
+                        return self.run_light_action(
+                            vec![
+                                "branch".to_string(),
+                                "-m".to_string(),
+                                "--".to_string(),
+                                d.old_name,
+                                new_name,
+                            ],
+                            false,
+                        );
                     }
                 } else if self
                     .rename_dialog
@@ -1099,12 +1114,15 @@ impl BranchTagView {
                             return self.run_delete_branch_safe(branch);
                         }
                         DeleteConfirmKind::LocalBranchForce(branch) => {
-                            return self.run_light_action(vec![
-                                "branch".to_string(),
-                                "-D".to_string(),
-                                "--".to_string(),
-                                branch,
-                            ]);
+                            return self.run_light_action(
+                                vec![
+                                    "branch".to_string(),
+                                    "-D".to_string(),
+                                    "--".to_string(),
+                                    branch,
+                                ],
+                                false,
+                            );
                         }
                         DeleteConfirmKind::Tag {
                             name,
@@ -1117,12 +1135,15 @@ impl BranchTagView {
                                     return self.run_delete_tag_with_remote(remote, name);
                                 }
                             }
-                            return self.run_light_action(vec![
-                                "tag".to_string(),
-                                "-d".to_string(),
-                                "--".to_string(),
-                                name,
-                            ]);
+                            return self.run_light_action(
+                                vec![
+                                    "tag".to_string(),
+                                    "-d".to_string(),
+                                    "--".to_string(),
+                                    name,
+                                ],
+                                false,
+                            );
                         }
                     }
                 }
@@ -2403,6 +2424,7 @@ fn default_remote_name(working_dir: &Path) -> Option<String> {
 /// リモートリポジトリ上のタグ一覧を取得します（未プッシュタグ判定用）。
 fn fetch_remote_tags(working_dir: &Path, remote: &str) -> Option<HashSet<String>> {
     let mut cmd = new_git_command(working_dir, false);
+    suppress_askpass_git_env(&mut cmd);
     cmd.args(["ls-remote", "--tags", "--", remote])
         .stdin(Stdio::null());
     let out = cmd.output().ok()?;

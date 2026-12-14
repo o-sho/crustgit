@@ -473,4 +473,4 @@
 
 1. **マージ実行時のエディタ起動ブロック**: `pull` や `merge` 実行時は環境変数 `GIT_EDITOR=":"` を付与し、対話エディタ起動を防ぐ。
 2. **コミットメッセージ書き換え時のエディタ制御**: Logs 画面の `Edit Message` で過去コミットを書き換える際は、内部自動置換モード（`--internal-reword-todo` / `--internal-apply-msg` ＋ `CRUSTGIT_EDIT_MSG_FILE`）を `GIT_SEQUENCE_EDITOR` / `GIT_EDITOR` に指定してバックグラウンド完結させる。
-3. **認証プロンプトの GUI 委譲**: `git.exe` 実行時に `GIT_ASKPASS` / `SSH_ASKPASS` に自アプリを指定し（併せて `SSH_ASKPASS_REQUIRE=force`, `GIT_TERMINAL_PROMPT=0` を付与）、認証要求時のみ単一パスワード入力ダイアログを起動して標準出力へ返す。
+3. **認証プロンプトの GUI 委譲**: 最小権限の原則に基づき、通常時の `git.exe` 実行では `GIT_TERMINAL_PROMPT=0` のみを付与して Askpass 関連環境変数を設定しない（`git ls-remote` 等のサイレント実行箇所では継承された Askpass 変数も除去して抑止する）。認証が必要となり得るリモート操作（`Clone`, `Fetch`, `Pull`, `Push`, `DeleteRemoteBranch`, `SubmoduleUpdate`, `SparseCheckout`、タグのリモート作成/削除 Push、Fast-forward pull 等）に限定して `GIT_ASKPASS` / `SSH_ASKPASS` に自アプリを指定し（併せて `SSH_ASKPASS_REQUIRE=force`, `CRUSTGIT_ASKPASS=1` を付与）、認証要求時のみ単一パスワード入力ダイアログを起動して標準出力へ返す。

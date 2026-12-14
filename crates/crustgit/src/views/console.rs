@@ -130,6 +130,22 @@ enum ConsoleMode {
     },
 }
 
+impl ConsoleMode {
+    /// 認証プロンプト（Askpass）が発生し得るリモート通信を伴うモードかを返します。
+    fn requires_askpass(&self) -> bool {
+        matches!(
+            self,
+            ConsoleMode::Clone { .. }
+                | ConsoleMode::Fetch { .. }
+                | ConsoleMode::Pull { .. }
+                | ConsoleMode::Push { .. }
+                | ConsoleMode::DeleteRemoteBranch { .. }
+                | ConsoleMode::SubmoduleUpdate { .. }
+                | ConsoleMode::SparseCheckout { .. }
+        )
+    }
+}
+
 /// コンソールビューのメッセージ型。
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -773,7 +789,13 @@ impl ConsoleView {
         let (tx, rx) = mpsc::unbounded();
         self.run_id = self.run_id.wrapping_add(1);
         self.stream_rx = Some(Arc::new(Mutex::new(Some(rx))));
-        spawn_streaming_git_sequence_with_stdin(&self.working_dir, cmds, stdin_data, tx);
+        spawn_streaming_git_sequence_with_stdin(
+            &self.working_dir,
+            cmds,
+            stdin_data,
+            self.mode.requires_askpass(),
+            tx,
+        );
     }
 
     /// ストリーミングワーカーからの出力行および完了イベントを受信してログとフェーズを更新します。
@@ -1912,5 +1934,72 @@ mod tests {
             " ! [rejected] main -> main (non-fast-forward)".to_string()
         ]));
         assert!(!detect_push_rejected(&["Everything up-to-date".to_string()]));
+    }
+
+    #[test]
+    fn test_console_mode_requires_askpass() {
+        assert!(ConsoleMode::Clone {
+            url: String::new(),
+            use_dir_name: false,
+            dir_name: String::new(),
+            dir_name_edited: false,
+            use_depth: false,
+            depth: String::new(),
+            clone_submodules: false,
+            sparse_checkout: false,
+        }
+        .requires_askpass());
+        assert!(ConsoleMode::Fetch { prune: false }.requires_askpass());
+        assert!(ConsoleMode::Pull {
+            ff_only: true,
+            rebase: false,
+            has_uncommitted: false,
+            ahead_count: 0,
+        }
+        .requires_askpass());
+        assert!(ConsoleMode::Push {
+            force_with_lease: false,
+            include_tags: false,
+            needs_remote_setup: false,
+            set_upstream: false,
+            remote_name: String::new(),
+            remote_url: String::new(),
+            target_tag: None,
+        }
+        .requires_askpass());
+        assert!(ConsoleMode::DeleteRemoteBranch {
+            remote: "origin".to_string(),
+            branch: "feat".to_string(),
+        }
+        .requires_askpass());
+        assert!(ConsoleMode::SubmoduleUpdate {
+            remote: false,
+            recursive: false,
+            paths: vec![],
+        }
+        .requires_askpass());
+        assert!(ConsoleMode::SparseCheckout {
+            disable: false,
+            no_cone: false,
+            paths: vec![],
+        }
+        .requires_askpass());
+
+        assert!(!ConsoleMode::Init.requires_askpass());
+        assert!(!ConsoleMode::Cleanup {
+            mode: CleanupMode::IgnoredOnly,
+        }
+        .requires_askpass());
+        assert!(!ConsoleMode::Switch {
+            target: "main".to_string(),
+        }
+        .requires_askpass());
+        assert!(!ConsoleMode::Merge {
+            target: "main".to_string(),
+            ff_only: true,
+            no_commit: false,
+            squash: false,
+        }
+        .requires_askpass());
     }
 }

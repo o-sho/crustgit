@@ -171,15 +171,15 @@ enum ViewState<T> {
   - ストリーミング出力（コンソール実行画面）は `iced::Subscription`（バックグラウンドスレッドの `BufRead` からチャネル経由でチャンク送信）で行単位に受信する。
   - レースコンディション防止のため単調増加の `request_id: u64` を付与し、最新 ID と一致しない古い結果は `update` で破棄する。
 
-| 環境変数 / CLI 引数 | 設定値 | 目的 |
+| 環境変数 / CLI 引数 | 設定値 | 適用範囲・目的 |
 |---|---|---|
-| `LC_ALL` | `C.UTF-8` | 日本語 Windows での Git 出力ローカライズによる警告・エラー検知破綻を防止 |
-| `GIT_EDITOR` | `:` | マージ等の対話エディタ起動をブロック |
-| `GIT_ASKPASS` / `SSH_ASKPASS` | `<current_exe>` | 認証要求を自アプリの Askpass ダイアログへ委譲 |
-| `SSH_ASKPASS_REQUIRE` | `force` | SSH 認証時に強制的に Askpass を使用 |
-| `GIT_TERMINAL_PROMPT` | `0` | 端末プロンプト待機によるハングを防止 |
-| `CRUSTGIT_ASKPASS` | `1` | Askpass 起動モードの識別フラグ |
-| `-c core.quotepath=false` | サブコマンド前に強制付与 | 非 ASCII パスの 8 進数エスケープ文字化けを防止（パース系は `-z` 併用） |
+| `LC_ALL` | `C.UTF-8` | 全コマンド共通。日本語 Windows での Git 出力ローカライズによる警告・エラー検知破綻を防止 |
+| `GIT_EDITOR` | `:` | 全コマンド共通。マージ等の対話エディタ起動をブロック |
+| `GIT_TERMINAL_PROMPT` | `0` | 全コマンド共通。端末プロンプト待機によるハングを防止（通常時はこの設定のみ付与し、Askpass 関連環境変数は付与しない） |
+| `GIT_ASKPASS` / `SSH_ASKPASS` | `<current_exe>` | リモート操作（`Clone`, `Fetch`, `Pull`, `Push`, `DeleteRemoteBranch`, `SubmoduleUpdate`, `SparseCheckout` 等）のみ。認証要求を自アプリの Askpass ダイアログへ委譲 |
+| `SSH_ASKPASS_REQUIRE` | `force` | リモート操作のみ。SSH 認証時に強制的に Askpass を使用 |
+| `CRUSTGIT_ASKPASS` | `1` | リモート操作のみ。Askpass 起動モードの識別フラグ（通常時は誤起動防止のため `env_remove` で除去） |
+| `-c core.quotepath=false` | サブコマンド前に強制付与 | 全コマンド共通。非 ASCII パスの 8 進数エスケープ文字化けを防止（パース系は `-z` 併用） |
 
 ---
 
