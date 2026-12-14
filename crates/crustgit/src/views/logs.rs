@@ -1923,6 +1923,22 @@ impl LogsViewApp {
                     .size(13)
                     .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BranchCurrent)),
             );
+            if let Some(upstream) = &self.header.upstream_branch {
+                let icon = text(icons::GLOBE.to_string())
+                    .font(ICON_FONT)
+                    .size(13)
+                    .color(crate::theme::color(
+                        crate::theme::current_resolved_theme(),
+                        crate::theme::ColorKey::GitRenamed,
+                    ));
+                branch_row = branch_row.push(tooltip(
+                    icon,
+                    container(text(format!("Upstream: {upstream}")).size(12))
+                        .padding([4, 8])
+                        .style(crate::views::tooltip_container_style),
+                    tooltip::Position::Bottom,
+                ));
+            }
         }
 
         if let Some(special) = &self.header.special_status {
