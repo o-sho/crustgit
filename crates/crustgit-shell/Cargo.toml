@@ -1,8 +1,8 @@
 [package]
 name = "crustgit-shell"
-version = "0.0.0"
-edition = "2024"
-license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 description = "Windows Explorer context menu shell extension COM DLL for CrustGit"
 
 [lib]
@@ -35,5 +35,5 @@ windows = { version = "0.58", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-[target.'cfg(windows)'.build-dependencies]
+[build-dependencies]
 winresource = "0.1"

@@ -31,14 +31,19 @@ OSにインストールされた `git.exe` を直接駆動する、Rust + `iced`
 
 ## パッケージ構成
 
-配布 Zip には以下の 4 ファイルが含まれます。
+配布 Zip には以下のファイル・フォルダが含まれます。
 
 ```text
 CrustGit/
 ├── crustgit.exe        # メインアプリケーション本体
 ├── crustgit_shell.dll  # エクスプローラー統合用 COM DLL (旧コンテキストメニュー専用)
 ├── install.bat         # 初回セットアップ（レジストリ登録）用バッチ
-└── uninstall.bat       # アンインストール（レジストリ解除）用バッチ
+├── uninstall.bat       # アンインストール（レジストリ解除）用バッチ
+└── LICENSE/            # 本体・フォント・サードパーティクレートのライセンス一式
+    ├── LICENSE-MIT
+    ├── LICENSE-APACHE
+    ├── LICENSE-codicon
+    └── THIRD_PARTY_LICENSES.txt
 ```
 
 ## セットアップ方法

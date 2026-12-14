@@ -1,5 +1,6 @@
 # Build outputs
 /target
+/dist
 
 # Cargo lockfile (uncomment if library, keep for binary if desired, but standard is to ignore or track. For local git tools tracking is fine, but standard rust gitignore ignores target)
 # Cargo.lock
