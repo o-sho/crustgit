@@ -675,9 +675,12 @@ pub fn fetch_merged_commit_entries(
 /// 単一または複数コミット選択時の変更ファイル一覧（ステータス・行数増減・バイナリ・サブモジュール判定）を取得します。
 ///
 /// `selected_oldest_to_newest` は古い順に並べたフルハッシュのスライスを渡してください。
+/// 複数選択時かつ `include_oldest_parent == false` の場合は純粋な 2 点間（`oldest → newest`）を比較し、
+/// 単一選択時または `include_oldest_parent == true` の場合は `oldest^1 → newest`（親がない場合は `EMPTY_TREE_HASH`）を比較します。
 pub fn fetch_commit_file_changes(
     working_dir: &Path,
     selected_oldest_to_newest: &[String],
+    include_oldest_parent: bool,
 ) -> Result<Vec<LogFileChange>, String> {
     if selected_oldest_to_newest.is_empty() {
         return Ok(Vec::new());
@@ -690,16 +693,20 @@ pub fn fetch_commit_file_changes(
     let oldest = &selected_oldest_to_newest[0];
     let newest = &selected_oldest_to_newest[selected_oldest_to_newest.len() - 1];
 
-    // oldest に第1親があるか確認し、初回コミット（親なし）の場合は EMPTY_TREE_HASH へフォールバックする
-    let has_parent = new_git_command(working_dir, false)
-        .args(["rev-parse", "--verify", &format!("{oldest}^1")])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    let base = if has_parent {
-        format!("{oldest}^1")
+    let base = if selected_oldest_to_newest.len() == 1 || include_oldest_parent {
+        // oldest に第1親があるか確認し、初回コミット（親なし）の場合は EMPTY_TREE_HASH へフォールバックする
+        let has_parent = new_git_command(working_dir, false)
+            .args(["rev-parse", "--verify", &format!("{oldest}^1")])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if has_parent {
+            format!("{oldest}^1")
+        } else {
+            EMPTY_TREE_HASH.to_string()
+        }
     } else {
-        EMPTY_TREE_HASH.to_string()
+        oldest.clone()
     };
 
     name_status_cmd.args([
@@ -1243,7 +1250,7 @@ mod tests {
         run_git(&["merge", "--no-ff", "feat", "-m", "Merge feat"]);
         let merge_hash = run_git(&["rev-parse", "HEAD"]);
 
-        let changes = fetch_commit_file_changes(&repo_dir, &[merge_hash]).unwrap();
+        let changes = fetch_commit_file_changes(&repo_dir, &[merge_hash], false).unwrap();
         let _ = std::fs::remove_dir_all(&repo_dir);
 
         assert_eq!(changes.len(), 2);
@@ -1314,12 +1321,74 @@ mod tests {
         run_git(&["commit", "-m", "Merge feat with conflict resolution"]);
         let merge_hash = run_git(&["rev-parse", "HEAD"]);
 
-        let changes = fetch_commit_file_changes(&repo_dir, &[merge_hash]).unwrap();
+        let changes = fetch_commit_file_changes(&repo_dir, &[merge_hash], false).unwrap();
         let _ = std::fs::remove_dir_all(&repo_dir);
 
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].path, "shared.txt");
         assert_eq!(changes[0].status, "M");
+    }
+
+    #[test]
+    fn test_fetch_commit_file_changes_multi_commit_two_point_vs_include_parent() {
+        use std::process::Command;
+
+        let unique = format!(
+            "crustgit_test_multi_diff_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let repo_dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(&repo_dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.name", "Test User"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+
+        std::fs::write(repo_dir.join("base.txt"), "0\n").unwrap();
+        run_git(&["add", "base.txt"]);
+        run_git(&["commit", "-m", "c1"]);
+
+        std::fs::write(repo_dir.join("oldest.txt"), "1\n").unwrap();
+        run_git(&["add", "oldest.txt"]);
+        run_git(&["commit", "-m", "c2"]);
+        let c2 = run_git(&["rev-parse", "HEAD"]);
+
+        std::fs::write(repo_dir.join("newest.txt"), "2\n").unwrap();
+        run_git(&["add", "newest.txt"]);
+        run_git(&["commit", "-m", "c3"]);
+        let c3 = run_git(&["rev-parse", "HEAD"]);
+
+        // 純粋な 2 点間（c2 -> c3）: newest.txt のみ
+        let two_point =
+            fetch_commit_file_changes(&repo_dir, &[c2.clone(), c3.clone()], false).unwrap();
+        assert_eq!(two_point.len(), 1);
+        assert_eq!(two_point[0].path, "newest.txt");
+
+        // 直前のコミットからの差分も含める（c2^1 -> c3）: oldest.txt と newest.txt
+        let with_parent = fetch_commit_file_changes(&repo_dir, &[c2, c3], true).unwrap();
+        let _ = std::fs::remove_dir_all(&repo_dir);
+
+        let paths: Vec<&str> = with_parent.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!(paths, vec!["newest.txt", "oldest.txt"]);
     }
 
     #[test]

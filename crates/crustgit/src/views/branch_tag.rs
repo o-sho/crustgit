@@ -2109,7 +2109,8 @@ impl BranchTagView {
                         checkbox(*delete_remote)
                             .label(format!("Also delete from remote `{r_label}`"))
                             .on_toggle(Message::DeleteTagRemoteToggled)
-                            .size(14),
+                            .size(15)
+                            .text_size(13),
                     );
                 }
                 col = col.push(

@@ -11,7 +11,7 @@ use iced::keyboard::{self, Modifiers};
 use iced::mouse;
 use iced::widget::{
     button, checkbox, column, container, mouse_area, pick_list, row, rule, scrollable, space,
-    stack, text, text_input, Column, Row, Space,
+    stack, text, text_input, tooltip, Column, Row, Space,
 };
 use iced::{Alignment, Background, Border, Element, Length, Pixels, Point, Subscription, Task};
 
@@ -38,13 +38,13 @@ use crate::views::{badge_container, icon_menu_button};
 const DEFAULT_LIMIT: usize = 1000;
 
 /// Logs 画面のデフォルトウィンドウ幅。
-const DEFAULT_WINDOW_WIDTH: f32 = 1000.0;
+const DEFAULT_WINDOW_WIDTH: f32 = 800.0;
 /// Logs 画面のデフォルトウィンドウ高さ。
-const DEFAULT_WINDOW_HEIGHT: f32 = 720.0;
+const DEFAULT_WINDOW_HEIGHT: f32 = 660.0;
 /// Logs 画面の最小ウィンドウ幅。
-const MIN_WINDOW_WIDTH: f32 = 800.0;
+const MIN_WINDOW_WIDTH: f32 = 780.0;
 /// Logs 画面の最小ウィンドウ高さ。
-const MIN_WINDOW_HEIGHT: f32 = 500.0;
+const MIN_WINDOW_HEIGHT: f32 = 460.0;
 
 /// リモート追跡ブランチと比較した際のコミット同期状態。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,6 +236,8 @@ pub enum Message {
     ClearFileFilter,
     /// マージコミットの手動解決差分のみ表示するかのトグル。
     MergeManualOnlyToggled(bool),
+    /// 複数コミット選択時に最古選択コミットの親からの差分も含めるかのトグル。
+    MultiIncludeParentToggled(bool),
     /// 選択中コミットの変更ファイル一覧・マージサブコミット取得完了。
     CommitFilesLoaded {
         req_id: u64,
@@ -377,6 +379,8 @@ pub struct LogsViewApp {
     file_filter: String,
     /// マージコミット選択時に手動解決差分のみを表示するかどうか。
     merge_manual_only: bool,
+    /// 複数コミット選択時に最古選択コミットの親（`oldest^1`）からの差分も含めるかどうか。
+    multi_include_parent: bool,
     /// コミットログの非同期読み込み中フラグ。
     is_loading_logs: bool,
     /// コミットログ取得リクエストの世代 ID（古いレスポンス破棄用）。
@@ -466,6 +470,7 @@ impl LogsViewApp {
             merged_sub_commits: Vec::new(),
             file_filter: String::new(),
             merge_manual_only: false,
+            multi_include_parent: false,
             is_loading_logs: true,
             logs_req_id: 0,
             files_req_id: 0,
@@ -477,8 +482,8 @@ impl LogsViewApp {
             modifiers: Modifiers::default(),
             cursor_pos: Point::ORIGIN,
             dragging: None,
-            top_pane_height: 260.0,
-            mid_pane_height: 110.0,
+            top_pane_height: 190.0,
+            mid_pane_height: 145.0,
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
             commits_scroll_id: iced::widget::Id::unique(),
@@ -803,6 +808,7 @@ impl LogsViewApp {
         let hashes: Vec<String> = selected.iter().map(|c| c.full_hash.clone()).collect();
         let is_single_merge = selected.len() == 1 && selected[0].is_merge();
         let manual_only = is_single_merge && self.merge_manual_only;
+        let include_parent = self.multi_include_parent;
         let single_hash = selected[0].full_hash.clone();
 
         Task::perform(
@@ -811,7 +817,7 @@ impl LogsViewApp {
                     // マージコミットで「手動解決のみ」が有効な場合は remerge 差分を取得
                     fetch_merge_resolution_file_changes(&wd, &single_hash).unwrap_or_default()
                 } else {
-                    fetch_commit_file_changes(&wd, &hashes).unwrap_or_default()
+                    fetch_commit_file_changes(&wd, &hashes, include_parent).unwrap_or_default()
                 };
                 let merged_subs = if is_single_merge {
                     fetch_merged_subcommits(&wd, &single_hash).unwrap_or_default()
@@ -1221,6 +1227,10 @@ impl LogsViewApp {
                 self.merge_manual_only = v;
                 return self.trigger_fetch_selected_files();
             }
+            Message::MultiIncludeParentToggled(v) => {
+                self.multi_include_parent = v;
+                return self.trigger_fetch_selected_files();
+            }
             Message::CommitFilesLoaded {
                 req_id,
                 files,
@@ -1362,6 +1372,7 @@ impl LogsViewApp {
                                 let files_section = match fetch_commit_file_changes(
                                     &wd,
                                     std::slice::from_ref(&c.full_hash),
+                                    true,
                                 ) {
                                     Ok(files) if !files.is_empty() => files
                                         .iter()
@@ -1699,11 +1710,11 @@ impl LogsViewApp {
                 if let Some(drag) = self.dragging {
                     match drag {
                         DragTarget::SplitTopMid => {
-                            self.top_pane_height = (p.y - 150.0).clamp(120.0, 480.0);
+                            self.top_pane_height = (p.y - 150.0).clamp(100.0, 420.0);
                         }
                         DragTarget::SplitMidBottom => {
                             let mid = p.y - (150.0 + self.top_pane_height + 6.0);
-                            self.mid_pane_height = mid.clamp(70.0, 320.0);
+                            self.mid_pane_height = mid.clamp(80.0, 320.0);
                         }
                     }
                 }
@@ -1753,7 +1764,9 @@ impl LogsViewApp {
             return;
         };
         let selected = self.selected_commits_oldest_to_newest();
-        let Some(revs) = resolve_log_diff_revisions(&selected, self.merge_manual_only) else {
+        let Some(revs) =
+            resolve_log_diff_revisions(&selected, self.merge_manual_only, self.multi_include_parent)
+        else {
             return;
         };
         // サブモジュールの場合は専用のサブモジュール Diff ビューアを起動
@@ -2473,13 +2486,52 @@ impl LogsViewApp {
                 .padding([3, 6])
                 .on_press(Message::ClearFileFilter),
         );
+        let (range_text, range_color_key) = if let Some(revs) = resolve_log_diff_revisions(
+            &selected_commits,
+            self.merge_manual_only,
+            self.multi_include_parent,
+        ) {
+            (
+                format!("{} ~ {}", revs.left_label, revs.right_label),
+                crate::theme::ColorKey::TextSecondary,
+            )
+        } else {
+            ("[- ~ -]".to_string(), crate::theme::ColorKey::TextMuted)
+        };
+        let range_color =
+            crate::theme::color(crate::theme::current_resolved_theme(), range_color_key);
+        filter_row = filter_row.push(
+            container(
+                text(range_text)
+                    .font(crate::fonts::mono_font())
+                    .size(13)
+                    .color(range_color)
+                    .wrapping(text::Wrapping::None),
+            )
+            .padding([3, 8])
+            .style(crate::views::panel_container_style),
+        );
         if is_single_merge {
             filter_row = filter_row.push(
                 checkbox(self.merge_manual_only)
                     .label(tr(self.lang, TextKey::MergeResolutionOnly))
                     .on_toggle(Message::MergeManualOnlyToggled)
-                    .size(13),
+                    .size(15)
+                    .text_size(13),
             );
+        } else if selected_commits.len() > 1 {
+            let cb = checkbox(self.multi_include_parent)
+                .label(tr(self.lang, TextKey::IncludeDiffFromPrevCommit))
+                .on_toggle(Message::MultiIncludeParentToggled)
+                .size(15)
+                .text_size(13);
+            filter_row = filter_row.push(tooltip(
+                cb,
+                container(text(tr(self.lang, TextKey::IncludeDiffFromPrevCommitTooltip)).size(12))
+                    .padding([4, 8])
+                    .style(crate::views::tooltip_container_style),
+                tooltip::Position::Top,
+            ));
         }
 
         let (file_w, dir_w, changes_w) = self.files_table_cols.effective_widths(self.window_width);
@@ -3181,20 +3233,28 @@ struct LogDiffRevisions {
 fn resolve_log_diff_revisions(
     selected_oldest_to_newest: &[&CommitEntry],
     merge_manual_only: bool,
+    multi_include_parent: bool,
 ) -> Option<LogDiffRevisions> {
     let oldest = selected_oldest_to_newest.first()?;
     let newest = selected_oldest_to_newest.last()?;
-    let left_rev = oldest
-        .parents
-        .first()
-        .cloned()
-        .unwrap_or_else(|| crate::views::EMPTY_TREE_HASH.to_string());
+    let use_parent = selected_oldest_to_newest.len() == 1 || multi_include_parent;
+    let (left_rev, left_label) = if use_parent {
+        (
+            oldest
+                .parents
+                .first()
+                .cloned()
+                .unwrap_or_else(|| crate::views::EMPTY_TREE_HASH.to_string()),
+            oldest
+                .parents
+                .first()
+                .map(|p| p.chars().take(7).collect())
+                .unwrap_or_else(|| "(Empty)".to_string()),
+        )
+    } else {
+        (oldest.full_hash.clone(), oldest.short_hash.clone())
+    };
     let right_rev = newest.full_hash.clone();
-    let left_label = oldest
-        .parents
-        .first()
-        .map(|p| p.chars().take(7).collect())
-        .unwrap_or_else(|| "(Empty)".to_string());
     let right_label = newest.short_hash.clone();
     let remerge_diff =
         selected_oldest_to_newest.len() == 1 && newest.is_merge() && merge_manual_only;
@@ -3626,37 +3686,64 @@ mod tests {
 
     #[test]
     fn test_resolve_log_diff_revisions_single_root_merge_and_multi() {
-        assert!(resolve_log_diff_revisions(&[], false).is_none());
+        assert!(resolve_log_diff_revisions(&[], false, false).is_none());
 
-        // 単一コミット（初回コミット・親なし）
+        // 1. 単一選択（multi_include_parent に関わらず ^1 -> self、親なし時は EMPTY_TREE_HASH -> self）
         let root = make_test_commit("1111111aaaaaaaa", vec![]);
-        let res = resolve_log_diff_revisions(&[&root], false).unwrap();
-        assert_eq!(res.left_rev, crate::views::EMPTY_TREE_HASH);
-        assert_eq!(res.right_rev, "1111111aaaaaaaa");
-        assert_eq!(res.left_label, "(Empty)");
-        assert_eq!(res.right_label, "1111111");
-        assert!(!res.remerge_diff);
+        for include_parent in [false, true] {
+            let res = resolve_log_diff_revisions(&[&root], false, include_parent).unwrap();
+            assert_eq!(res.left_rev, crate::views::EMPTY_TREE_HASH);
+            assert_eq!(res.right_rev, "1111111aaaaaaaa");
+            assert_eq!(res.left_label, "(Empty)");
+            assert_eq!(res.right_label, "1111111");
+            assert!(!res.remerge_diff);
+        }
+
+        // 単一通常コミット（multi_include_parent = false でも ^1 -> self）
+        let c2 = make_test_commit("2222222bbbbbbbb", vec!["1111111aaaaaaaa"]);
+        for include_parent in [false, true] {
+            let res = resolve_log_diff_revisions(&[&c2], false, include_parent).unwrap();
+            assert_eq!(res.left_rev, "1111111aaaaaaaa");
+            assert_eq!(res.right_rev, "2222222bbbbbbbb");
+            assert_eq!(res.left_label, "1111111");
+            assert_eq!(res.right_label, "2222222");
+            assert!(!res.remerge_diff);
+        }
 
         // 単一マージコミット（merge_manual_only = true）
         let merge = make_test_commit("3333333cccccccc", vec!["2222222bbbbbbbb", "9999999dddddddd"]);
-        let res = resolve_log_diff_revisions(&[&merge], true).unwrap();
+        let res = resolve_log_diff_revisions(&[&merge], true, false).unwrap();
         assert_eq!(res.left_rev, "2222222bbbbbbbb");
         assert_eq!(res.right_rev, "3333333cccccccc");
         assert_eq!(res.left_label, "2222222");
         assert_eq!(res.right_label, "3333333");
         assert!(res.remerge_diff);
 
-        // 複数コミット選択（oldest = 2222222, newest = merge）: oldest^1 vs newest, remerge_diff = false
-        let c2 = make_test_commit("2222222bbbbbbbb", vec!["1111111aaaaaaaa"]);
-        let res = resolve_log_diff_revisions(&[&c2, &merge], true).unwrap();
+        // 2. 複数選択 + multi_include_parent = false（oldest -> newest）
+        let res = resolve_log_diff_revisions(&[&c2, &merge], true, false).unwrap();
+        assert_eq!(res.left_rev, "2222222bbbbbbbb");
+        assert_eq!(res.right_rev, "3333333cccccccc");
+        assert_eq!(res.left_label, "2222222");
+        assert_eq!(res.right_label, "3333333");
+        assert!(!res.remerge_diff);
+
+        // 複数選択 + multi_include_parent = false で oldest が初回コミットの場合も oldest -> newest
+        let res = resolve_log_diff_revisions(&[&root, &c2], false, false).unwrap();
+        assert_eq!(res.left_rev, "1111111aaaaaaaa");
+        assert_eq!(res.right_rev, "2222222bbbbbbbb");
+        assert_eq!(res.left_label, "1111111");
+        assert_eq!(res.right_label, "2222222");
+        assert!(!res.remerge_diff);
+
+        // 3. 複数選択 + multi_include_parent = true（oldest^1 -> newest、親なし時は EMPTY_TREE_HASH -> newest）
+        let res = resolve_log_diff_revisions(&[&c2, &merge], true, true).unwrap();
         assert_eq!(res.left_rev, "1111111aaaaaaaa");
         assert_eq!(res.right_rev, "3333333cccccccc");
         assert_eq!(res.left_label, "1111111");
         assert_eq!(res.right_label, "3333333");
         assert!(!res.remerge_diff);
 
-        // 複数コミット選択で oldest が初回コミットの場合
-        let res = resolve_log_diff_revisions(&[&root, &c2], false).unwrap();
+        let res = resolve_log_diff_revisions(&[&root, &c2], false, true).unwrap();
         assert_eq!(res.left_rev, crate::views::EMPTY_TREE_HASH);
         assert_eq!(res.right_rev, "2222222bbbbbbbb");
         assert_eq!(res.left_label, "(Empty)");

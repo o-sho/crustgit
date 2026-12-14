@@ -1300,7 +1300,8 @@ impl LogsActionController {
                         checkbox(*push_to_remote)
                             .label(crate::i18n::tr_push_tag_to_remote(lang, remote))
                             .on_toggle(LogsActionMessage::TagPushToggled)
-                            .size(14),
+                            .size(15)
+                            .text_size(13),
                     );
                 }
                 // 作成ボタン（タグ名が空の間は on_press を付けず無効化）
@@ -1470,7 +1471,8 @@ impl LogsActionController {
                     checkbox(*switch_after_create)
                         .label(crate::i18n::tr(lang, crate::i18n::TextKey::SwitchAfterCreate))
                         .on_toggle(LogsActionMessage::CreateBranchSwitchToggled)
-                        .size(14),
+                        .size(15)
+                        .text_size(13),
                 );
                 let mut ok_btn = button(
                     text(crate::i18n::tr(lang, crate::i18n::TextKey::CreateButton)).size(13),

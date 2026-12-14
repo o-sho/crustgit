@@ -208,9 +208,14 @@ impl CreateStashState {
         }
 
         // 2. オプションチェックボックス（未追跡ファイルを含める / インデックスを保持）
-        let mut chk_untracked =
-            checkbox(self.include_untracked).label(tr(lang, TextKey::StashIncludeUntracked));
-        let mut chk_keep = checkbox(self.keep_index).label(tr(lang, TextKey::StashKeepIndex));
+        let mut chk_untracked = checkbox(self.include_untracked)
+            .label(tr(lang, TextKey::StashIncludeUntracked))
+            .size(15)
+            .text_size(13);
+        let mut chk_keep = checkbox(self.keep_index)
+            .label(tr(lang, TextKey::StashKeepIndex))
+            .size(15)
+            .text_size(13);
         if !self.loading {
             chk_untracked = chk_untracked.on_toggle(CreateStashMsg::ToggleIncludeUntracked);
             chk_keep = chk_keep.on_toggle(CreateStashMsg::ToggleKeepIndex);

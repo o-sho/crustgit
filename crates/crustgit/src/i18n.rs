@@ -179,6 +179,8 @@ pub enum TextKey {
     ConfirmRestoreFiles,
     MergeResolutionOnly,
     NoMergeResolutionChanges,
+    IncludeDiffFromPrevCommit,
+    IncludeDiffFromPrevCommitTooltip,
     CommitHistoryButton,
     CommitHistoryTitle,
     CommitHistoryApply,
@@ -778,6 +780,18 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         }
         (Lang::En, TextKey::NoMergeResolutionChanges) => {
             "No manual edits in this merge commit (clean merge)."
+        }
+        (Lang::Ja, TextKey::IncludeDiffFromPrevCommit) => {
+            "直前のコミットからの差分も含める"
+        }
+        (Lang::En, TextKey::IncludeDiffFromPrevCommit) => {
+            "Include diff from previous commit"
+        }
+        (Lang::Ja, TextKey::IncludeDiffFromPrevCommitTooltip) => {
+            "OFFの場合は2点間の差分が表示されます"
+        }
+        (Lang::En, TextKey::IncludeDiffFromPrevCommitTooltip) => {
+            "When unchecked, shows the diff directly between the two commits."
         }
         (Lang::Ja, TextKey::LoadMoreCommits) => "さらに読み込む (+1000件)",
         (Lang::En, TextKey::LoadMoreCommits) => "Load more (+1000)",
