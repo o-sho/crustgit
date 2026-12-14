@@ -2728,8 +2728,10 @@ impl LogsViewApp {
             ContextMenuState::Commit { pos } => {
                 let selected = self.selected_commits_oldest_to_newest();
                 let is_single = selected.len() == 1;
-                let locked = self.header.special_status.is_some() || self.action_ctrl.is_busy();
-                let is_head_branch = self.target_ref == self.header.current_branch;
+                let busy = self.action_ctrl.is_busy();
+                let locked = self.header.special_status.is_some() || busy;
+                let is_head_branch =
+                    self.target_ref == "HEAD" || self.target_ref == self.header.current_branch;
                 let can_cherry_pick = !locked
                     && !selected.iter().any(|c| c.is_merge())
                     && !(is_head_branch && self.action_ctrl.cached_all_ancestors());
@@ -2775,6 +2777,9 @@ impl LogsViewApp {
                                 Message::OpenActionEditMessage,
                             ));
                         }
+                    }
+                    if !busy {
+                        has_git_ops = true;
                         items = items.push(icon_menu_button(
                             icons::TAG,
                             "Create Tag",
