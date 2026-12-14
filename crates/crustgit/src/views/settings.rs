@@ -1,0 +1,281 @@
+//! Settings 画面 UI モジュール。
+//!
+//! Diff / Merge ツールの選択（Built-in, VS Code, WinMerge）および言語設定・保存を UI 上で処理します。
+
+use iced::widget::{button, column, container, radio, row, rule, space, text};
+use iced::{Alignment, Element, Length, Task};
+
+use crate::fonts::load_app_fonts_with_default;
+use crate::i18n::{tr, Lang, TextKey};
+use crate::logger;
+use crate::settings::{detect_external_tools, AppSettings, DetectedTools, DiffMergeToolKind};
+use crate::theme::{color, ColorKey, ResolvedTheme, ThemePreference};
+
+/// Settings 画面のデフォルトウィンドウ幅。
+const DEFAULT_WINDOW_WIDTH: f32 = 500.0;
+/// Settings 画面のデフォルトウィンドウ高さ。
+const DEFAULT_WINDOW_HEIGHT: f32 = 300.0;
+
+/// Settings 画面のメッセージ。
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// 表示言語を変更する。
+    LanguageSelected(Lang),
+    /// テーマを変更する。
+    ThemeSelected(ThemePreference),
+    /// Diff / Merge ツールを変更する。
+    ToolKindSelected(DiffMergeToolKind),
+    /// 設定を保存してウィンドウを閉じる。
+    Save,
+    /// 保存せずにウィンドウを閉じる。
+    Cancel,
+}
+
+/// Settings 画面ビュー構造体。
+pub struct SettingsView {
+    /// 編集中のアプリケーション設定。
+    settings: AppSettings,
+    /// 解決済みテーマのキャッシュ（`view()` / `.theme()` での毎フレーム `resolve()` 呼び出しを回避）。
+    resolved_theme: ResolvedTheme,
+    /// システム上から自動検出された外部ツール（VS Code / WinMerge）のパス。
+    detected: DetectedTools,
+    /// 設定保存失敗時のエラーメッセージ。
+    status_message: Option<String>,
+}
+
+impl SettingsView {
+    /// `SettingsView` インスタンスを生成し、外部ツールの検出状態に応じて設定を初期化します。
+    pub fn new() -> Self {
+        let mut settings = AppSettings::load();
+        let detected = detect_external_tools();
+
+        // 選択中の外部ツールがアンインストール等で未検出になっていた場合は Built-in へフォールバックする
+        if settings.tool_kind == DiffMergeToolKind::VsCode && detected.vscode.is_none() {
+            settings.tool_kind = DiffMergeToolKind::BuiltIn;
+        }
+        if settings.tool_kind == DiffMergeToolKind::WinMerge && detected.winmerge.is_none() {
+            settings.tool_kind = DiffMergeToolKind::BuiltIn;
+        }
+
+        let resolved_theme = settings.theme.resolve();
+
+        Self {
+            settings,
+            resolved_theme,
+            detected,
+            status_message: None,
+        }
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::LanguageSelected(lang) => {
+                self.settings.language = lang;
+                Task::none()
+            }
+            Message::ThemeSelected(theme) => {
+                self.settings.theme = theme;
+                self.resolved_theme = theme.resolve();
+                Task::none()
+            }
+            Message::ToolKindSelected(kind) => {
+                match kind {
+                    DiffMergeToolKind::VsCode if self.detected.vscode.is_none() => {}
+                    DiffMergeToolKind::WinMerge if self.detected.winmerge.is_none() => {}
+                    _ => {
+                        self.settings.tool_kind = kind;
+                    }
+                }
+                Task::none()
+            }
+            Message::Save => match self.settings.save() {
+                Ok(()) => {
+                    logger::log_line(
+                        "SETTINGS",
+                        &format!("Saved tool_kind={:?}", self.settings.tool_kind),
+                    );
+                    iced::window::latest().and_then(iced::window::close)
+                }
+                Err(e) => {
+                    logger::log_line("ERROR", &e);
+                    self.status_message = Some(e);
+                    Task::none()
+                }
+            },
+            Message::Cancel => iced::window::latest().and_then(iced::window::close),
+        }
+    }
+
+    fn view(&self) -> Element<'_, Message> {
+        let resolved_theme = self.resolved_theme;
+
+        let lang_row = row![
+            text(tr(self.settings.language, TextKey::SettingsLanguageLabel))
+                .size(13)
+                .width(Length::Fixed(120.0)),
+            radio("日本語", Lang::Ja, Some(self.settings.language), Message::LanguageSelected)
+                .size(15)
+                .text_size(13),
+            radio("English", Lang::En, Some(self.settings.language), Message::LanguageSelected)
+                .size(15)
+                .text_size(13),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+
+        let theme_row = row![
+            text(tr(self.settings.language, TextKey::SettingsThemeLabel))
+                .size(13)
+                .width(Length::Fixed(120.0)),
+            radio(
+                tr(self.settings.language, TextKey::SettingsThemeSystem),
+                ThemePreference::System,
+                Some(self.settings.theme),
+                Message::ThemeSelected,
+            )
+            .size(15)
+            .text_size(13),
+            radio(
+                tr(self.settings.language, TextKey::SettingsThemeDark),
+                ThemePreference::Dark,
+                Some(self.settings.theme),
+                Message::ThemeSelected,
+            )
+            .size(15)
+            .text_size(13),
+            radio(
+                tr(self.settings.language, TextKey::SettingsThemeLight),
+                ThemePreference::Light,
+                Some(self.settings.theme),
+                Message::ThemeSelected,
+            )
+            .size(15)
+            .text_size(13),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+
+        let vscode_status = match &self.detected.vscode {
+            Some(p) => text(format!("[Detected: {}]", p.display()))
+                .size(12)
+                .color(color(resolved_theme, ColorKey::TextSecondary)),
+            None => text(tr(self.settings.language, TextKey::SettingsNotDetected))
+                .size(12)
+                .color(color(resolved_theme, ColorKey::TextMuted)),
+        };
+
+        let winmerge_status = match &self.detected.winmerge {
+            Some(p) => text(format!("[Detected: {}]", p.display()))
+                .size(12)
+                .color(color(resolved_theme, ColorKey::TextSecondary)),
+            None => text(tr(self.settings.language, TextKey::SettingsNotDetected))
+                .size(12)
+                .color(color(resolved_theme, ColorKey::TextMuted)),
+        };
+
+        let tools_col = column![
+            text(tr(self.settings.language, TextKey::SettingsDiffMergeToolLabel)).size(13),
+            radio(
+                tr(self.settings.language, TextKey::SettingsBuiltInViewer),
+                DiffMergeToolKind::BuiltIn,
+                Some(self.settings.tool_kind),
+                Message::ToolKindSelected,
+            )
+            .size(15)
+            .text_size(13),
+            row![
+                radio(
+                    "VS Code",
+                    DiffMergeToolKind::VsCode,
+                    Some(self.settings.tool_kind),
+                    Message::ToolKindSelected,
+                )
+                .size(15)
+                .text_size(13),
+                vscode_status,
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            row![
+                radio(
+                    "WinMerge",
+                    DiffMergeToolKind::WinMerge,
+                    Some(self.settings.tool_kind),
+                    Message::ToolKindSelected,
+                )
+                .size(15)
+                .text_size(13),
+                winmerge_status,
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(8);
+
+        let status_elem: Element<'_, Message> = if let Some(msg) = &self.status_message {
+            text(msg)
+                .size(12)
+                .color(color(resolved_theme, ColorKey::TextError))
+                .into()
+        } else {
+            space::horizontal().into()
+        };
+
+        let footer = row![
+            status_elem,
+            space::horizontal(),
+            button(text(tr(self.settings.language, TextKey::SaveButton)).size(13))
+                .padding([6, 14])
+                .on_press(Message::Save),
+            button(text(tr(self.settings.language, TextKey::CancelButton)).size(13))
+                .padding([6, 14])
+                .on_press(Message::Cancel),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
+        let content = column![
+            lang_row,
+            theme_row,
+            rule::horizontal(1),
+            tools_col,
+            space::vertical(),
+            rule::horizontal(1),
+            footer,
+        ]
+        .spacing(10)
+        .padding(12)
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+}
+
+/// Settings 画面を起動します。
+pub fn run_settings_view() {
+    let _ = iced::application(
+        || (SettingsView::new(), iced::Task::none()),
+        SettingsView::update,
+        SettingsView::view,
+    )
+    .title("CrustGit - Settings")
+    .theme(|s: &SettingsView| s.resolved_theme.iced_theme())
+    .window(iced::window::Settings {
+        size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+        position: iced::window::Position::Centered,
+        ..Default::default()
+    })
+    .settings({
+        let (app_fonts, default_font) = load_app_fonts_with_default();
+        iced::Settings {
+            fonts: app_fonts,
+            default_font,
+            ..Default::default()
+        }
+    })
+    .run();
+}

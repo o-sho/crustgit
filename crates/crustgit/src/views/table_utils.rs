@@ -1,0 +1,433 @@
+//! テーブル表示用のカラム幅管理・実測ベーステキスト省略ユーティリティ。
+//!
+//! `iced` に標準の高機能テーブルウィジェットが導入された際に容易に差し替えられるよう、
+//! カラム幅状態・境界ドラッグ／ダブルクリック自動フィット・ヘッダー横スクロール同期・
+//! 実フォント計測による 1 行省略表示をこのモジュールへ分離しています。
+
+use std::time::Instant;
+
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer;
+use iced::advanced::text::{self as adv_text, Paragraph as _};
+use iced::advanced::widget::tree::{self, Tree};
+use iced::advanced::Widget;
+use iced::mouse;
+use iced::widget::{container, mouse_area, scrollable, text, Space};
+use iced::{Background, Color, Element, Font, Length, Pixels, Rectangle, Size, Task};
+
+/// 変更ファイル一覧ペインで幅調整・自動フィット対象となるカラム種別。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilesColTarget {
+    /// File カラム。
+    File,
+    /// Directory カラム。
+    Directory,
+    /// Changes カラム。
+    Changes,
+}
+
+/// カラム境界のドラッグリサイズ状態。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColDragState {
+    pub target: FilesColTarget,
+    pub start_x: i32,
+    pub start_width: i32,
+}
+
+/// 変更ファイル一覧テーブルのカラム幅・ドラッグ・ダブルクリック・横スクロール同期を管理する構造体。
+pub struct FilesTableColumns {
+    pub header_scroll_id: iced::widget::Id,
+    pub scroll_offset_x: f32,
+    pub viewport_width: f32,
+    pub file_col_width: Option<f32>,
+    pub dir_col_width: Option<f32>,
+    pub changes_col_width: Option<f32>,
+    pub last_resize_click: Option<(FilesColTarget, Instant)>,
+    pub dragging: Option<ColDragState>,
+}
+
+impl FilesTableColumns {
+    pub fn new(initial_width: f32) -> Self {
+        Self {
+            header_scroll_id: iced::widget::Id::unique(),
+            scroll_offset_x: 0.0,
+            viewport_width: initial_width,
+            file_col_width: None,
+            dir_col_width: None,
+            changes_col_width: None,
+            last_resize_click: None,
+            dragging: None,
+        }
+    }
+
+    pub fn on_window_resized(&mut self, width: f32) {
+        self.viewport_width = width;
+    }
+
+    pub fn reset_scroll_x<Message: 'static>(&mut self) -> Task<Message> {
+        self.scroll_offset_x = 0.0;
+        iced::widget::operation::scroll_to(
+            self.header_scroll_id.clone(),
+            iced::widget::operation::AbsoluteOffset { x: 0.0, y: 0.0 },
+        )
+    }
+
+    /// ビューポート幅とカスタム幅設定から `(file_w, dir_w, changes_w)` の確定ピクセル幅を返します。
+    pub fn effective_widths(&self, window_width: f32) -> (f32, f32, f32) {
+        let vp_w = self.viewport_width.max(window_width - 16.0).max(200.0);
+        let st_w = 28.0;
+        let changes_w = self.changes_col_width.unwrap_or(100.0);
+        // spacing(6)*3 = 18.0 + 左右 padding 16.0 + スクロールバー余白 16.0 = 50.0
+        let avail_fd = (vp_w - st_w - changes_w - 50.0).max(160.0);
+        let file_w = self.file_col_width.unwrap_or_else(|| {
+            if let Some(dw) = self.dir_col_width {
+                (avail_fd - dw).max(120.0)
+            } else {
+                (avail_fd * 0.4).round()
+            }
+        });
+        let dir_w = self.dir_col_width.unwrap_or_else(|| {
+            if let Some(fw) = self.file_col_width {
+                (avail_fd - fw).max(120.0)
+            } else {
+                (avail_fd * 0.6).round()
+            }
+        });
+        (file_w, dir_w, changes_w)
+    }
+
+    /// テーブル行・ヘッダー全体の確定幅（px）を返します。
+    ///
+    /// `scrollable(Direction::Both / Horizontal)` 内では `Length::Fill` / `FillPortion` が
+    /// `Shrink` 扱いになるため、常にこの確定幅を `Length::Fixed` で渡します。
+    pub fn row_total_width(&self, window_width: f32) -> f32 {
+        let (file_w, dir_w, changes_w) = self.effective_widths(window_width);
+        let total_content_w = 28.0 + file_w + dir_w + changes_w + 18.0 + 16.0;
+        let has_custom = self.file_col_width.is_some()
+            || self.dir_col_width.is_some()
+            || self.changes_col_width.is_some();
+        if has_custom {
+            let vp_w = self.viewport_width.max(window_width - 16.0).max(200.0);
+            total_content_w.max(vp_w - 2.0)
+        } else {
+            total_content_w
+        }
+    }
+}
+
+impl FilesTableColumns {
+    /// 境界ハンドル押下時の処理（ダブルクリックなら最大幅へ展開/解除、シングルならドラッグ開始）。
+    pub fn on_handle_pressed<F>(
+        &mut self,
+        target: FilesColTarget,
+        cursor_x: f32,
+        window_width: f32,
+        measure_max_width: F,
+    ) where
+        F: FnOnce(FilesColTarget) -> f32,
+    {
+        let now = Instant::now();
+        let is_double = self
+            .last_resize_click
+            .map(|(prev_target, prev_time)| {
+                prev_target == target && now.duration_since(prev_time).as_millis() <= 400
+            })
+            .unwrap_or(false);
+
+        if is_double {
+            self.last_resize_click = None;
+            self.dragging = None;
+            let max_w = measure_max_width(target);
+            let current_opt = match target {
+                FilesColTarget::File => &mut self.file_col_width,
+                FilesColTarget::Directory => &mut self.dir_col_width,
+                FilesColTarget::Changes => &mut self.changes_col_width,
+            };
+            if current_opt
+                .map(|w| (w - max_w).abs() < 1.5)
+                .unwrap_or(false)
+            {
+                *current_opt = None;
+            } else {
+                *current_opt = Some(max_w);
+            }
+        } else {
+            self.last_resize_click = Some((target, now));
+            let (file_w, dir_w, changes_w) = self.effective_widths(window_width);
+            let cur_w = match target {
+                FilesColTarget::File => file_w,
+                FilesColTarget::Directory => dir_w,
+                FilesColTarget::Changes => changes_w,
+            };
+            self.dragging = Some(ColDragState {
+                target,
+                start_x: cursor_x.round() as i32,
+                start_width: cur_w.round() as i32,
+            });
+        }
+    }
+
+    pub fn on_cursor_moved(&mut self, cursor_x: f32) {
+        if let Some(drag) = self.dragging {
+            let delta = cursor_x - drag.start_x as f32;
+            let new_w = (drag.start_width as f32 + delta).clamp(60.0, 4000.0);
+            match drag.target {
+                FilesColTarget::File => self.file_col_width = Some(new_w),
+                FilesColTarget::Directory => self.dir_col_width = Some(new_w),
+                FilesColTarget::Changes => self.changes_col_width = Some(new_w),
+            }
+        }
+    }
+
+    pub fn on_mouse_released(&mut self) {
+        self.dragging = None;
+    }
+
+    /// 本体スクロールイベントからビューポート幅と横スクロール位置を更新し、ヘッダー同期用タスクを返します。
+    pub fn on_body_scrolled<Message: 'static>(
+        &mut self,
+        vp: &scrollable::Viewport,
+    ) -> Option<Task<Message>> {
+        let offset = vp.absolute_offset();
+        let bounds = vp.bounds();
+        if bounds.width > 1.0 {
+            self.viewport_width = bounds.width;
+        }
+        if (offset.x - self.scroll_offset_x).abs() > 0.1 {
+            self.scroll_offset_x = offset.x;
+            return Some(iced::widget::operation::scroll_to(
+                self.header_scroll_id.clone(),
+                iced::widget::operation::AbsoluteOffset {
+                    x: offset.x,
+                    y: 0.0,
+                },
+            ));
+        }
+        None
+    }
+}
+
+/// ヘッダーのカラム境界リサイズハンドルを構築します。
+pub fn col_resize_handle<'a, Message: Clone + 'a>(
+    on_press: Message,
+) -> Element<'a, Message> {
+    mouse_area(
+        container(
+            container(Space::new().width(Length::Fixed(1.0)).height(Length::Fixed(14.0)))
+                .style(|theme| container::Style {
+                    background: Some(Background::Color(
+                        crate::theme::ColorKey::SplitterHandle.from_iced(theme),
+                    )),
+                    ..Default::default()
+                }),
+        )
+        .width(Length::Fixed(6.0))
+        .height(Length::Fixed(18.0))
+        .center_x(Length::Fixed(6.0))
+        .center_y(Length::Fixed(18.0)),
+    )
+    .interaction(mouse::Interaction::ResizingHorizontally)
+    .on_press(on_press)
+    .into()
+}
+
+/// アプリケーションのデフォルトフォントを返します（実測幅計算用）。
+pub fn app_default_font() -> Font {
+    #[cfg(target_os = "windows")]
+    {
+        for (path_str, font_name) in [
+            (r"C:\Windows\Fonts\meiryo.ttc", "Meiryo"),
+            (r"C:\Windows\Fonts\YuGothR.ttc", "Yu Gothic"),
+            (r"C:\Windows\Fonts\msgothic.ttc", "MS Gothic"),
+        ] {
+            if std::path::Path::new(path_str).exists() {
+                return Font::with_name(font_name);
+            }
+        }
+    }
+    Font::DEFAULT
+}
+
+/// 指定フォント・サイズで 1 行テキストの実描画幅（px）を計測します。
+pub fn measure_text_width(text_str: &str, font: Font, size: Pixels) -> f32 {
+    if text_str.is_empty() {
+        return 0.0;
+    }
+    let paragraph = <iced::Renderer as adv_text::Renderer>::Paragraph::with_text(
+        adv_text::Text {
+            content: text_str,
+            bounds: Size::INFINITE,
+            size,
+            line_height: adv_text::LineHeight::default(),
+            font,
+            align_x: adv_text::Alignment::Default,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: adv_text::Shaping::Advanced,
+            wrapping: text::Wrapping::None,
+        },
+    );
+    paragraph.min_bounds().width
+}
+
+/// 実フォントの描画幅計測に基づき、`max_width` に収まるよう末尾 `...` で省略した文字列を返します。
+pub fn fit_text_with_ellipsis(s: &str, max_width: f32, font: Font, size: Pixels) -> String {
+    if s.is_empty() || max_width <= 0.0 {
+        return String::new();
+    }
+    if measure_text_width(s, font, size) <= max_width {
+        return s.to_string();
+    }
+    let ellipsis = "...";
+    let ellipsis_w = measure_text_width(ellipsis, font, size);
+    if max_width <= ellipsis_w {
+        return ellipsis.to_string();
+    }
+    let budget = max_width - ellipsis_w;
+    let boundaries: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+    let mut lo = 0usize;
+    let mut hi = boundaries.len();
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let end_byte = if mid == boundaries.len() {
+            s.len()
+        } else {
+            boundaries[mid]
+        };
+        if measure_text_width(&s[..end_byte], font, size) <= budget {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let end_byte = if lo == 0 {
+        0
+    } else if lo == boundaries.len() {
+        s.len()
+    } else {
+        boundaries[lo]
+    };
+    format!("{}...", &s[..end_byte])
+}
+
+/// レイアウト時に割り当てられた実幅と実フォントメトリクスを用いて 1 行省略表示を行うテキストウィジェット。
+pub struct EllipsizedText {
+    content: String,
+    size: Pixels,
+    width: Length,
+    color: Option<Color>,
+    font: Option<Font>,
+}
+
+pub fn ellipsized_text(content: impl Into<String>) -> EllipsizedText {
+    EllipsizedText {
+        content: content.into(),
+        size: Pixels(13.0),
+        width: Length::Shrink,
+        color: None,
+        font: None,
+    }
+}
+
+impl EllipsizedText {
+    pub fn size(mut self, size: impl Into<Pixels>) -> Self {
+        self.size = size.into();
+        self
+    }
+
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.width = width.into();
+        self
+    }
+
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+}
+
+#[derive(Default)]
+struct EllipsizedTextState {
+    last_key: Option<(String, i32, u32)>,
+    paragraph: <iced::Renderer as adv_text::Renderer>::Paragraph,
+}
+
+impl<Message> Widget<Message, iced::Theme, iced::Renderer> for EllipsizedText {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<EllipsizedTextState>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(EllipsizedTextState::default())
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(self.width, Length::Shrink)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        use iced::advanced::text::Renderer as _;
+
+        let state = tree.state.downcast_mut::<EllipsizedTextState>();
+        let limits = limits.width(self.width);
+        let max_w = limits.max().width;
+        let font = self.font.unwrap_or_else(|| renderer.default_font());
+        let quantized_w = if max_w.is_finite() {
+            (max_w * 4.0).round() as i32
+        } else {
+            -1
+        };
+        let key = (self.content.clone(), quantized_w, self.size.0.to_bits());
+
+        if state.last_key.as_ref() != Some(&key) {
+            let fitted = if max_w.is_finite() {
+                fit_text_with_ellipsis(&self.content, max_w, font, self.size)
+            } else {
+                self.content.clone()
+            };
+            state.paragraph =
+                <iced::Renderer as adv_text::Renderer>::Paragraph::with_text(adv_text::Text {
+                    content: fitted.as_str(),
+                    bounds: Size::new(max_w, f32::INFINITY),
+                    size: self.size,
+                    line_height: adv_text::LineHeight::default(),
+                    font,
+                    align_x: adv_text::Alignment::Default,
+                    align_y: iced::alignment::Vertical::Top,
+                    shaping: adv_text::Shaping::Advanced,
+                    wrapping: text::Wrapping::None,
+                });
+            state.last_key = Some(key);
+        }
+
+        let resolved = limits.resolve(self.width, Length::Shrink, state.paragraph.min_bounds());
+        layout::Node::new(resolved)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        use iced::advanced::text::Renderer as _;
+
+        let state = tree.state.downcast_ref::<EllipsizedTextState>();
+        let color = self.color.unwrap_or(style.text_color);
+        renderer.fill_paragraph(&state.paragraph, layout.bounds().position(), color, *viewport);
+    }
+}
+
+impl<'a, Message: 'a> From<EllipsizedText> for Element<'a, Message, iced::Theme, iced::Renderer> {
+    fn from(w: EllipsizedText) -> Self {
+        Self::new(w)
+    }
+}

@@ -1,0 +1,11 @@
+# Default to no forced normalization
+* -text
+
+# Rust, TOML, Markdown: UTF-8, LF
+*.rs text eol=lf working-tree-encoding=utf-8
+*.toml text eol=lf working-tree-encoding=utf-8
+*.md text eol=lf working-tree-encoding=utf-8
+
+# PowerShell, Batch: Shift-JIS (cp932), CRLF
+*.ps1 text eol=crlf working-tree-encoding=cp932
+*.bat text eol=crlf working-tree-encoding=cp932

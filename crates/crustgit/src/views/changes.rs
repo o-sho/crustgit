@@ -1,0 +1,3267 @@
+//! Changes（コミット＆変更ファイル管理）画面 UI モジュール（Iced 0.13 Elm アーキテクチャ）。
+//!
+//! ステージ/アンステージ/競合ファイル一覧、コミットメッセージ入力、
+//! コンテキストメニュー（Diff, Log, Stage, Unstage, Revert, Delete等）を統合画面として描画します。
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use iced::keyboard::Modifiers;
+use iced::widget::{
+    button, checkbox, column, container, mouse_area, row, rule, scrollable, space, stack, text,
+    text_editor, text_input, tooltip, Column, Space,
+};
+use iced::{Alignment, Background, Border, Color, Element, Length, Point, Task};
+
+use crate::fonts::{icons, ICON_FONT};
+use crate::git_runner::{decode_git_output, new_git_command, resolve_git_dir, strip_unc_prefix};
+use crate::i18n::{tr, Lang, TextKey};
+use crate::logger;
+use crate::settings::{detect_external_tools, AppSettings, DiffMergeToolKind};
+use crate::views::changes_data::{
+    is_file_binary, load_changes_snapshot, load_last_commit_message, ChangesSnapshot, FileChange,
+    SpecialStatus,
+};
+use crate::views::{badge_container, filter_ascii_ref, icon_menu_button};
+
+/// Git の空ツリーを表す固定 SHA-1 ハッシュ（初回コミット前の比較基準に使用）。
+const EMPTY_TREE_HASH: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+/// 仮想スクロール用の固定行高さ（px）。
+const ROW_HEIGHT: f32 = 22.0;
+
+/// Changes 画面のデフォルトウィンドウ幅。
+pub const DEFAULT_WINDOW_WIDTH: f32 = 900.0;
+/// Changes 画面のデフォルトウィンドウ高さ。
+pub const DEFAULT_WINDOW_HEIGHT: f32 = 650.0;
+/// Changes 画面の最小ウィンドウ幅。
+pub const MIN_WINDOW_WIDTH: f32 = 640.0;
+/// Changes 画面の最小ウィンドウ高さ。
+pub const MIN_WINDOW_HEIGHT: f32 = 450.0;
+
+/// 指定パスをエクスプローラーで開きます（`select_file` が `true` の場合は `/select,` でファイルを選択）。
+fn open_in_explorer(path: &Path, select_file: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        let normalized = path.to_string_lossy().replace('/', "\\");
+        let mut cmd = Command::new("explorer.exe");
+        if select_file {
+            cmd.arg(format!("/select,{normalized}"));
+        } else {
+            cmd.arg(normalized);
+        }
+        if let Err(e) = cmd.spawn() {
+            logger::log_line(
+                "ERROR",
+                &format!("Failed to launch explorer.exe for {}: {e}", path.display()),
+            );
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let target = if select_file {
+            path.parent().unwrap_or(path)
+        } else {
+            path
+        };
+        if let Err(e) = Command::new("xdg-open").arg(target).spawn() {
+            logger::log_line(
+                "ERROR",
+                &format!("Failed to launch xdg-open for {}: {e}", target.display()),
+            );
+        }
+    }
+}
+
+/// 削除確認ダイアログの削除種別。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeleteKind {
+    /// 未追跡ファイル/ディレクトリのみ（ディスクから直接削除）。
+    Untracked,
+    /// 追跡済みファイルのみ（`git rm -f` で強制削除）。
+    TrackedForce,
+    /// 追跡済みと未追跡が混在（それぞれ適切な方法で削除）。
+    Mixed {
+        tracked: Vec<String>,
+        untracked: Vec<String>,
+    },
+}
+
+/// 削除確認ダイアログ状態。
+#[derive(Debug, Clone)]
+pub struct DeleteConfirmState {
+    pub paths: Vec<String>,
+    pub kind: DeleteKind,
+}
+
+/// 画面内モーダル種別。
+#[derive(Debug, Clone)]
+pub enum ActiveModal {
+    /// ファイル削除の確認ダイアログ。
+    DeleteConfirm(DeleteConfirmState),
+    /// 変更破棄（Revert）の確認ダイアログ。
+    RevertConfirm {
+        section: ContextSection,
+        paths: Vec<String>,
+    },
+    /// Dirty Submodule を含む変更破棄（Revert）の確認ダイアログ。
+    RevertSubmoduleConfirm {
+        section: ContextSection,
+        paths: Vec<String>,
+        dirty_submodules: Vec<String>,
+    },
+    /// 特殊状態（Merge/Rebase 等）の中止確認ダイアログ。
+    AbortConfirm(SpecialStatus),
+    /// 過去のコミットメッセージ履歴選択モーダル。
+    CommitHistory,
+    /// Stash 作成モーダル。
+    CreateStash(crate::views::stash::CreateStashState),
+    /// エラーメッセージ表示モーダル。
+    Error(String),
+}
+
+/// 仮想スクロール用のフラット行キャッシュ要素。
+#[derive(Debug, Clone)]
+enum CachedRow {
+    Header {
+        section: ContextSection,
+        title: &'static str,
+        count: usize,
+        total_count: usize,
+        collapsed: bool,
+        accent: Color,
+    },
+    File {
+        section: ContextSection,
+        index: usize,
+    },
+}
+
+/// 右クリックコンテキストメニューの対象セクション。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContextSection {
+    Unmerged,
+    Staged,
+    Unstaged,
+    Ignored,
+}
+
+/// 右クリックコンテキストメニュー状態。
+#[derive(Debug, Clone)]
+pub struct ContextMenuState {
+    pub position: Point,
+    pub section: ContextSection,
+    pub paths: Vec<String>,
+    pub can_diff: bool,
+    pub can_merge: bool,
+}
+
+/// `ChangesApp` の Elm メッセージ。
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// スナップショット読み込み要求。
+    Refresh,
+    /// スナップショット読み込み完了。
+    SnapshotLoaded {
+        request_id: u64,
+        result: Result<ChangesSnapshot, String>,
+    },
+    /// Git コマンド列完了。
+    GitOpFinished {
+        result: Result<(), String>,
+        launch_push_after: bool,
+    },
+    /// 外部サブプロセス（Diff/Log/Push等）起動完了。
+    #[allow(dead_code)]
+    ExternalSpawned,
+    /// フィルタ文字列変更。
+    FilterChanged(String),
+    /// Show ignored トグル。
+    ToggleShowIgnored(bool),
+    /// スクロール位置変更。
+    ListScrolled(scrollable::Viewport),
+    /// セクション折りたたみトグル。
+    ToggleSection(ContextSection),
+    /// ファイル行クリック（単一 / Ctrl / Shift）。
+    RowClicked {
+        section: ContextSection,
+        path: String,
+    },
+    /// ファイル行ダブルクリック（Diff / Merge 起動）。
+    RowDoubleClicked {
+        section: ContextSection,
+        path: String,
+    },
+    /// ファイル行右クリック（コンテキストメニュー表示）。
+    RowRightClicked {
+        section: ContextSection,
+        path: String,
+    },
+    /// 余白クリック（選択解除・メニュー閉じ）。
+    ClearSelection,
+    /// マウスカーソル移動追跡（コンテキストメニュー座標用）。
+    CursorMoved(Point),
+    /// キーボード修飾キー状態更新（Ctrl / Shift 判定用）。
+    #[allow(dead_code)]
+    ModifiersChanged(Modifiers),
+    /// コミットメッセージ編集アクション。
+    CommitMessageAction(text_editor::Action),
+    /// Amend チェックボックス変更。
+    ToggleAmend(bool),
+    /// New Branch チェックボックス変更。
+    ToggleNewBranch(bool),
+    /// New Branch 名入力変更。
+    NewBranchNameChanged(String),
+    /// Commit 実行。
+    Commit { push_after: bool },
+    /// `index.lock` 解除。
+    RemoveIndexLock,
+    /// 特殊状態 Abort 確認モーダル表示要求。
+    RequestAbortSpecialState,
+    /// 特殊状態 Abort 実行。
+    AbortSpecialState,
+    /// 特殊状態 Continue。
+    ContinueSpecialState,
+    /// Stash ボタン押下。
+    OpenStashTodo,
+    /// Stashes (N) ボタン押下。
+    OpenStashManagerTodo,
+    /// Create Stash モーダル内メッセージ。
+    CreateStash(crate::views::stash::CreateStashMsg),
+    /// Message History モーダルを開く。
+    OpenCommitHistory,
+    /// Message History からメッセージを選択。
+    SelectCommitHistory(String),
+    /// コンテキストメニューを閉じる。
+    CloseContextMenu,
+    /// エラーモーダル内容をクリップボードにコピー。
+    CopyError(String),
+    /// モーダルを閉じる。
+    CloseModal,
+    /// コンテキストメニュー操作: Diff。
+    MenuDiff {
+        section: ContextSection,
+        path: String,
+    },
+    /// コンテキストメニュー操作: Log。
+    MenuLog(String),
+    /// コンテキストメニュー操作: Open in Explorer。
+    MenuOpenInExplorer(String),
+    /// コンテキストメニュー操作: 相対パスをコピー。
+    MenuCopyRelativePath(Vec<String>),
+    /// コンテキストメニュー操作: 完全パスをコピー。
+    MenuCopyFullPath(Vec<String>),
+    /// コンテキストメニュー操作: Stage。
+    MenuStage(Vec<String>),
+    /// コンテキストメニュー操作: Force Stage (Ignored)。
+    MenuForceStage(Vec<String>),
+    /// コンテキストメニュー操作: Unstage。
+    MenuUnstage(Vec<String>),
+    /// コンテキストメニュー操作: Revert。
+    MenuRevert {
+        section: ContextSection,
+        paths: Vec<String>,
+    },
+    /// コンテキストメニュー操作: Delete 確認を開く。
+    MenuDeleteConfirm {
+        section: ContextSection,
+        paths: Vec<String>,
+    },
+    /// Delete 確認モーダルで実行確定。
+    ConfirmDelete,
+    ConfirmRevert,
+    ConfirmRevertSubmodule {
+        discard_inside: bool,
+    },
+    /// コンテキストメニュー操作: Merge。
+    MenuMerge(String),
+    /// コンテキストメニュー操作: Resolve Ours / Theirs / Current。
+    MenuResolve {
+        mode: ResolveMode,
+        paths: Vec<String>,
+    },
+    /// ウィンドウリサイズ。
+    WindowResized(iced::Size),
+    /// ウィンドウがフォーカスを取り戻した時（別ウィンドウでの操作後の自動リフレッシュ）。
+    WindowFocused,
+    /// コミットメッセージ欄の上端スプリッターのドラッグ開始。
+    EditorSplitterPressed,
+    /// マウス左ボタン解放（ドラッグ終了）。
+    MouseReleased,
+}
+
+/// 競合解決モード。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolveMode {
+    Ours,
+    Theirs,
+    Current,
+}
+
+/// Changes 画面アプリケーション状態。
+pub struct ChangesApp {
+    /// リポジトリの作業ディレクトリ。
+    working_dir: PathBuf,
+    /// 現在のウィンドウサイズ（スプリッター高さ上限の計算用）。
+    window_size: iced::Size,
+    /// 最新の Git 変更スナップショット。
+    snapshot: ChangesSnapshot,
+    /// スナップショット読み込み中フラグ。
+    loading: bool,
+    /// Git 操作コマンド実行中フラグ。
+    busy: bool,
+    /// 非同期スナップショット読み込みの世代 ID（古い結果の破棄用）。
+    request_id: u64,
+
+    // --- ファイル一覧・フィルタ・仮想スクロール関連 ---
+    filter_text: String,
+    show_ignored: bool,
+    collapsed_unmerged: bool,
+    collapsed_staged: bool,
+    collapsed_unstaged: bool,
+    collapsed_ignored: bool,
+    scroll_offset_y: f32,
+    viewport_height: f32,
+    /// 仮想スクロール用にフラット化した表示行キャッシュ。
+    cached_rows: Vec<CachedRow>,
+
+    // --- 選択・マウス・キーボード状態 ---
+    selected_paths: HashSet<(ContextSection, String)>,
+    last_selected_path: Option<(ContextSection, String)>,
+    modifiers: Modifiers,
+    cursor_position: Point,
+    /// ダブルクリック判定用の直前クリック情報（セクション, パス, 時刻）。
+    last_click: Option<(ContextSection, String, std::time::Instant)>,
+
+    // --- コミットメッセージ・スプリッター・オプション ---
+    commit_message: text_editor::Content,
+    commit_editor_height: f32,
+    dragging_editor_splitter: bool,
+    drag_start_y: f32,
+    drag_start_height: f32,
+    /// 特殊状態（Merge/Rebase等）のデフォルトメッセージ適用済みフラグ。
+    preset_applied_for_special: bool,
+    /// コミット成功後に履歴へ保存するための保留メッセージ。
+    pending_commit_message: Option<String>,
+    amend: bool,
+    new_branch: bool,
+    new_branch_name: String,
+
+    // --- オーバーレイ・設定 ---
+    context_menu: Option<ContextMenuState>,
+    active_modal: Option<ActiveModal>,
+    settings: AppSettings,
+}
+
+impl ChangesApp {
+    /// 新規 `ChangesApp` を生成し、初回スナップショット読み込みタスクを返します。
+    pub fn new(working_dir: PathBuf) -> (Self, Task<Message>) {
+        let settings = AppSettings::load();
+        let mut app = Self {
+            working_dir,
+            window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            snapshot: ChangesSnapshot::default(),
+            loading: true,
+            busy: false,
+            request_id: 1,
+            filter_text: String::new(),
+            show_ignored: false,
+            collapsed_unmerged: false,
+            collapsed_staged: false,
+            collapsed_unstaged: false,
+            collapsed_ignored: false,
+            scroll_offset_y: 0.0,
+            viewport_height: 600.0,
+            cached_rows: Vec::new(),
+            selected_paths: HashSet::new(),
+            last_selected_path: None,
+            modifiers: Modifiers::empty(),
+            cursor_position: Point::ORIGIN,
+            last_click: None,
+            commit_message: text_editor::Content::new(),
+            commit_editor_height: 96.0,
+            dragging_editor_splitter: false,
+            drag_start_y: 0.0,
+            drag_start_height: 96.0,
+            preset_applied_for_special: false,
+            pending_commit_message: None,
+            amend: false,
+            new_branch: false,
+            new_branch_name: String::new(),
+            context_menu: None,
+            active_modal: None,
+            settings,
+        };
+        let task = app.trigger_refresh();
+        (app, task)
+    }
+
+    /// 現在の UI 言語設定を返します。
+    fn lang(&self) -> Lang {
+        self.settings.language
+    }
+
+    /// スナップショットの非同期再読み込みを開始します。
+    fn trigger_refresh(&mut self) -> Task<Message> {
+        self.loading = true;
+        self.request_id = self.request_id.wrapping_add(1);
+        let req_id = self.request_id;
+        let dir = self.working_dir.clone();
+        let show_ignored = self.show_ignored;
+
+        Task::perform(
+            async move { load_changes_snapshot(&dir, show_ignored) },
+            move |result| Message::SnapshotLoaded {
+                request_id: req_id,
+                result,
+            },
+        )
+    }
+
+    /// 指定された Git コマンド列を非同期で順次実行します。
+    fn spawn_git_commands(
+        &mut self,
+        commands: Vec<Vec<String>>,
+        launch_push_after: bool,
+    ) -> Task<Message> {
+        self.busy = true;
+        let dir = self.working_dir.clone();
+        Task::perform(
+            async move { run_git_sequence(&dir, &commands) },
+            move |result| Message::GitOpFinished {
+                result,
+                launch_push_after,
+            },
+        )
+    }
+
+    /// 指定セクション内で現在のフィルタ条件に一致するファイルパス一覧を返します。
+    fn visible_paths_for_section(&self, section: ContextSection) -> Vec<String> {
+        let list = match section {
+            ContextSection::Unmerged => &self.snapshot.unmerged,
+            ContextSection::Staged => &self.snapshot.staged,
+            ContextSection::Unstaged => &self.snapshot.unstaged,
+            ContextSection::Ignored => &self.snapshot.ignored,
+        };
+        list.iter()
+            .filter(|f| matches_filter(f, &self.filter_text))
+            .map(|f| f.path.clone())
+            .collect()
+    }
+
+    /// 指定セクションとパスに一致する `FileChange` を検索します。
+    fn find_file(&self, section: ContextSection, path: &str) -> Option<&FileChange> {
+        let list = match section {
+            ContextSection::Unmerged => &self.snapshot.unmerged,
+            ContextSection::Staged => &self.snapshot.staged,
+            ContextSection::Unstaged => &self.snapshot.unstaged,
+            ContextSection::Ignored => &self.snapshot.ignored,
+        };
+        list.iter().find(|f| f.path == path)
+    }
+}
+
+
+impl ChangesApp {
+    /// Elm `update` 関数。
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Refresh => {
+                self.context_menu = None;
+                return self.trigger_refresh();
+            }
+            Message::SnapshotLoaded { request_id, result } => {
+                // 古い世代のリクエスト結果は無視して最新状態のみ反映
+                if request_id != self.request_id {
+                    return Task::none();
+                }
+                self.loading = false;
+                match result {
+                    Ok(snap) => {
+                        // 特殊状態（Merge/Rebase 等）の初回読み込み時のみ、デフォルトコミットメッセージを自動入力
+                        if snap.special_status.is_some() || snap.default_commit_message.is_some() {
+                            if !self.preset_applied_for_special
+                                && self.commit_message.text().trim().is_empty()
+                            {
+                                if let Some(msg) = &snap.default_commit_message {
+                                    self.commit_message = text_editor::Content::with_text(msg);
+                                }
+                                self.preset_applied_for_special = true;
+                            }
+                        } else {
+                            self.preset_applied_for_special = false;
+                        }
+                        self.snapshot = snap;
+                        self.rebuild_cached_rows();
+                    }
+                    Err(e) => self.active_modal = Some(ActiveModal::Error(e)),
+                }
+            }
+            Message::GitOpFinished {
+                result,
+                launch_push_after,
+            } => {
+                self.busy = false;
+                match result {
+                    Ok(()) => {
+                        if let Some(msg) = self.pending_commit_message.take() {
+                            self.settings.record_commit_message(&msg);
+                            let _ = self.settings.save();
+                            self.commit_message = text_editor::Content::new();
+                            self.amend = false;
+                            self.new_branch = false;
+                            self.new_branch_name.clear();
+                            self.preset_applied_for_special = false;
+                        }
+                        if launch_push_after {
+                            let wd = self.working_dir.to_string_lossy().to_string();
+                            self.spawn_sub_exe(&["push", &wd, "--exec"]);
+                        }
+                        return self.trigger_refresh();
+                    }
+                    Err(e) => {
+                        self.pending_commit_message = None;
+                        self.active_modal = Some(ActiveModal::Error(e));
+                    }
+                }
+            }
+            Message::ExternalSpawned => {}
+            Message::FilterChanged(v) => {
+                self.filter_text = v;
+                self.scroll_offset_y = 0.0;
+                self.selected_paths.clear();
+                self.last_selected_path = None;
+                self.context_menu = None;
+                self.rebuild_cached_rows();
+            }
+            Message::ToggleShowIgnored(v) => {
+                self.show_ignored = v;
+                return self.trigger_refresh();
+            }
+            Message::ListScrolled(vp) => {
+                self.scroll_offset_y = vp.absolute_offset().y;
+                let h = vp.bounds().height;
+                if h > 0.0 {
+                    self.viewport_height = h;
+                }
+            }
+            Message::ToggleSection(sec) => {
+                match sec {
+                    ContextSection::Unmerged => self.collapsed_unmerged = !self.collapsed_unmerged,
+                    ContextSection::Staged => self.collapsed_staged = !self.collapsed_staged,
+                    ContextSection::Unstaged => self.collapsed_unstaged = !self.collapsed_unstaged,
+                    ContextSection::Ignored => self.collapsed_ignored = !self.collapsed_ignored,
+                }
+                self.rebuild_cached_rows();
+            }
+            Message::RowClicked { section, path } => {
+                self.context_menu = None;
+                // 350ms 以内の同一行クリックかつ修飾キーなしならダブルクリックとして扱う
+                let now = std::time::Instant::now();
+                let is_double = self.last_click.as_ref().is_some_and(|(s, p, t)| {
+                    *s == section && p == &path && now.duration_since(*t).as_millis() < 350
+                });
+
+                if is_double && !self.modifiers.control() && !self.modifiers.shift() {
+                    self.last_click = None;
+                    return self.update(Message::RowDoubleClicked { section, path });
+                }
+                self.last_click = Some((section, path.clone(), now));
+
+                let ordered = self.visible_paths_for_section(section);
+                let key = (section, path.clone());
+                if self.modifiers.shift() {
+                    if let Some((anchor_sec, anchor_path)) = &self.last_selected_path {
+                        if *anchor_sec == section {
+                            if let (Some(a), Some(b)) = (
+                                ordered.iter().position(|p| p == anchor_path),
+                                ordered.iter().position(|p| p == &path),
+                            ) {
+                                if !self.modifiers.control() {
+                                    self.selected_paths.clear();
+                                }
+                                let (s, e) = if a <= b { (a, b) } else { (b, a) };
+                                for p in &ordered[s..=e] {
+                                    self.selected_paths.insert((section, p.clone()));
+                                }
+                            }
+                        } else {
+                            if !self.modifiers.control() {
+                                self.selected_paths.clear();
+                            }
+                            self.selected_paths.insert(key.clone());
+                        }
+                    } else {
+                        self.selected_paths.clear();
+                        self.selected_paths.insert(key.clone());
+                    }
+                } else if self.modifiers.control() {
+                    if !self.selected_paths.remove(&key) {
+                        self.selected_paths.insert(key.clone());
+                    }
+                } else {
+                    self.selected_paths.clear();
+                    self.selected_paths.insert(key.clone());
+                }
+                self.last_selected_path = Some(key);
+            }
+            Message::RowDoubleClicked { section, path } => {
+                match section {
+                    ContextSection::Unmerged => {
+                        if let Some(fc) = self.find_file(section, &path) {
+                            if !is_non_text_merge_conflict(fc) {
+                                return self.update(Message::MenuMerge(path));
+                            }
+                        }
+                    }
+                    ContextSection::Staged | ContextSection::Unstaged => {
+                        if let Some(fc) = self.find_file(section, &path) {
+                            let is_dir = section == ContextSection::Unstaged
+                                && !fc.is_submodule
+                                && (fc.path.ends_with('/')
+                                    || self.working_dir.join(&fc.path).is_dir());
+                            if !is_dir {
+                                return self.update(Message::MenuDiff { section, path });
+                            }
+                        }
+                    }
+                    ContextSection::Ignored => {}
+                }
+            }
+            Message::RowRightClicked { section, path } => {
+                let key = (section, path.clone());
+                if !self.selected_paths.contains(&key) {
+                    self.selected_paths.clear();
+                    self.selected_paths.insert(key.clone());
+                    self.last_selected_path = Some(key);
+                }
+                let visible = self.visible_paths_for_section(section);
+                let mut paths: Vec<String> = visible
+                    .into_iter()
+                    .filter(|p| self.selected_paths.contains(&(section, p.clone())))
+                    .collect();
+                if paths.is_empty() {
+                    paths.push(path);
+                }
+                let single_path = if paths.len() == 1 {
+                    Some(paths[0].as_str())
+                } else {
+                    None
+                };
+                let can_diff = single_path
+                    .filter(|_| {
+                        section != ContextSection::Unmerged && section != ContextSection::Ignored
+                    })
+                    .and_then(|p| self.find_file(section, p))
+                    .is_some_and(|fc| {
+                        let is_dir = section == ContextSection::Unstaged
+                            && !fc.is_submodule
+                            && (fc.path.ends_with('/') || self.working_dir.join(&fc.path).is_dir());
+                        let is_bin = self.settings.tool_kind == DiffMergeToolKind::BuiltIn
+                            && !fc.is_submodule
+                            && is_file_binary(&self.working_dir.join(&fc.path));
+                        !is_dir && !is_bin
+                    });
+                let can_merge = single_path
+                    .filter(|_| section == ContextSection::Unmerged)
+                    .and_then(|p| self.find_file(section, p))
+                    .is_some_and(|fc| {
+                        let is_bin = self.settings.tool_kind == DiffMergeToolKind::BuiltIn
+                            && is_file_binary(&self.working_dir.join(&fc.path));
+                        !is_non_text_merge_conflict(fc) && !is_bin
+                    });
+                self.context_menu = Some(ContextMenuState {
+                    position: self.cursor_position,
+                    section,
+                    paths,
+                    can_diff,
+                    can_merge,
+                });
+            }
+            Message::ClearSelection => {
+                self.selected_paths.clear();
+                self.last_selected_path = None;
+                self.context_menu = None;
+            }
+            Message::CursorMoved(pos) => {
+                self.cursor_position = pos;
+                if self.dragging_editor_splitter {
+                    let delta = self.drag_start_y - pos.y;
+                    let max_h = (self.window_size.height - 260.0).max(160.0);
+                    self.commit_editor_height =
+                        (self.drag_start_height + delta).clamp(64.0, max_h);
+                }
+            }
+            Message::EditorSplitterPressed => {
+                self.dragging_editor_splitter = true;
+                self.drag_start_y = self.cursor_position.y;
+                self.drag_start_height = self.commit_editor_height;
+            }
+            Message::MouseReleased => {
+                self.dragging_editor_splitter = false;
+            }
+            Message::ModifiersChanged(m) => self.modifiers = m,
+            Message::CommitMessageAction(action) => {
+                self.commit_message.perform(action);
+            }
+            Message::ToggleAmend(v) => {
+                self.amend = v;
+                if v && self.commit_message.text().trim().is_empty() {
+                    if let Some(msg) = load_last_commit_message(&self.working_dir) {
+                        self.commit_message = text_editor::Content::with_text(&msg);
+                    }
+                }
+            }
+            Message::ToggleNewBranch(v) => self.new_branch = v,
+            Message::NewBranchNameChanged(v) => self.new_branch_name = filter_ascii_ref(&v),
+            Message::Commit { push_after } => {
+                // 入力・競合・ステージ状態の事前バリデーション
+                let msg = self.commit_message.text().trim().to_string();
+                if msg.is_empty() {
+                    self.active_modal = Some(ActiveModal::Error(
+                        tr(self.lang(), TextKey::CommitMessageEmptyError).to_string(),
+                    ));
+                    return Task::none();
+                }
+                if !self.snapshot.unmerged.is_empty() {
+                    self.active_modal = Some(ActiveModal::Error(
+                        tr(self.lang(), TextKey::UnresolvedConflictsCommitError).to_string(),
+                    ));
+                    return Task::none();
+                }
+                if self.snapshot.staged.is_empty() && !self.amend {
+                    self.active_modal = Some(ActiveModal::Error(
+                        tr(self.lang(), TextKey::NoStagedFilesCommitError).to_string(),
+                    ));
+                    return Task::none();
+                }
+                let mut cmds: Vec<Vec<String>> = Vec::new();
+                if self.new_branch && !self.amend && self.snapshot.special_status.is_none() {
+                    let b = self.new_branch_name.trim().to_string();
+                    if b.is_empty() {
+                        self.active_modal = Some(ActiveModal::Error(
+                            tr(self.lang(), TextKey::BranchNameEmptyError).to_string(),
+                        ));
+                        return Task::none();
+                    }
+                    cmds.push(vec!["switch".into(), "-c".into(), b]);
+                }
+                let mut commit_cmd = vec!["commit".into(), "-m".into(), msg.clone()];
+                if self.amend {
+                    commit_cmd.push("--amend".into());
+                }
+                cmds.push(commit_cmd);
+
+                self.pending_commit_message = Some(msg);
+                return self.spawn_git_commands(cmds, push_after);
+            }
+            Message::RemoveIndexLock => {
+                if let Some(git_dir) = resolve_git_dir(&self.working_dir) {
+                    let lock = git_dir.join("index.lock");
+                    if lock.exists() {
+                        if let Err(e) = fs::remove_file(&lock) {
+                            self.active_modal = Some(ActiveModal::Error(e.to_string()));
+                            return Task::none();
+                        }
+                    }
+                }
+                return self.trigger_refresh();
+            }
+            Message::RequestAbortSpecialState => {
+                if self.busy {
+                    return Task::none();
+                }
+                if let Some(st) = self.snapshot.special_status {
+                    self.active_modal = Some(ActiveModal::AbortConfirm(st));
+                }
+            }
+            Message::AbortSpecialState => {
+                self.active_modal = None;
+                let Some(st) = self.snapshot.special_status else {
+                    return Task::none();
+                };
+                let cmd = st.abort_args().iter().map(|s| s.to_string()).collect();
+                return self.spawn_git_commands(vec![cmd], false);
+            }
+            Message::ContinueSpecialState => {
+                let Some(st) = self.snapshot.special_status else {
+                    return Task::none();
+                };
+                if !self.snapshot.unmerged.is_empty() {
+                    return Task::none();
+                }
+                let msg = self.commit_message.text().trim().to_string();
+                if !msg.is_empty() {
+                    self.pending_commit_message = Some(msg.clone());
+                }
+                match st {
+                    SpecialStatus::Rebasing => {
+                        self.busy = true;
+                        let dir = self.working_dir.clone();
+                        return Task::perform(
+                            async move { continue_rebase_with_message(&dir, &msg) },
+                            |result| Message::GitOpFinished {
+                                result,
+                                launch_push_after: false,
+                            },
+                        );
+                    }
+                    SpecialStatus::Merging
+                    | SpecialStatus::CherryPicking
+                    | SpecialStatus::Reverting => {
+                        let mut args = vec!["commit".to_string()];
+                        if !msg.is_empty() {
+                            args.push("-m".to_string());
+                            args.push(msg);
+                        }
+                        return self.spawn_git_commands(vec![args], false);
+                    }
+                }
+            }
+            Message::OpenStashTodo => {
+                self.active_modal = Some(ActiveModal::CreateStash(
+                    crate::views::stash::CreateStashState::new(self.working_dir.clone()),
+                ));
+            }
+            Message::OpenStashManagerTodo => {
+                if let Ok(exe) = std::env::current_exe() {
+                    let dir = self.working_dir.clone();
+                    return Task::perform(
+                        async move {
+                            let mut cmd = Command::new(exe);
+                            cmd.current_dir(&dir)
+                                .arg("stash-manager")
+                                .arg(&dir);
+                            #[cfg(target_os = "windows")]
+                            {
+                                use std::os::windows::process::CommandExt;
+                                cmd.creation_flags(0x08000000);
+                            }
+                            if let Ok(mut child) = cmd.spawn() {
+                                let _ = child.wait();
+                            }
+                        },
+                        |_| Message::Refresh,
+                    );
+                }
+            }
+            Message::CreateStash(msg) => {
+                if let Some(ActiveModal::CreateStash(state)) = &mut self.active_modal {
+                    let (task, outcome) = state.update(msg);
+                    match outcome {
+                        crate::views::stash::CreateStashOutcome::Open => {
+                            return task.map(Message::CreateStash);
+                        }
+                        crate::views::stash::CreateStashOutcome::Closed => {
+                            self.active_modal = None;
+                        }
+                        crate::views::stash::CreateStashOutcome::Created => {
+                            self.active_modal = None;
+                            return self.update(Message::Refresh);
+                        }
+                        crate::views::stash::CreateStashOutcome::NoChanges => {
+                            self.active_modal = Some(ActiveModal::Error(
+                                crate::i18n::tr(
+                                    self.lang(),
+                                    crate::i18n::TextKey::StashNoChangesToSave,
+                                )
+                                .to_string(),
+                            ));
+                        }
+                        crate::views::stash::CreateStashOutcome::Failed(e) => {
+                            self.active_modal = Some(ActiveModal::Error(e));
+                        }
+                    }
+                }
+            }
+            Message::OpenCommitHistory => self.active_modal = Some(ActiveModal::CommitHistory),
+            Message::SelectCommitHistory(msg) => {
+                self.commit_message = text_editor::Content::with_text(&msg);
+                self.active_modal = None;
+            }
+            Message::CloseContextMenu => self.context_menu = None,
+            Message::CopyError(err) => return iced::clipboard::write(err),
+            Message::CloseModal => self.active_modal = None,
+            Message::MenuDiff { section, path } => {
+                self.context_menu = None;
+                if let Some(fc) = self.find_file(section, &path).cloned() {
+                    self.launch_diff(&fc, section == ContextSection::Staged);
+                }
+            }
+            Message::MenuLog(path) => {
+                self.context_menu = None;
+                let wd = self.working_dir.to_string_lossy().to_string();
+                let full = self.working_dir.join(&path);
+                let full_str = full.to_string_lossy().to_string();
+                self.spawn_sub_exe(&["logs", &wd, &full_str]);
+            }
+            Message::MenuOpenInExplorer(path) => {
+                self.context_menu = None;
+                let trimmed = path.trim_end_matches(&['/', '\\'][..]);
+                let full_path = self.working_dir.join(trimmed);
+                if full_path.exists() {
+                    open_in_explorer(&full_path, full_path.is_file());
+                } else if let Some(parent) = full_path.parent().filter(|p| p.exists()) {
+                    open_in_explorer(parent, false);
+                } else {
+                    self.active_modal = Some(ActiveModal::Error(
+                        crate::i18n::tr_path_not_found(self.lang(), trimmed),
+                    ));
+                }
+            }
+            Message::MenuCopyRelativePath(paths) => {
+                self.context_menu = None;
+                let text = format_relative_paths_for_clipboard(&paths);
+                return iced::clipboard::write(text);
+            }
+            Message::MenuCopyFullPath(paths) => {
+                self.context_menu = None;
+                let text = format_full_paths_for_clipboard(&self.working_dir, &paths);
+                return iced::clipboard::write(text);
+            }
+            Message::MenuStage(paths) => {
+                self.context_menu = None;
+                if self.busy {
+                    return Task::none();
+                }
+                let mut cmd = vec!["add".into(), "--".into()];
+                cmd.extend(paths);
+                return self.spawn_git_commands(vec![cmd], false);
+            }
+            Message::MenuForceStage(paths) => {
+                self.context_menu = None;
+                if self.busy {
+                    return Task::none();
+                }
+                let mut cmd = vec!["add".into(), "-f".into(), "--".into()];
+                cmd.extend(paths);
+                return self.spawn_git_commands(vec![cmd], false);
+            }
+            Message::MenuUnstage(paths) => {
+                self.context_menu = None;
+                if self.busy {
+                    return Task::none();
+                }
+                let expanded = expand_unstage_paths(&paths, |p| {
+                    self.find_file(ContextSection::Staged, p)
+                });
+                let cmd = build_unstage_cmd(self.snapshot.branch.is_unborn, expanded);
+                return self.spawn_git_commands(vec![cmd], false);
+            }
+            Message::MenuRevert { section, paths } => {
+                self.context_menu = None;
+                if self.busy {
+                    return Task::none();
+                }
+                let dirty_submodules: Vec<String> = if section == ContextSection::Unstaged {
+                    paths
+                        .iter()
+                        .filter(|p| {
+                            self.find_file(section, p).is_some_and(|f| {
+                                f.is_submodule
+                                    && !f.is_untracked
+                                    && !matches!(f.status_code.trim(), "A" | "??" | "R" | "C")
+                                    && f.submodule_summary.as_ref().is_some_and(|s| {
+                                        s.has_modified_content || s.has_untracked_content
+                                    })
+                            })
+                        })
+                        .cloned()
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                if !dirty_submodules.is_empty() {
+                    self.active_modal = Some(ActiveModal::RevertSubmoduleConfirm {
+                        section,
+                        paths,
+                        dirty_submodules,
+                    });
+                } else {
+                    self.active_modal = Some(ActiveModal::RevertConfirm { section, paths });
+                }
+            }
+            Message::ConfirmRevert => {
+                if self.busy {
+                    return Task::none();
+                }
+                // Staged の場合は先に HEAD へ reset（Unborn HEAD 時は rm --cached -r）してから、新規追加/未追跡以外の変更を checkout で破棄
+                let (section, paths) = match self.active_modal.take() {
+                    Some(ActiveModal::RevertConfirm { section, paths }) => (section, paths),
+                    other => {
+                        self.active_modal = other;
+                        return Task::none();
+                    }
+                };
+                let mut cmds = Vec::new();
+                if section == ContextSection::Staged {
+                    cmds.push(build_unstage_cmd(
+                        self.snapshot.branch.is_unborn,
+                        paths.clone(),
+                    ));
+                }
+                let checkout_paths: Vec<String> = paths
+                    .into_iter()
+                    .filter(|p| {
+                        !self
+                            .find_file(section, p)
+                            .is_some_and(|f| matches!(f.status_code.trim(), "A" | "??" | "R" | "C"))
+                    })
+                    .collect();
+                if !checkout_paths.is_empty() {
+                    let mut checkout = vec!["checkout".into(), "--".into()];
+                    checkout.extend(checkout_paths);
+                    cmds.push(checkout);
+                }
+                if cmds.is_empty() {
+                    return Task::none();
+                }
+                return self.spawn_git_commands(cmds, false);
+            }
+            Message::ConfirmRevertSubmodule { discard_inside } => {
+                if self.busy {
+                    return Task::none();
+                }
+                let (section, paths, dirty_submodules) = match self.active_modal.take() {
+                    Some(ActiveModal::RevertSubmoduleConfirm {
+                        section,
+                        paths,
+                        dirty_submodules,
+                    }) => (section, paths, dirty_submodules),
+                    other => {
+                        self.active_modal = other;
+                        return Task::none();
+                    }
+                };
+                let mut cmds = Vec::new();
+                let checkout_paths: Vec<String> = paths
+                    .into_iter()
+                    .filter(|p| {
+                        !self
+                            .find_file(section, p)
+                            .is_some_and(|f| matches!(f.status_code.trim(), "A" | "??" | "R" | "C"))
+                    })
+                    .collect();
+                if !checkout_paths.is_empty() {
+                    let mut checkout = vec!["checkout".into(), "--".into()];
+                    checkout.extend(checkout_paths);
+                    cmds.push(checkout);
+                }
+                if discard_inside {
+                    for submod in dirty_submodules {
+                        cmds.push(vec![
+                            "-C".into(),
+                            submod.clone(),
+                            "reset".into(),
+                            "--hard".into(),
+                            "HEAD".into(),
+                        ]);
+                        cmds.push(vec!["-C".into(), submod, "clean".into(), "-fd".into()]);
+                    }
+                }
+                if cmds.is_empty() {
+                    return Task::none();
+                }
+                return self.spawn_git_commands(cmds, false);
+            }
+            Message::MenuDeleteConfirm { section, paths } => {
+                self.context_menu = None;
+                if self.busy {
+                    return Task::none();
+                }
+                let paths: Vec<String> = if section == ContextSection::Staged {
+                    paths
+                        .into_iter()
+                        .filter(|p| {
+                            !self
+                                .find_file(section, p)
+                                .is_some_and(|f| f.status_code.trim() == "D")
+                        })
+                        .collect()
+                } else {
+                    paths
+                };
+                if paths.is_empty() {
+                    return Task::none();
+                }
+                // 選択パスを追跡済み・未追跡に分類して削除確認種別を決定
+                let mut tracked = Vec::new();
+                let mut untracked = Vec::new();
+                for p in &paths {
+                    let is_untracked = section == ContextSection::Ignored
+                        || self
+                            .find_file(section, p)
+                            .is_some_and(|f| f.status_code == "??");
+                    if is_untracked {
+                        untracked.push(p.clone());
+                    } else {
+                        tracked.push(p.clone());
+                    }
+                }
+                let kind = if tracked.is_empty() {
+                    DeleteKind::Untracked
+                } else if untracked.is_empty() {
+                    DeleteKind::TrackedForce
+                } else {
+                    DeleteKind::Mixed { tracked, untracked }
+                };
+                self.active_modal = Some(ActiveModal::DeleteConfirm(DeleteConfirmState {
+                    paths,
+                    kind,
+                }));
+            }
+            Message::ConfirmDelete => {
+                if self.busy {
+                    return Task::none();
+                }
+                let state = match self.active_modal.take() {
+                    Some(ActiveModal::DeleteConfirm(s)) => s,
+                    other => {
+                        self.active_modal = other;
+                        return Task::none();
+                    }
+                };
+                let dir = self.working_dir.clone();
+                self.busy = true;
+                return Task::perform(
+                    async move {
+                        match state.kind {
+                            DeleteKind::Untracked => delete_untracked_files(&dir, &state.paths),
+                            DeleteKind::TrackedForce => {
+                                let mut cmd = vec!["rm".into(), "-f".into(), "--".into()];
+                                cmd.extend(state.paths);
+                                run_git_sequence(&dir, &[cmd])
+                            }
+                            DeleteKind::Mixed { tracked, untracked } => {
+                                let mut cmd = vec!["rm".into(), "-f".into(), "--".into()];
+                                cmd.extend(tracked);
+                                run_git_sequence(&dir, &[cmd])?;
+                                delete_untracked_files(&dir, &untracked)
+                            }
+                        }
+                    },
+                    |result| Message::GitOpFinished {
+                        result,
+                        launch_push_after: false,
+                    },
+                );
+            }
+            Message::MenuMerge(path) => {
+                self.context_menu = None;
+                self.launch_merge(&path);
+            }
+            Message::MenuResolve { mode, paths } => {
+                self.context_menu = None;
+                if self.busy {
+                    return Task::none();
+                }
+                let cmds = build_resolve_commands(
+                    mode,
+                    &paths,
+                    |p| {
+                        self.find_file(ContextSection::Unmerged, p)
+                            .map(|f| f.status_code.as_str())
+                    },
+                    |p| self.working_dir.join(p).exists(),
+                );
+                if cmds.is_empty() {
+                    return Task::none();
+                }
+                return self.spawn_git_commands(cmds, false);
+            }
+            Message::WindowResized(size) => {
+                self.window_size = size;
+            }
+            Message::WindowFocused => {
+                if !self.loading && !self.busy {
+                    return self.trigger_refresh();
+                }
+            }
+        }
+        Task::none()
+    }
+}
+
+
+impl ChangesApp {
+    /// キーボード修飾キー・マウス座標・ウィンドウイベントのサブスクリプション。
+    pub fn subscription(&self) -> iced::Subscription<Message> {
+        iced::event::listen_with(|event, _status, _id| match event {
+            iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                Some(Message::CursorMoved(position))
+            }
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                iced::mouse::Button::Left,
+            )) => Some(Message::MouseReleased),
+            iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
+                Some(Message::ModifiersChanged(m))
+            }
+            iced::Event::Window(iced::window::Event::Resized(size)) => {
+                Some(Message::WindowResized(size))
+            }
+            iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
+            _ => None,
+        })
+    }
+
+    /// Elm `view` 関数（3層レイアウト + コンテキストメニュー + モーダル）。
+    pub fn view(&self) -> Element<'_, Message> {
+        // 画面の3層構造（ヘッダー / ファイル一覧 / フッター）を構築
+        let header = self.view_header();
+        let list = self.view_file_list();
+        let footer = self.view_footer();
+
+        // ベース画面全体（カーソル位置追跡用の mouse_area でラップ）
+        let base = mouse_area(
+            container(
+                column![header, list, footer]
+                    .spacing(12)
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            )
+            .padding(12)
+            .width(Length::Fill)
+            .height(Length::Fill),
+        )
+        .on_move(Message::CursorMoved);
+
+        // オーバーレイ層: コンテキストメニューとモーダルを必要に応じて重ねる
+        let mut layers: Vec<Element<'_, Message>> = vec![base.into()];
+
+        if let Some(menu) = &self.context_menu {
+            layers.push(self.view_context_menu(menu));
+        }
+        if let Some(modal) = &self.active_modal {
+            layers.push(self.view_modal(modal));
+        }
+
+        stack(layers)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+
+    /// 画面上部のヘッダー領域（タイトル・ブランチ情報・特殊状態・フィルタ行）を描画します。
+    fn view_header(&self) -> Element<'_, Message> {
+        let lang = self.lang();
+        let path_str = self.working_dir.to_string_lossy().to_string();
+
+        // 1行目: アイコン・画面タイトル・リポジトリパス・ローディング表示
+        let mut row1 = row![
+            text(icons::GIT_BRANCH_STAGED_CHANGES.to_string())
+                .font(ICON_FONT)
+                .size(16)
+                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderIcon)),
+            text("Changes").size(16),
+            text("|").size(14).color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderSeparator)),
+            text(path_str)
+                .size(14)
+                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderPath)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
+        if self.loading || self.busy {
+            row1 = row1.push(space::horizontal()).push(
+                text(crate::i18n::tr(lang, crate::i18n::TextKey::LoadingLabel))
+                    .size(12)
+                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary)),
+            );
+        }
+
+        // 2行目: 現在のブランチ名・Upstream・Ahead/Behind・Detached HEAD・Stash/Refresh ボタン
+        let branch_label = if self.snapshot.branch.label.is_empty() {
+            "HEAD".to_string()
+        } else {
+            self.snapshot.branch.label.clone()
+        };
+
+        let mut row2 = row![
+            text("Branch:").size(13),
+            text(branch_label)
+                .size(13)
+                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BranchCurrent)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+
+        if self.snapshot.branch.has_upstream {
+            row2 = row2.push(
+                text(icons::GLOBE.to_string())
+                    .font(ICON_FONT)
+                    .size(13)
+                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitRenamed)),
+            );
+        }
+
+        if self.snapshot.branch.ahead > 0 || self.snapshot.branch.behind > 0 {
+            row2 = row2.push(
+                text(format!(
+                    "[↑{} / ↓{}]",
+                    self.snapshot.branch.ahead, self.snapshot.branch.behind
+                ))
+                .size(12)
+                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
+            );
+        }
+
+        if self.snapshot.branch.is_detached {
+            row2 = row2.push(badge_container(
+                row![
+                    text(icons::WARNING.to_string()).font(ICON_FONT).size(12),
+                    text("DETACHED HEAD").size(12),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+            ));
+        }
+
+        let can_stash = !self.busy
+            && self.snapshot.special_status.is_none()
+            && self.snapshot.unmerged.is_empty()
+            && (!self.snapshot.staged.is_empty() || !self.snapshot.unstaged.is_empty());
+        let mut stash_btn = button(text("Stash...").size(12)).padding([3, 8]);
+        if can_stash {
+            stash_btn = stash_btn.on_press(Message::OpenStashTodo);
+        }
+
+        row2 = row2
+            .push(space::horizontal())
+            .push(stash_btn)
+            .push(
+                button(
+                    text(format!("Stashes ({})", self.snapshot.stashes.len())).size(12),
+                )
+                .padding([3, 8])
+                .on_press(Message::OpenStashManagerTodo),
+            )
+            .push(
+                button(
+                    text(icons::REFRESH.to_string()).font(ICON_FONT).size(13),
+                )
+                .padding([3, 8])
+                .on_press(Message::Refresh),
+            );
+
+        let mut header_col = column![row1, row2].spacing(8);
+
+        // 3行目（条件付き）: Merge/Rebase 等の特殊状態や index.lock 警告と操作ボタン
+        if self.snapshot.special_status.is_some() || self.snapshot.index_lock_path.is_some() {
+            let mut status_row = row![text("Status:").size(13)]
+                .spacing(6)
+                .align_y(Alignment::Center);
+
+            if let Some(st) = self.snapshot.special_status {
+                let label = match st {
+                    SpecialStatus::Merging => "MERGING",
+                    SpecialStatus::CherryPicking => "CHERRY-PICKING",
+                    SpecialStatus::Reverting => "REVERTING",
+                    SpecialStatus::Rebasing => "REBASING",
+                };
+                status_row = status_row
+                    .push(badge_container(
+                        row![
+                            text(icons::WARNING.to_string()).font(ICON_FONT).size(12),
+                            text(label).size(12),
+                        ]
+                        .spacing(4)
+                        .align_y(Alignment::Center),
+                        crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+                    ))
+                    .push({
+                        let mut abort_btn = button(text("Abort").size(12)).padding([2, 8]);
+                        if !self.busy {
+                            abort_btn = abort_btn.on_press(Message::RequestAbortSpecialState);
+                        }
+                        abort_btn
+                    })
+                    .push({
+                        let mut continue_btn = button(text("Continue").size(12)).padding([2, 8]);
+                        if self.snapshot.unmerged.is_empty() && !self.busy {
+                            continue_btn = continue_btn.on_press(Message::ContinueSpecialState);
+                        }
+                        continue_btn
+                    });
+            }
+
+            if self.snapshot.index_lock_path.is_some() {
+                status_row = status_row
+                    .push(badge_container(
+                        row![
+                            text(icons::WARNING.to_string()).font(ICON_FONT).size(12),
+                            text("index.lock").size(12),
+                        ]
+                        .spacing(4)
+                        .align_y(Alignment::Center),
+                        crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeErrorBg),
+                    ))
+                    .push(
+                        button(
+                            text(crate::i18n::tr(lang, crate::i18n::TextKey::UnlockButton)).size(12),
+                        )
+                        .padding([2, 6])
+                        .on_press(Message::RemoveIndexLock),
+                    );
+            }
+
+            header_col = header_col.push(status_row);
+        }
+
+        let row3 = self.view_header_filter_row();
+        header_col = header_col.push(row3);
+
+        container(header_col)
+            .width(Length::Fill)
+            .into()
+    }
+}
+
+
+impl ChangesApp {
+    /// ヘッダー最下段のファイルフィルタ入力欄と「Ignored を表示」チェックボックスを描画します。
+    fn view_header_filter_row(&self) -> Element<'_, Message> {
+        let lang = self.lang();
+        row![
+            // ファイルパス絞り込み用のテキスト入力欄
+            text_input(tr(lang, TextKey::FilterFilesPlaceholder), &self.filter_text)
+                .on_input(Message::FilterChanged)
+                .width(Length::FillPortion(2))
+                .size(13),
+            // フィルタ入力のクリアボタン
+            button(text("x").size(11))
+                .padding([3, 6])
+                .on_press(Message::FilterChanged(String::new())),
+            // Ignored ファイル表示切り替えチェックボックス
+            checkbox(self.show_ignored)
+                .label(tr(lang, TextKey::ShowIgnoredLabel))
+                .on_toggle(Message::ToggleShowIgnored)
+                .size(15)
+                .text_size(13),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    /// 仮想スクロール用のフラット行キャッシュ（`cached_rows`）を現在のスナップショット・フィルタ・折りたたみ状態から再構築します。
+    fn rebuild_cached_rows(&mut self) {
+        self.cached_rows.clear();
+        let mut push_sec = |section: ContextSection,
+                            title: &'static str,
+                            files: &[FileChange],
+                            collapsed: bool,
+                            accent: Color| {
+            let indices: Vec<usize> = files
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| matches_filter(f, &self.filter_text))
+                .map(|(i, _)| i)
+                .collect();
+            self.cached_rows.push(CachedRow::Header {
+                section,
+                title,
+                count: indices.len(),
+                total_count: files.len(),
+                collapsed,
+                accent,
+            });
+            if !collapsed {
+                for index in indices {
+                    self.cached_rows.push(CachedRow::File { section, index });
+                }
+            }
+        };
+
+        if !self.snapshot.unmerged.is_empty() {
+            push_sec(
+                ContextSection::Unmerged,
+                "Unmerged",
+                &self.snapshot.unmerged,
+                self.collapsed_unmerged,
+                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextError),
+            );
+        }
+        push_sec(
+            ContextSection::Staged,
+            "Staged Changes",
+            &self.snapshot.staged,
+            self.collapsed_staged,
+            crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitAdded),
+        );
+        push_sec(
+            ContextSection::Unstaged,
+            "Unstaged Changes",
+            &self.snapshot.unstaged,
+            self.collapsed_unstaged,
+            crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning),
+        );
+        if self.show_ignored && !self.snapshot.ignored.is_empty() {
+            push_sec(
+                ContextSection::Ignored,
+                "Ignored",
+                &self.snapshot.ignored,
+                self.collapsed_ignored,
+                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted),
+            );
+        }
+    }
+
+    /// 仮想スクロール対応の変更ファイル一覧を描画します。
+    fn view_file_list(&self) -> Element<'_, Message> {
+        let lang = self.lang();
+        let has_any_changes = !self.snapshot.unmerged.is_empty()
+            || !self.snapshot.staged.is_empty()
+            || !self.snapshot.unstaged.is_empty()
+            || (self.show_ignored && !self.snapshot.ignored.is_empty());
+
+        // 変更が1件もない場合はプレースホルダー（「読み込み中」または「変更なし」）を中央表示
+        if !has_any_changes {
+            let key = if self.loading {
+                TextKey::LoadingLabel
+            } else {
+                TextKey::NoChanges
+            };
+            return container(
+                text(tr(lang, key))
+                    .size(13)
+                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into();
+        }
+
+        // 仮想スクロール: 現在のスクロール位置とビューポート高さから描画対象範囲（前後 overscan 含む）を算出
+        let is_filtering = !self.filter_text.trim().is_empty();
+        let total_rows = self.cached_rows.len();
+        let overscan = 2usize;
+        let first_visible = (self.scroll_offset_y / ROW_HEIGHT).floor().max(0.0) as usize;
+        let visible_count = (self.viewport_height / ROW_HEIGHT).ceil().max(1.0) as usize;
+        let end = (first_visible + visible_count + overscan).min(total_rows);
+        let start = first_visible.saturating_sub(overscan).min(end);
+
+        let top_spacer = start as f32 * ROW_HEIGHT;
+        let bottom_spacer = (total_rows.saturating_sub(end)) as f32 * ROW_HEIGHT;
+
+        let mut content = Column::new().width(Length::Fill);
+        if top_spacer > 0.0 {
+            content = content.push(Space::new().height(top_spacer));
+        }
+
+        for row_item in &self.cached_rows[start..end] {
+            match row_item {
+                // セクションヘッダー行（折りたたみトグル + 一括 Stage/Unstage ボタン）
+                CachedRow::Header {
+                    section,
+                    title,
+                    count,
+                    total_count,
+                    collapsed,
+                    accent,
+                } => {
+                    let arrow = if *collapsed { "▶" } else { "▼" };
+                    let count_str = if is_filtering {
+                        format!("{count} / {total_count}")
+                    } else {
+                        format!("{count}")
+                    };
+                    let mut left_row = row![
+                        text(arrow).size(11).color(*accent),
+                        text(format!("{title} ({count_str})"))
+                            .size(13)
+                            .font(iced::Font {
+                                weight: iced::font::Weight::Bold,
+                                ..iced::Font::DEFAULT
+                            })
+                            .color(*accent),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center);
+
+                    if *section == ContextSection::Unmerged {
+                        left_row = left_row.push(badge_container(
+                            row![
+                                text(icons::WARNING.to_string()).font(ICON_FONT).size(12),
+                                text("Conflict").size(12),
+                            ]
+                            .spacing(4)
+                            .align_y(Alignment::Center),
+                            crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeErrorBg),
+                        ));
+                    }
+
+                    let toggle_btn = button(left_row)
+                        .width(Length::Fill)
+                        .height(ROW_HEIGHT)
+                        .padding([2, 0])
+                        .style(|theme, _status| button::Style {
+                            background: Some(Background::Color(Color::TRANSPARENT)),
+                            text_color: crate::theme::ColorKey::TextPrimary.from_iced(theme),
+                            ..Default::default()
+                        })
+                        .on_press(Message::ToggleSection(*section));
+
+                    let mut header_row = row![toggle_btn]
+                        .width(Length::Fill)
+                        .align_y(Alignment::Center);
+
+                    if *section == ContextSection::Staged {
+                        let paths: Vec<String> =
+                            self.snapshot.staged.iter().map(|f| f.path.clone()).collect();
+                        let mut btn = button(
+                            text(icons::MINUS.to_string()).font(ICON_FONT).size(13),
+                        )
+                        .padding([2, 6])
+                        .style(section_action_button_style);
+                        if !is_filtering && !paths.is_empty() {
+                            btn = btn.on_press(Message::MenuUnstage(paths));
+                        }
+                        header_row = header_row.push(btn);
+                    } else if *section == ContextSection::Unstaged {
+                        let paths: Vec<String> = self
+                            .snapshot
+                            .unstaged
+                            .iter()
+                            .map(|f| f.path.clone())
+                            .collect();
+                        let mut btn = button(
+                            text(icons::PLUS.to_string()).font(ICON_FONT).size(13),
+                        )
+                        .padding([2, 6])
+                        .style(section_action_button_style);
+                        if !is_filtering && !paths.is_empty() {
+                            btn = btn.on_press(Message::MenuStage(paths));
+                        }
+                        header_row = header_row.push(btn);
+                    }
+
+                    content = content.push(header_row);
+                }
+                // 個別ファイル行
+                CachedRow::File { section, index } => {
+                    let fc = match section {
+                        ContextSection::Unmerged => &self.snapshot.unmerged[*index],
+                        ContextSection::Staged => &self.snapshot.staged[*index],
+                        ContextSection::Unstaged => &self.snapshot.unstaged[*index],
+                        ContextSection::Ignored => &self.snapshot.ignored[*index],
+                    };
+                    content = content.push(self.view_file_row(*section, fc));
+                }
+            }
+        }
+
+        if bottom_spacer > 0.0 {
+            content = content.push(Space::new().height(bottom_spacer));
+        }
+
+        let scroll = scrollable(
+            mouse_area(
+                container(content)
+                    .padding(iced::Padding {
+                        top: 0.0,
+                        right: 14.0,
+                        bottom: 0.0,
+                        left: 0.0,
+                    })
+                    .width(Length::Fill),
+            )
+            .on_press(Message::ClearSelection),
+        )
+        .on_scroll(Message::ListScrolled)
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+        container(scroll)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+}
+
+
+/// 長いファイルパスの中央を `...` で省略します。
+fn truncate_path_middle(path: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= max_chars || max_chars < 10 {
+        return path.to_string();
+    }
+    let keep_head = (max_chars - 3) / 2;
+    let keep_tail = max_chars - 3 - keep_head;
+    let head: String = chars[..keep_head].iter().collect();
+    let tail: String = chars[chars.len() - keep_tail..].iter().collect();
+    format!("{head}...{tail}")
+}
+
+impl ChangesApp {
+    /// ファイル一覧の 1 行分（ステータスコード・パス・リネーム元・Submodule 情報）を描画します。
+    fn view_file_row<'a>(
+        &'a self,
+        section: ContextSection,
+        fc: &'a FileChange,
+    ) -> Element<'a, Message> {
+        let lang = self.lang();
+        let selected = self.selected_paths.contains(&(section, fc.path.clone()));
+        let code_color = status_code_color(&fc.status_code);
+        let display_path = truncate_path_middle(&fc.path, 85);
+        // 行の基本要素: 固定幅のステータスコード + 省略済みファイルパス
+        let mut row_items = row![
+            container(text(&fc.status_code).size(12).color(code_color))
+                .width(26.0)
+                .center_x(26.0),
+            text(display_path)
+                .size(13)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+
+        if let Some(old) = &fc.orig_path {
+            row_items = row_items.push(
+                text(format!("[← {old}]"))
+                    .size(12)
+                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
+            );
+        }
+        if let Some(sub) = &fc.submodule_summary {
+            let sub_color = crate::theme::color(
+                crate::theme::current_resolved_theme(),
+                crate::theme::ColorKey::GitRenamed,
+            );
+            if sub.old_commit != sub.new_commit {
+                let old_c = short_submodule_commit(sub.old_commit.as_deref());
+                let new_c = short_submodule_commit(sub.new_commit.as_deref());
+                row_items = row_items.push(
+                    text(format!("[Submodule: {old_c} → {new_c}]"))
+                        .size(12)
+                        .color(sub_color),
+                );
+            } else {
+                if sub.has_modified_content {
+                    row_items = row_items.push(
+                        text(format!("[{}]", tr(lang, TextKey::SubmoduleModifiedContent)))
+                            .size(12)
+                            .color(sub_color),
+                    );
+                }
+                if sub.has_untracked_content {
+                    row_items = row_items.push(
+                        text(format!("[{}]", tr(lang, TextKey::SubmoduleUntrackedContent)))
+                            .size(12)
+                            .color(sub_color),
+                    );
+                }
+            }
+        }
+
+        let row_bg = if selected {
+            crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::RowSelectedBg)
+        } else {
+            Color::TRANSPARENT
+        };
+
+        let row_container = container(row_items)
+            .width(Length::Fill)
+            .height(ROW_HEIGHT)
+            .padding([2, 4])
+            .align_y(Alignment::Center)
+            .style(move |_theme| container::Style {
+                background: Some(Background::Color(row_bg)),
+                border: Border {
+                    radius: 2.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+
+        mouse_area(row_container)
+            .on_press(Message::RowClicked {
+                section,
+                path: fc.path.clone(),
+            })
+            .on_right_press(Message::RowRightClicked {
+                section,
+                path: fc.path.clone(),
+            })
+            .into()
+    }
+}
+
+
+impl ChangesApp {
+    /// 画面下部のフッター領域（リサイズ用スプリッター・コミットメッセージ入力・Amend/New Branch/Commit ボタン）を描画します。
+    fn view_footer(&self) -> Element<'_, Message> {
+        let lang = self.lang();
+        let mut col = Column::new().spacing(6).width(Length::Fill);
+
+        // コミットメッセージ履歴モーダルを開くボタン
+        let history_btn = button(
+            text(icons::HISTORY.to_string()).font(ICON_FONT).size(14),
+        )
+        .padding([4, 8])
+        .on_press(Message::OpenCommitHistory);
+
+        // エディタ高さ調整用の水平スプリッターハンドル
+        let splitter = mouse_area(
+            container(
+                container(Space::new().width(36.0).height(2.0)).style(|theme| {
+                    container::Style {
+                        background: Some(Background::Color(crate::theme::ColorKey::SplitterHandle.from_iced(theme))),
+                        border: Border {
+                            radius: 1.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }
+                }),
+            )
+            .width(Length::Fill)
+            .height(8.0)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+        )
+        .on_press(Message::EditorSplitterPressed)
+        .interaction(iced::mouse::Interaction::ResizingVertically);
+
+        col = col.push(splitter);
+
+        let editor_h = self.commit_editor_height;
+
+        // 複数行対応のコミットメッセージ入力欄
+        col = col.push(
+            container(
+                crate::views::multiline_editor::scrollable_text_editor(&self.commit_message)
+                    .placeholder(tr(lang, TextKey::CommitMessagePlaceholder))
+                    .on_action(Message::CommitMessageAction)
+                    .size(13)
+                    .style(|theme: &iced::Theme, status| {
+                        let mut s = text_editor::default(theme, status);
+                        s.border.width = 0.0;
+                        s
+                    }),
+            )
+            .width(Length::Fill)
+            .height(editor_h)
+            .padding(1)
+            .style(|theme: &iced::Theme| {
+                let palette = theme.extended_palette();
+                container::Style {
+                    background: Some(Background::Color(palette.background.base.color)),
+                    border: Border {
+                        color: palette.background.strong.color,
+                        width: 1.0,
+                        radius: 2.0.into(),
+                    },
+                    ..Default::default()
+                }
+            }),
+        );
+
+        let can_new_branch = !self.amend && self.snapshot.special_status.is_none();
+        let new_branch_checked = can_new_branch && self.new_branch;
+        let mut new_branch_cb = checkbox(new_branch_checked)
+            .label("New Branch")
+            .size(15)
+            .text_size(13);
+        if can_new_branch {
+            new_branch_cb = new_branch_cb.on_toggle(Message::ToggleNewBranch);
+        }
+
+        // フッター最下段: 履歴ボタン / Amend / New Branch / Commit / Commit & Push ボタン行
+        let mut action_row = row![
+            history_btn,
+            checkbox(self.amend)
+                .label(tr(lang, TextKey::AmendLabel))
+                .on_toggle(Message::ToggleAmend)
+                .size(15)
+                .text_size(13),
+            new_branch_cb,
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+
+        if new_branch_checked {
+            action_row = action_row.push(
+                text_input(
+                    "Branch name",
+                    &self.new_branch_name,
+                )
+                .on_input(Message::NewBranchNameChanged)
+                .width(160.0)
+                .size(13),
+            );
+        }
+
+        let has_message = !self.commit_message.text().trim().is_empty();
+        let can_commit = self.snapshot.unmerged.is_empty()
+            && (!self.snapshot.staged.is_empty() || self.amend)
+            && has_message
+            && !self.busy;
+
+        let mut commit_btn = button(text("Commit").size(13)).padding([5, 12]);
+        let mut commit_push_btn = button(text("Commit & Push").size(13)).padding([5, 12]);
+        if can_commit {
+            commit_btn = commit_btn.on_press(Message::Commit { push_after: false });
+            commit_push_btn = commit_push_btn.on_press(Message::Commit { push_after: true });
+        }
+
+        action_row = action_row
+            .push(space::horizontal())
+            .push(commit_btn)
+            .push(commit_push_btn);
+
+        col = col.push(action_row);
+
+        container(col)
+            .width(Length::Fill)
+            .into()
+    }
+}
+
+
+impl ChangesApp {
+    /// 右クリックコンテキストメニューのオーバーレイを描画します（セクション種別・選択数に応じて項目を出し分け）。
+    fn view_context_menu<'a>(&'a self, menu: &'a ContextMenuState) -> Element<'a, Message> {
+        let _lang = self.lang();
+        let mut items = Column::new().spacing(2).width(210.0);
+        let mut item_count = 0usize;
+        let mut sep_count = 0usize;
+
+        let is_single = menu.paths.len() == 1;
+        let single_path = if is_single { Some(menu.paths[0].clone()) } else { None };
+
+        // 共通メニュー項目（Diff / Log / Open in Explorer / パスコピー）を追加するクロージャ
+        let push_common_refs = |mut items: Column<'a, Message>, count: &mut usize| {
+            if let Some(p) = single_path.clone() {
+                if menu.can_diff {
+                    items = items.push(icon_menu_button(
+                        icons::DIFF,
+                        "Diff",
+                        Message::MenuDiff {
+                            section: menu.section,
+                            path: p.clone(),
+                        },
+                    ));
+                    *count += 1;
+                }
+                items = items.push(icon_menu_button(
+                    icons::LOG,
+                    "Log",
+                    Message::MenuLog(p.clone()),
+                ));
+                *count += 1;
+                items = items.push(icon_menu_button(
+                    icons::FILE_DIRECTORY,
+                    "Open in Explorer",
+                    Message::MenuOpenInExplorer(p),
+                ));
+                *count += 1;
+            }
+            items = items.push(icon_menu_button(
+                icons::CONTENT_COPY,
+                "Copy Full Path",
+                Message::MenuCopyFullPath(menu.paths.clone()),
+            ));
+            *count += 1;
+            items = items.push(icon_menu_button(
+                icons::CONTENT_COPY,
+                "Copy Relative Path",
+                Message::MenuCopyRelativePath(menu.paths.clone()),
+            ));
+            *count += 1;
+            items
+        };
+
+        // セクション種別ごとにコンテキストメニュー項目を組み立て
+        match menu.section {
+            ContextSection::Unmerged => {
+                let mut has_top_items = false;
+                if let Some(p) = single_path.clone() {
+                    if menu.can_merge {
+                        items = items.push(icon_menu_button(
+                            icons::MERGE,
+                            "Merge",
+                            Message::MenuMerge(p),
+                        ));
+                        item_count += 1;
+                        has_top_items = true;
+                    }
+                }
+                if !self.busy {
+                    items = items.push(icon_menu_button(
+                        icons::ARROW_LEFT,
+                        "Resolve Ours",
+                        Message::MenuResolve {
+                            mode: ResolveMode::Ours,
+                            paths: menu.paths.clone(),
+                        },
+                    ));
+                    items = items.push(icon_menu_button(
+                        icons::ARROW_RIGHT,
+                        "Resolve Theirs",
+                        Message::MenuResolve {
+                            mode: ResolveMode::Theirs,
+                            paths: menu.paths.clone(),
+                        },
+                    ));
+                    items = items.push(icon_menu_button(
+                        icons::CHECK,
+                        "Resolve Current",
+                        Message::MenuResolve {
+                            mode: ResolveMode::Current,
+                            paths: menu.paths.clone(),
+                        },
+                    ));
+                    item_count += 3;
+                    has_top_items = true;
+                }
+                if has_top_items {
+                    items = items.push(rule::horizontal(1));
+                    sep_count += 1;
+                }
+                items = push_common_refs(items, &mut item_count);
+            }
+            ContextSection::Staged => {
+                if !self.busy {
+                    items = items.push(icon_menu_button(
+                        icons::MINUS,
+                        "Unstage",
+                        Message::MenuUnstage(menu.paths.clone()),
+                    ));
+                    item_count += 1;
+                    let has_revertable = menu.paths.iter().any(|p| {
+                        self.find_file(menu.section, p)
+                            .is_some_and(|f| !matches!(f.status_code.trim(), "A" | "R" | "C" | "??"))
+                    });
+                    if has_revertable {
+                        items = items.push(icon_menu_button(
+                            icons::REVERT,
+                            "Revert",
+                            Message::MenuRevert {
+                                section: menu.section,
+                                paths: menu.paths.clone(),
+                            },
+                        ));
+                        item_count += 1;
+                    }
+                    items = items.push(rule::horizontal(1));
+                    sep_count += 1;
+                }
+                items = push_common_refs(items, &mut item_count);
+                if !self.busy {
+                    let has_deletable = menu.paths.iter().any(|p| {
+                        self.find_file(menu.section, p)
+                            .is_some_and(|f| f.status_code.trim() != "D")
+                    });
+                    if has_deletable {
+                        items = items.push(rule::horizontal(1));
+                        sep_count += 1;
+                        items = items.push(icon_menu_button(
+                            icons::TRASH,
+                            "Delete",
+                            Message::MenuDeleteConfirm {
+                                section: menu.section,
+                                paths: menu.paths.clone(),
+                            },
+                        ));
+                        item_count += 1;
+                    }
+                }
+            }
+            ContextSection::Unstaged => {
+                if !self.busy {
+                    items = items.push(icon_menu_button(
+                        icons::PLUS,
+                        "Stage",
+                        Message::MenuStage(menu.paths.clone()),
+                    ));
+                    item_count += 1;
+                    let has_revertable = menu.paths.iter().any(|p| {
+                        self.find_file(menu.section, p)
+                            .is_some_and(|f| !matches!(f.status_code.trim(), "??" | "A" | "R" | "C"))
+                    });
+                    if has_revertable {
+                        items = items.push(icon_menu_button(
+                            icons::REVERT,
+                            "Revert",
+                            Message::MenuRevert {
+                                section: menu.section,
+                                paths: menu.paths.clone(),
+                            },
+                        ));
+                        item_count += 1;
+                    }
+                    items = items.push(rule::horizontal(1));
+                    sep_count += 1;
+                }
+                items = push_common_refs(items, &mut item_count);
+                if !self.busy {
+                    items = items.push(rule::horizontal(1));
+                    sep_count += 1;
+                    items = items.push(icon_menu_button(
+                        icons::TRASH,
+                        "Delete",
+                        Message::MenuDeleteConfirm {
+                            section: menu.section,
+                            paths: menu.paths.clone(),
+                        },
+                    ));
+                    item_count += 1;
+                }
+            }
+            ContextSection::Ignored => {
+                if !self.busy {
+                    items = items.push(icon_menu_button(
+                        icons::PLUS,
+                        tr(self.lang(), TextKey::StageForceAddLabel),
+                        Message::MenuForceStage(menu.paths.clone()),
+                    ));
+                    item_count += 1;
+                    items = items.push(rule::horizontal(1));
+                    sep_count += 1;
+                }
+                items = push_common_refs(items, &mut item_count);
+                if !self.busy {
+                    items = items.push(rule::horizontal(1));
+                    sep_count += 1;
+                    items = items.push(icon_menu_button(
+                        icons::TRASH,
+                        "Delete",
+                        Message::MenuDeleteConfirm {
+                            section: menu.section,
+                            paths: menu.paths.clone(),
+                        },
+                    ));
+                    item_count += 1;
+                }
+            }
+        }
+
+        // クリック位置にメニューカードを配置（画面端で見切れないようクランプ）し、背景クリックでメニューを閉じる
+        let card = container(items)
+            .padding(4)
+            .style(|theme| container::Style {
+                background: Some(Background::Color(crate::theme::ColorKey::MenuBg.from_iced(theme))),
+                border: Border {
+                    color: crate::theme::ColorKey::MenuBorder.from_iced(theme),
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..Default::default()
+            });
+
+        let menu_w = 218.0_f32;
+        let menu_h = (item_count as f32) * 28.0 + (sep_count as f32) * 9.0 + 12.0;
+        let max_x = (self.window_size.width - menu_w - 8.0).max(4.0);
+        let max_y = (self.window_size.height - menu_h - 8.0).max(4.0);
+        let x = menu.position.x.clamp(4.0, max_x);
+        let y = menu.position.y.clamp(4.0, max_y);
+
+        let positioned = column![
+            Space::new().height(y),
+            row![Space::new().width(x), card],
+        ];
+
+        mouse_area(
+            container(positioned)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .on_press(Message::CloseContextMenu)
+        .on_right_press(Message::CloseContextMenu)
+        .into()
+    }
+}
+
+
+impl ChangesApp {
+    /// 画面内モーダル（削除確認・Revert 確認・コミット履歴・エラー表示・Stash 作成）を描画します。
+    fn view_modal<'a>(&'a self, modal: &'a ActiveModal) -> Element<'a, Message> {
+        let _lang = self.lang();
+        // モーダル種別ごとのカード中身を構築
+        let card_content: Element<'a, Message> = match modal {
+            ActiveModal::DeleteConfirm(state) => column![
+                text("Confirm Delete").size(16),
+                text(format!(
+                    "Delete selected {} file(s)?",
+                    state.paths.len()
+                ))
+                .size(13),
+                row![
+                    space::horizontal(),
+                    button(text(tr(self.lang(), TextKey::DeleteButton))).on_press(Message::ConfirmDelete),
+                    button(text(tr(self.lang(), TextKey::CancelButton))).on_press(Message::CloseModal),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12)
+            .width(420.0)
+            .into(),
+            ActiveModal::RevertConfirm { paths, .. } => column![
+                text(tr(self.lang(), TextKey::ConfirmRevertTitle)).size(16),
+                text(tr(self.lang(), TextKey::ConfirmRevertMessage)).size(13),
+                text(format!("{} file(s)", paths.len())).size(12),
+                row![
+                    space::horizontal(),
+                    button(text(tr(self.lang(), TextKey::RevertButton))).on_press(Message::ConfirmRevert),
+                    button(text(tr(self.lang(), TextKey::CancelButton))).on_press(Message::CloseModal),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12)
+            .width(420.0)
+            .into(),
+            ActiveModal::RevertSubmoduleConfirm {
+                paths,
+                dirty_submodules,
+                ..
+            } => {
+                let joined = dirty_submodules.join(", ");
+                let msg = tr(self.lang(), TextKey::ConfirmRevertSubmoduleDiscard)
+                    .replace("{path}", &joined);
+                column![
+                    text(tr(self.lang(), TextKey::ConfirmRevertTitle)).size(16),
+                    text(msg).size(13),
+                    text(format!("{} file(s)", paths.len())).size(12),
+                    row![
+                        space::horizontal(),
+                        button(text(tr(self.lang(), TextKey::RevertParentOnlyButton)))
+                            .on_press(Message::ConfirmRevertSubmodule {
+                                discard_inside: false,
+                            }),
+                        button(text(tr(self.lang(), TextKey::RevertDiscardBothButton)))
+                            .on_press(Message::ConfirmRevertSubmodule {
+                                discard_inside: true,
+                            }),
+                        button(text(tr(self.lang(), TextKey::CancelButton)))
+                            .on_press(Message::CloseModal),
+                    ]
+                    .spacing(8),
+                ]
+                .spacing(12)
+                .width(500.0)
+                .into()
+            }
+            ActiveModal::AbortConfirm(status) => column![
+                text(tr(self.lang(), TextKey::ConfirmAbortTitle)).size(16),
+                text(crate::i18n::tr_confirm_abort_special_status(
+                    self.lang(),
+                    *status
+                ))
+                .size(13),
+                row![
+                    space::horizontal(),
+                    button(text(tr(self.lang(), TextKey::AbortButton)))
+                        .on_press(Message::AbortSpecialState),
+                    button(text(tr(self.lang(), TextKey::CancelButton)))
+                        .on_press(Message::CloseModal),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12)
+            .width(440.0)
+            .into(),
+            ActiveModal::CommitHistory => {
+                let mut list = Column::new().spacing(4).width(Length::Fill);
+                if self.settings.commit_message_history.is_empty() {
+                    list = list.push(text(tr(self.lang(), TextKey::CommitHistoryEmpty)).size(13));
+                } else {
+                    for msg in &self.settings.commit_message_history {
+                        let first_line = msg.lines().next().unwrap_or(msg).to_string();
+                        let btn = button(text(first_line).size(13))
+                            .width(Length::Fill)
+                            .on_press(Message::SelectCommitHistory(msg.clone()));
+                        list = list.push(tooltip(
+                            btn,
+                            container(text(msg.as_str()).size(12))
+                                .max_width(480.0)
+                                .padding([6, 8])
+                                .style(|theme| container::Style {
+                                    background: Some(Background::Color(
+                                        crate::theme::ColorKey::TooltipBg.from_iced(theme),
+                                    )),
+                                    border: Border {
+                                        color: crate::theme::ColorKey::TooltipBorder
+                                            .from_iced(theme),
+                                        width: 1.0,
+                                        radius: 4.0.into(),
+                                    },
+                                    ..Default::default()
+                                }),
+                            tooltip::Position::FollowCursor,
+                        ));
+                    }
+                }
+                column![
+                    text(tr(self.lang(), TextKey::MessageHistoryButton)).size(16),
+                    scrollable(list).height(240.0),
+                    row![
+                        space::horizontal(),
+                        button(text(tr(self.lang(), TextKey::CloseButton))).on_press(Message::CloseModal),
+                    ],
+                ]
+                .spacing(12)
+                .width(480.0)
+                .into()
+            }
+            ActiveModal::Error(err) => column![
+                text(tr(self.lang(), TextKey::ErrorLabel))
+                    .size(16)
+                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextError)),
+                scrollable(text(err.as_str()).size(13)).height(Length::Shrink),
+                row![
+                    space::horizontal(),
+                    crate::views::copy_icon_button(
+                        tr(self.lang(), TextKey::CopyButton),
+                        Message::CopyError(err.clone()),
+                    ),
+                    button(text(tr(self.lang(), TextKey::CloseButton))).on_press(Message::CloseModal),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(12)
+            .width(440.0)
+            .into(),
+            ActiveModal::CreateStash(state) => {
+                return container(state.view(self.lang()).map(Message::CreateStash))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+                    .style(|theme| container::Style {
+                        background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
+                        ..Default::default()
+                    })
+                    .into();
+            }
+        };
+
+        let card = container(card_content)
+            .padding(16)
+            .style(|theme| container::Style {
+                background: Some(Background::Color(crate::theme::ColorKey::SurfaceCardBg.from_iced(theme))),
+                border: Border {
+                    color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..Default::default()
+            });
+
+        container(card)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .style(|theme| container::Style {
+                background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
+                ..Default::default()
+            })
+            .into()
+    }
+}
+
+
+impl ChangesApp {
+    /// 自身の実行ファイルを別サブコマンド（`logs`, `push`, `--internal-merge` 等）として起動します。
+    fn spawn_sub_exe(&self, args: &[&str]) {
+        match std::env::current_exe() {
+            Ok(exe) => {
+                let mut cmd = Command::new(exe);
+                cmd.current_dir(&self.working_dir)
+                    .env_remove("CRUSTGIT_ASKPASS")
+                    .args(args);
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x08000000);
+                }
+                if let Err(e) = cmd.spawn() {
+                    logger::log_line(
+                        "ERROR",
+                        &format!("Failed to spawn sub-process ({}): {e}", args.join(" ")),
+                    );
+                }
+            }
+            Err(e) => {
+                logger::log_line("ERROR", &format!("Failed to resolve current_exe: {e}"));
+            }
+        }
+    }
+
+    /// 対象ファイル（または Submodule）の Diff ビューを別プロセスで起動します。
+    fn launch_diff(&mut self, fc: &FileChange, is_staged: bool) {
+        if fc.is_submodule {
+            let (left_rev, right_rev, left_label, right_label) = if is_staged {
+                let head = if !self.snapshot.branch.is_unborn {
+                    "HEAD"
+                } else {
+                    EMPTY_TREE_HASH
+                };
+                (head, ":0", head, "Index (:0)")
+            } else {
+                (
+                    ":0",
+                    crate::views::WORKING_TREE_REV,
+                    "Index (:0)",
+                    "Working",
+                )
+            };
+            crate::views::submodule_diff::spawn_submodule_diff(
+                &crate::views::submodule_diff::SubmoduleDiffRequest {
+                    working_dir: self.working_dir.clone(),
+                    path: fc.path.clone(),
+                    left_rev: left_rev.to_string(),
+                    right_rev: right_rev.to_string(),
+                    left_label: left_label.to_string(),
+                    right_label: right_label.to_string(),
+                },
+            );
+            return;
+        }
+
+        let req = build_diff_request(
+            &self.working_dir,
+            fc,
+            is_staged,
+            self.snapshot.branch.is_unborn,
+        );
+
+        match self.settings.tool_kind {
+            DiffMergeToolKind::BuiltIn => {
+                if is_file_binary(&self.working_dir.join(&fc.path)) {
+                    self.active_modal = Some(ActiveModal::Error(
+                        tr(self.lang(), TextKey::BinaryFileSkipMessage).to_string(),
+                    ));
+                    return;
+                }
+                crate::views::diff_view::spawn_builtin_diff(&req);
+            }
+            DiffMergeToolKind::VsCode | DiffMergeToolKind::WinMerge => {
+                let detected = detect_external_tools();
+                if let Some(err) = crate::views::diff_view::launch_external_diff_with(
+                    &req,
+                    self.settings.tool_kind,
+                    &detected,
+                    self.lang(),
+                ) {
+                    self.active_modal = Some(ActiveModal::Error(err));
+                }
+            }
+        }
+    }
+
+    /// 競合ファイルの Merge ビュー（内蔵または外部ツール）を起動します。
+    fn launch_merge(&mut self, rel_path: &str) {
+        match self.settings.tool_kind {
+            DiffMergeToolKind::BuiltIn => {
+                if is_file_binary(&self.working_dir.join(rel_path)) {
+                    self.active_modal = Some(ActiveModal::Error(
+                        tr(self.lang(), TextKey::BinaryFileSkipMessage).to_string(),
+                    ));
+                    return;
+                }
+                let wd = self.working_dir.to_string_lossy().to_string();
+                self.spawn_sub_exe(&["--internal-merge", &wd, rel_path]);
+            }
+            DiffMergeToolKind::VsCode | DiffMergeToolKind::WinMerge => {
+                let detected = detect_external_tools();
+                let exe = match self.settings.tool_kind {
+                    DiffMergeToolKind::VsCode => match detected.vscode {
+                        Some(p) => p,
+                        None => {
+                            self.active_modal = Some(ActiveModal::Error(
+                                tr(self.lang(), TextKey::VsCodeNotDetected).to_string(),
+                            ));
+                            return;
+                        }
+                    },
+                    DiffMergeToolKind::WinMerge => match detected.winmerge {
+                        Some(p) => p,
+                        None => {
+                            self.active_modal = Some(ActiveModal::Error(
+                                tr(self.lang(), TextKey::WinMergeNotDetected).to_string(),
+                            ));
+                            return;
+                        }
+                    },
+                    DiffMergeToolKind::BuiltIn => return,
+                };
+                launch_external_merge(
+                    self.working_dir.clone(),
+                    rel_path.to_string(),
+                    self.settings.tool_kind,
+                    exe,
+                );
+            }
+        }
+    }
+}
+
+/// Staged / Unstaged ファイルから `DiffRequest` を構築します。
+fn build_diff_request(
+    working_dir: &Path,
+    fc: &FileChange,
+    is_staged: bool,
+    is_unborn: bool,
+) -> crate::views::diff_view::DiffRequest {
+    let (left_rev, left_label, right_rev, right_label) = if is_staged {
+        if is_unborn {
+            (EMPTY_TREE_HASH, "(Empty)", ":0", "Index (:0)")
+        } else {
+            ("HEAD", "HEAD", ":0", "Index (:0)")
+        }
+    } else if fc.is_untracked || fc.status_code == "??" {
+        (
+            EMPTY_TREE_HASH,
+            "(Empty)",
+            crate::views::diff_view::WORKING_TREE_REV,
+            "Working (Untracked)",
+        )
+    } else {
+        (
+            ":0",
+            "Index (:0)",
+            crate::views::diff_view::WORKING_TREE_REV,
+            "Working",
+        )
+    };
+
+    crate::views::diff_view::DiffRequest {
+        working_dir: working_dir.to_path_buf(),
+        path: fc.path.clone(),
+        old_path: fc.orig_path.clone(),
+        left_rev: left_rev.to_string(),
+        right_rev: right_rev.to_string(),
+        left_label: left_label.to_string(),
+        right_label: right_label.to_string(),
+        remerge_diff: false,
+    }
+}
+
+/// 外部マージツール（VS Code / WinMerge）向けの CLI 引数リストを構築します（`docs/architecture.md` 3.5節準拠）。
+fn build_external_merge_args(
+    tool_kind: DiffMergeToolKind,
+    local_path: &Path,
+    base_path: &Path,
+    remote_path: &Path,
+    merged_path: &Path,
+) -> Vec<std::ffi::OsString> {
+    match tool_kind {
+        DiffMergeToolKind::VsCode => vec![
+            "--wait".into(),
+            "--merge".into(),
+            remote_path.as_os_str().to_os_string(),
+            local_path.as_os_str().to_os_string(),
+            base_path.as_os_str().to_os_string(),
+            merged_path.as_os_str().to_os_string(),
+        ],
+        DiffMergeToolKind::WinMerge => vec![
+            "/e".into(),
+            "/u".into(),
+            "/wl".into(),
+            "/wm".into(),
+            "/dl".into(),
+            "Ours".into(),
+            "/dm".into(),
+            "Base".into(),
+            "/dr".into(),
+            "Theirs".into(),
+            local_path.as_os_str().to_os_string(),
+            base_path.as_os_str().to_os_string(),
+            remote_path.as_os_str().to_os_string(),
+            "/o".into(),
+            merged_path.as_os_str().to_os_string(),
+        ],
+        DiffMergeToolKind::BuiltIn => Vec::new(),
+    }
+}
+
+/// テキスト 3-way マージの対象外（Submodule 競合・削除競合・片側追加競合）かどうかを判定します。
+fn is_non_text_merge_conflict(fc: &FileChange) -> bool {
+    fc.is_submodule || matches!(fc.status_code.as_str(), "DU" | "UD" | "DD" | "AU" | "UA")
+}
+
+/// 競合解決モードと対象ファイル情報から実行する Git コマンド列を構築します。
+fn build_resolve_commands<'a, F, G>(
+    mode: ResolveMode,
+    paths: &[String],
+    find_status: F,
+    path_exists: G,
+) -> Vec<Vec<String>>
+where
+    F: Fn(&str) -> Option<&'a str>,
+    G: Fn(&str) -> bool,
+{
+    let mut cmds = Vec::new();
+    match mode {
+        ResolveMode::Ours | ResolveMode::Theirs => {
+            let mut rm_paths = Vec::new();
+            let mut co_paths = Vec::new();
+            for p in paths {
+                let status = find_status(p).unwrap_or("");
+                let is_delete_side = match mode {
+                    ResolveMode::Ours => matches!(status, "DU" | "DD" | "UA"),
+                    ResolveMode::Theirs => matches!(status, "UD" | "DD" | "AU"),
+                    ResolveMode::Current => false,
+                };
+                if is_delete_side {
+                    rm_paths.push(p.clone());
+                } else {
+                    co_paths.push(p.clone());
+                }
+            }
+            if !rm_paths.is_empty() {
+                let mut rm = vec!["rm".into(), "-f".into(), "--".into()];
+                rm.extend(rm_paths);
+                cmds.push(rm);
+            }
+            if !co_paths.is_empty() {
+                let side_flag = match mode {
+                    ResolveMode::Ours => "--ours",
+                    ResolveMode::Theirs => "--theirs",
+                    ResolveMode::Current => unreachable!(),
+                };
+                let mut co = vec!["checkout".into(), side_flag.into(), "--".into()];
+                co.extend(co_paths.clone());
+                cmds.push(co);
+                let mut add = vec!["add".into(), "--".into()];
+                add.extend(co_paths);
+                cmds.push(add);
+            }
+        }
+        ResolveMode::Current => {
+            let mut rm_paths = Vec::new();
+            let mut add_paths = Vec::new();
+            for p in paths {
+                if path_exists(p) {
+                    add_paths.push(p.clone());
+                } else {
+                    rm_paths.push(p.clone());
+                }
+            }
+            if !rm_paths.is_empty() {
+                let mut rm = vec!["rm".into(), "-f".into(), "--".into()];
+                rm.extend(rm_paths);
+                cmds.push(rm);
+            }
+            if !add_paths.is_empty() {
+                let mut add = vec!["add".into(), "--".into()];
+                add.extend(add_paths);
+                cmds.push(add);
+            }
+        }
+    }
+    cmds
+}
+
+/// Staged ファイルの Unstage 対象パス列を展開します（リネーム等で `orig_path` がある場合は移動元も含め、重複を排除します）。
+fn expand_unstage_paths<'a, F>(paths: &[String], find_staged: F) -> Vec<String>
+where
+    F: Fn(&str) -> Option<&'a FileChange>,
+{
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for p in paths {
+        if seen.insert(p.clone()) {
+            out.push(p.clone());
+        }
+        if let Some(orig) = find_staged(p).and_then(|fc| fc.orig_path.as_ref()) {
+            if seen.insert(orig.clone()) {
+                out.push(orig.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Unstage コマンドを構築します（Unborn HEAD 時は `git rm --cached -r --` を使用）。
+fn build_unstage_cmd(is_unborn: bool, paths: Vec<String>) -> Vec<String> {
+    let mut cmd = if is_unborn {
+        vec!["rm".into(), "--cached".into(), "-r".into(), "--".into()]
+    } else {
+        vec!["reset".into(), "HEAD".into(), "--".into()]
+    };
+    cmd.extend(paths);
+    cmd
+}
+
+/// Rebase 継続時に編集済みコミットメッセージを書き戻し、`-c commit.cleanup=whitespace` 付きで `rebase --continue` を実行します。
+fn continue_rebase_with_message(working_dir: &Path, message: &str) -> Result<(), String> {
+    if !message.is_empty() {
+        if let Some(git_dir) = resolve_git_dir(working_dir) {
+            let msg_path = git_dir.join("rebase-merge").join("message");
+            let apply_msg_path = git_dir.join("rebase-apply").join("final-commit");
+            let target_msg_path = if msg_path.exists() {
+                Some(msg_path)
+            } else if apply_msg_path.exists() {
+                Some(apply_msg_path)
+            } else {
+                None
+            };
+            if let Some(p) = target_msg_path {
+                fs::write(&p, format!("{message}\n"))
+                    .map_err(|e| format!("Failed to update rebase message: {e}"))?;
+            }
+        }
+    }
+    run_git_sequence(
+        working_dir,
+        &[vec![
+            "-c".to_string(),
+            "commit.cleanup=whitespace".to_string(),
+            "rebase".to_string(),
+            "--continue".to_string(),
+        ]],
+    )
+}
+
+/// バックグラウンドスレッドで 3-way マージ用一時ファイル（Base/Ours/Theirs）を展開し外部マージツールを起動します。
+fn launch_external_merge(
+    working_dir: PathBuf,
+    rel_path: String,
+    tool_kind: DiffMergeToolKind,
+    exe: PathBuf,
+) {
+    std::thread::spawn(move || {
+        let tmp_dir = std::env::temp_dir().join("crustgit").join("merge_tmp");
+        let _ = fs::create_dir_all(&tmp_dir);
+        cleanup_old_merge_tmp_files(&tmp_dir);
+
+        static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let pid = std::process::id();
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+        let file_name = Path::new(&rel_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("merge.txt");
+
+        let base_path = tmp_dir.join(format!("base_{pid}_{seq}_{file_name}"));
+        let local_path = tmp_dir.join(format!("ours_{pid}_{seq}_{file_name}"));
+        let remote_path = tmp_dir.join(format!("theirs_{pid}_{seq}_{file_name}"));
+        let merged_path = strip_unc_prefix(&working_dir).join(&rel_path);
+
+        let base_bytes = fetch_stage_bytes(&working_dir, 1, &rel_path);
+        let local_bytes = fetch_stage_bytes(&working_dir, 2, &rel_path);
+        let remote_bytes = fetch_stage_bytes(&working_dir, 3, &rel_path);
+
+        if let Err(e) = fs::write(&base_path, base_bytes)
+            .and_then(|_| fs::write(&local_path, local_bytes))
+            .and_then(|_| fs::write(&remote_path, remote_bytes))
+        {
+            logger::log_line(
+                "ERROR",
+                &format!("Failed to write external merge temp files for {rel_path}: {e}"),
+            );
+            return;
+        }
+
+        let args = build_external_merge_args(
+            tool_kind,
+            &local_path,
+            &base_path,
+            &remote_path,
+            &merged_path,
+        );
+        let mut cmd = Command::new(&exe);
+        cmd.args(&args);
+        if let Err(e) = cmd.spawn() {
+            logger::log_line(
+                "ERROR",
+                &format!("Failed to launch external merge tool ({}): {e}", exe.display()),
+            );
+        }
+    });
+}
+
+/// 指定ステージ番号（`1`=Base, `2`=Ours, `3`=Theirs）の Blob バイト列を `git cat-file -p` で取得します。
+fn fetch_stage_bytes(working_dir: &Path, stage: u8, rel_path: &str) -> Vec<u8> {
+    let spec = format!(":{stage}:{rel_path}");
+    match new_git_command(working_dir, false)
+        .args(["cat-file", "-p", &spec])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+    {
+        Ok(out) if out.status.success() => out.stdout,
+        _ => Vec::new(),
+    }
+}
+
+/// 一時ディレクトリ内の古い Merge 一時ファイル（最終更新から24時間以上経過）をベストエフォートで削除します。
+fn cleanup_old_merge_tmp_files(tmp_dir: &Path) {
+    let Ok(entries) = fs::read_dir(tmp_dir) else {
+        return;
+    };
+    let cutoff = std::time::Duration::from_secs(24 * 60 * 60);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if let Ok(modified) = meta.modified() {
+                if modified.elapsed().map(|d| d > cutoff).unwrap_or(false) {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+    }
+}
+
+/// Git コマンド列を順次実行します。
+fn run_git_sequence(working_dir: &Path, commands: &[Vec<String>]) -> Result<(), String> {
+    for args in commands {
+        logger::log_line("CHANGES_GIT", &format!("git {}", args.join(" ")));
+        let output = new_git_command(working_dir, false)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("Failed to run git: {e}"))?;
+        if !output.status.success() {
+            let stderr = decode_git_output(&output.stderr).trim().to_string();
+            let stdout = decode_git_output(&output.stdout).trim().to_string();
+            let msg = if !stderr.is_empty() { stderr } else { stdout };
+            return Err(if msg.is_empty() {
+                format!("git {} failed", args.join(" "))
+            } else {
+                msg
+            });
+        }
+    }
+    Ok(())
+}
+
+/// 未追跡ファイル・ディレクトリをディスクから削除します。
+fn delete_untracked_files(working_dir: &Path, paths: &[String]) -> Result<(), String> {
+    for rel in paths {
+        let target = working_dir.join(rel);
+        if target.is_dir() {
+            fs::remove_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+        } else if target.exists() {
+            fs::remove_file(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// クリップボードコピー用に相対パス一覧を改行区切りで整形します。
+fn format_relative_paths_for_clipboard(paths: &[String]) -> String {
+    paths.join("\n")
+}
+
+/// クリップボードコピー用に完全パス一覧を改行区切りで整形します（削除済みファイルにも対応するため実在確認・`canonicalize` は行いません）。
+fn format_full_paths_for_clipboard(working_dir: &Path, paths: &[String]) -> String {
+    paths
+        .iter()
+        .map(|rel| format_full_path(working_dir, rel))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 作業ディレクトリと相対パスを結合し、OS に合わせた区切り文字の完全パス文字列を返します。
+fn format_full_path(working_dir: &Path, rel: &str) -> String {
+    let base = working_dir.to_string_lossy();
+    let base_clean = base.strip_prefix(r"\\?\").unwrap_or(&base);
+    let rel_clean = rel.trim_end_matches(&['/', '\\'][..]);
+    let joined = if rel_clean.is_empty() {
+        PathBuf::from(base_clean)
+    } else {
+        Path::new(base_clean).join(rel_clean)
+    };
+    let s = joined.to_string_lossy();
+    #[cfg(target_os = "windows")]
+    {
+        s.replace('/', "\\")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        s.replace('\\', "/")
+    }
+}
+
+/// Submodule のコミットハッシュを 7 桁に短縮します（`None` の場合は `"none"`）。
+fn short_submodule_commit(commit: Option<&str>) -> &str {
+    match commit {
+        Some(s) => s.get(..7).unwrap_or(s),
+        None => "none",
+    }
+}
+
+/// フィルタ文字列がファイルパスまたはリネーム元パスに（ASCII 大文字・小文字非区別で）一致するか判定します。
+fn matches_filter(fc: &FileChange, filter: &str) -> bool {
+    contains_ascii_case_insensitive(&fc.path, filter)
+        || fc
+            .orig_path
+            .as_deref()
+            .is_some_and(|orig| contains_ascii_case_insensitive(orig, filter))
+}
+
+/// ASCII 大文字・小文字を区別せずに `haystack` が `needle` を含むか判定します。
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    let n = needle.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    let h = haystack.as_bytes();
+    if h.len() < n.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+/// ステータスコードに応じた表示色を返します。
+fn status_code_color(code: &str) -> Color {
+    match code {
+        "M" => crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitModified),
+        "A" => crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitAdded),
+        "D" => crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitDeleted),
+        "R" | "C" => crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitRenamed),
+        "UU" | "AA" | "DD" => crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitConflict),
+        _ => crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary),
+    }
+}
+
+
+/// セクションヘッダー右端に配置する一括操作ボタン（Stage/Unstage）のボタンスタイルを返します。
+fn section_action_button_style(theme: &iced::Theme, status: button::Status) -> button::Style {
+    let (bg, text_color) = match status {
+        button::Status::Active => (
+            crate::theme::ColorKey::FlatButtonBg.from_iced(theme),
+            crate::theme::ColorKey::TextSecondary.from_iced(theme),
+        ),
+        button::Status::Hovered => (
+            crate::theme::ColorKey::FlatButtonHoverBg.from_iced(theme),
+            crate::theme::ColorKey::TextPrimary.from_iced(theme),
+        ),
+        button::Status::Pressed => (
+            crate::theme::ColorKey::FlatButtonPressedBg.from_iced(theme),
+            crate::theme::ColorKey::TextPrimary.from_iced(theme),
+        ),
+        button::Status::Disabled => (
+            crate::theme::ColorKey::FlatButtonDisabledBg.from_iced(theme),
+            crate::theme::ColorKey::TextDisabled.from_iced(theme),
+        ),
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color,
+        border: iced::Border {
+            radius: 4.0.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_format_relative_paths_for_clipboard() {
+        let paths = vec![
+            "src/main.rs".to_string(),
+            "docs/日本語 ファイル.md".to_string(),
+        ];
+        assert_eq!(
+            format_relative_paths_for_clipboard(&paths),
+            "src/main.rs\ndocs/日本語 ファイル.md"
+        );
+    }
+
+    #[test]
+    fn test_format_full_paths_for_clipboard() {
+        let paths = vec![
+            "src/main.rs".to_string(),
+            "untracked_dir/".to_string(),
+        ];
+        #[cfg(not(target_os = "windows"))]
+        {
+            let working_dir = Path::new("/home/user/repo");
+            assert_eq!(
+                format_full_paths_for_clipboard(working_dir, &paths),
+                "/home/user/repo/src/main.rs\n/home/user/repo/untracked_dir"
+            );
+        }
+        #[cfg(target_os = "windows")]
+        assert_eq!(
+            format_full_paths_for_clipboard(Path::new(r"\\?\C:\repo"), &paths),
+            "C:\\repo\\src\\main.rs\nC:\\repo\\untracked_dir"
+        );
+    }
+
+    #[test]
+    fn test_build_diff_request_revisions_and_labels() {
+        let wd = Path::new("/repo");
+        let tracked = FileChange {
+            path: "src/lib.rs".to_string(),
+            orig_path: None,
+            status_code: "M".to_string(),
+            is_untracked: false,
+            is_submodule: false,
+            submodule_summary: None,
+        };
+        let untracked = FileChange {
+            path: "new.txt".to_string(),
+            orig_path: None,
+            status_code: "??".to_string(),
+            is_untracked: true,
+            is_submodule: false,
+            submodule_summary: None,
+        };
+
+        // Staged (通常 HEAD)
+        let req = build_diff_request(wd, &tracked, true, false);
+        assert_eq!(req.left_rev, "HEAD");
+        assert_eq!(req.left_label, "HEAD");
+        assert_eq!(req.right_rev, ":0");
+        assert_eq!(req.right_label, "Index (:0)");
+
+        // Staged (Unborn HEAD)
+        let req = build_diff_request(wd, &tracked, true, true);
+        assert_eq!(req.left_rev, EMPTY_TREE_HASH);
+        assert_eq!(req.left_label, "(Empty)");
+        assert_eq!(req.right_rev, ":0");
+        assert_eq!(req.right_label, "Index (:0)");
+
+        // Unstaged (Untracked)
+        let req = build_diff_request(wd, &untracked, false, false);
+        assert_eq!(req.left_rev, EMPTY_TREE_HASH);
+        assert_eq!(req.left_label, "(Empty)");
+        assert_eq!(req.right_rev, crate::views::diff_view::WORKING_TREE_REV);
+        assert_eq!(req.right_label, "Working (Untracked)");
+
+        // Unstaged (Tracked)
+        let req = build_diff_request(wd, &tracked, false, false);
+        assert_eq!(req.left_rev, ":0");
+        assert_eq!(req.left_label, "Index (:0)");
+        assert_eq!(req.right_rev, crate::views::diff_view::WORKING_TREE_REV);
+        assert_eq!(req.right_label, "Working");
+    }
+
+    #[test]
+    fn test_build_external_merge_args() {
+        let local = Path::new("/tmp/ours.txt");
+        let base = Path::new("/tmp/base.txt");
+        let remote = Path::new("/tmp/theirs.txt");
+        let merged = Path::new("/repo/conflict.txt");
+
+        let vscode_args =
+            build_external_merge_args(DiffMergeToolKind::VsCode, local, base, remote, merged);
+        assert_eq!(
+            vscode_args,
+            vec![
+                std::ffi::OsString::from("--wait"),
+                "--merge".into(),
+                remote.as_os_str().to_os_string(),
+                local.as_os_str().to_os_string(),
+                base.as_os_str().to_os_string(),
+                merged.as_os_str().to_os_string(),
+            ]
+        );
+
+        let winmerge_args =
+            build_external_merge_args(DiffMergeToolKind::WinMerge, local, base, remote, merged);
+        assert_eq!(
+            winmerge_args,
+            vec![
+                std::ffi::OsString::from("/e"),
+                "/u".into(),
+                "/wl".into(),
+                "/wm".into(),
+                "/dl".into(),
+                "Ours".into(),
+                "/dm".into(),
+                "Base".into(),
+                "/dr".into(),
+                "Theirs".into(),
+                local.as_os_str().to_os_string(),
+                base.as_os_str().to_os_string(),
+                remote.as_os_str().to_os_string(),
+                "/o".into(),
+                merged.as_os_str().to_os_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_build_unstage_cmd_unborn_and_normal() {
+        assert_eq!(
+            build_unstage_cmd(true, vec!["a.txt".into()]),
+            vec!["rm", "--cached", "-r", "--", "a.txt"]
+        );
+        assert_eq!(
+            build_unstage_cmd(false, vec!["a.txt".into()]),
+            vec!["reset", "HEAD", "--", "a.txt"]
+        );
+    }
+
+    #[test]
+    fn test_matches_filter_checks_path_and_orig_path() {
+        let renamed = FileChange {
+            status_code: "R ".to_string(),
+            path: "src/new_name.rs".to_string(),
+            orig_path: Some("src/Old_Legacy.rs".to_string()),
+            is_untracked: false,
+            is_submodule: false,
+            submodule_summary: None,
+        };
+        assert!(matches_filter(&renamed, ""));
+        assert!(matches_filter(&renamed, "NEW_NAME"));
+        assert!(matches_filter(&renamed, "old_legacy"));
+        assert!(!matches_filter(&renamed, "nonexistent"));
+    }
+
+    #[test]
+    fn test_short_submodule_commit() {
+        assert_eq!(
+            short_submodule_commit(Some("a1b2c3d4e5f67890")),
+            "a1b2c3d"
+        );
+        assert_eq!(short_submodule_commit(Some("abc")), "abc");
+        assert_eq!(short_submodule_commit(None), "none");
+    }
+
+    #[test]
+    fn test_build_resolve_commands_all_conflict_statuses() {
+        let statuses = ["UU", "AA", "DD", "AU", "UA", "DU", "UD"];
+
+        // Ours: DU / DD / UA -> git rm -f --; UU / AA / AU / UD -> git checkout --ours -- + git add --
+        for st in statuses {
+            let paths = vec!["conflict.txt".to_string()];
+            let cmds = build_resolve_commands(ResolveMode::Ours, &paths, |_| Some(st), |_| true);
+            if matches!(st, "DU" | "DD" | "UA") {
+                assert_eq!(
+                    cmds,
+                    vec![vec!["rm", "-f", "--", "conflict.txt"]],
+                    "Ours failed for status {st}"
+                );
+            } else {
+                assert_eq!(
+                    cmds,
+                    vec![
+                        vec!["checkout", "--ours", "--", "conflict.txt"],
+                        vec!["add", "--", "conflict.txt"],
+                    ],
+                    "Ours failed for status {st}"
+                );
+            }
+        }
+
+        // Theirs: UD / DD / AU -> git rm -f --; UU / AA / UA / DU -> git checkout --theirs -- + git add --
+        for st in statuses {
+            let paths = vec!["conflict.txt".to_string()];
+            let cmds = build_resolve_commands(ResolveMode::Theirs, &paths, |_| Some(st), |_| true);
+            if matches!(st, "UD" | "DD" | "AU") {
+                assert_eq!(
+                    cmds,
+                    vec![vec!["rm", "-f", "--", "conflict.txt"]],
+                    "Theirs failed for status {st}"
+                );
+            } else {
+                assert_eq!(
+                    cmds,
+                    vec![
+                        vec!["checkout", "--theirs", "--", "conflict.txt"],
+                        vec!["add", "--", "conflict.txt"],
+                    ],
+                    "Theirs failed for status {st}"
+                );
+            }
+        }
+
+        // Current: 存在するファイルは git add --、存在しないファイルは git rm -f --
+        let paths = vec!["conflict.txt".to_string()];
+        assert_eq!(
+            build_resolve_commands(ResolveMode::Current, &paths, |_| Some("UU"), |_| true),
+            vec![vec!["add", "--", "conflict.txt"]]
+        );
+        assert_eq!(
+            build_resolve_commands(ResolveMode::Current, &paths, |_| Some("DD"), |_| false),
+            vec![vec!["rm", "-f", "--", "conflict.txt"]]
+        );
+    }
+
+    #[test]
+    fn test_build_resolve_commands_current_mixed_existence() {
+        let paths = vec![
+            "exists.txt".to_string(),
+            "deleted_dd.txt".to_string(),
+            "also_exists.txt".to_string(),
+            "manual_deleted.txt".to_string(),
+        ];
+        let cmds = build_resolve_commands(
+            ResolveMode::Current,
+            &paths,
+            |_| Some("UU"),
+            |p| matches!(p, "exists.txt" | "also_exists.txt"),
+        );
+        assert_eq!(
+            cmds,
+            vec![
+                vec!["rm", "-f", "--", "deleted_dd.txt", "manual_deleted.txt"],
+                vec!["add", "--", "exists.txt", "also_exists.txt"],
+            ]
+        );
+    }
+
+    #[test]
+    fn test_expand_unstage_paths_includes_orig_path_and_dedups() {
+        let staged = vec![
+            FileChange {
+                path: "src/new_name.rs".to_string(),
+                orig_path: Some("src/old_name.rs".to_string()),
+                status_code: "R".to_string(),
+                is_untracked: false,
+                is_submodule: false,
+                submodule_summary: None,
+            },
+            FileChange {
+                path: "src/modified.rs".to_string(),
+                orig_path: None,
+                status_code: "M".to_string(),
+                is_untracked: false,
+                is_submodule: false,
+                submodule_summary: None,
+            },
+        ];
+        let selected = vec![
+            "src/new_name.rs".to_string(),
+            "src/modified.rs".to_string(),
+            "src/old_name.rs".to_string(),
+            "src/modified.rs".to_string(),
+        ];
+        let expanded = expand_unstage_paths(&selected, |p| staged.iter().find(|f| f.path == p));
+        assert_eq!(
+            expanded,
+            vec!["src/new_name.rs", "src/old_name.rs", "src/modified.rs"]
+        );
+    }
+
+    #[test]
+    fn test_is_non_text_merge_conflict() {
+        let make_fc = |status_code: &str, is_submodule: bool| FileChange {
+            path: "p".to_string(),
+            orig_path: None,
+            status_code: status_code.to_string(),
+            is_untracked: false,
+            is_submodule,
+            submodule_summary: None,
+        };
+
+        assert!(!is_non_text_merge_conflict(&make_fc("UU", false)));
+        assert!(!is_non_text_merge_conflict(&make_fc("AA", false)));
+        assert!(is_non_text_merge_conflict(&make_fc("UU", true)));
+        for st in ["DU", "UD", "DD", "AU", "UA"] {
+            assert!(is_non_text_merge_conflict(&make_fc(st, false)));
+        }
+    }
+}
+
+

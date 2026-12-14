@@ -1,0 +1,1383 @@
+//! Logs 画面用データモデル・Git 取得ロジック・各種パーサーモジュール。
+//!
+//! コミット履歴（`git log -z`）、前後コミット（`fetch_surrounding_commits`）、
+//! マージ内子コミット、変更ファイル差分（`git diff-tree -z`）の取得とパースを担当します。
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use crate::git_runner::{
+    decode_git_output, format_git_command_error, new_git_command, resolve_git_dir,
+};
+use crate::views::changes_data::SpecialStatus;
+use crate::views::diff_view::EMPTY_TREE_HASH;
+
+/// コミット検索の種別。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchKind {
+    /// コミットメッセージ（`--grep`）。
+    Message,
+    /// 作成者（`--author`）。
+    Author,
+    /// コミットハッシュ（前方一致・部分一致）。
+    Hash,
+}
+
+/// コミットに付与された参照バッジ（リモートブランチ・タグ）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefBadge {
+    /// リモート追跡ブランチ（例: `origin/main`）。
+    Remote(String),
+    /// タグ（例: `v1.0.0`）。
+    Tag(String),
+}
+
+/// コミット一覧の1行を表すエントリ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitEntry {
+    /// 40/64桁のフルハッシュ（`%H`）。Git コマンド引数には必ずこちらを使用する。
+    pub full_hash: String,
+    /// 画面表示用の先頭7桁短縮ハッシュ。
+    pub short_hash: String,
+    /// 親コミットのフルハッシュ一覧（`%P`）。
+    pub parents: Vec<String>,
+    /// リモート参照・タグのバッジ一覧（`%D` から抽出）。
+    pub refs: Vec<RefBadge>,
+    /// コミットメッセージ1行目（`%s`）。
+    pub subject: String,
+    /// コミットメッセージ本文（`%b`）。
+    pub body: String,
+    /// 作成者名（`%an`）。
+    pub author_name: String,
+    /// 作成者メールアドレス（`%ae`）。
+    pub author_email: String,
+    /// 作成日時（`%ad`）。
+    pub date: String,
+}
+
+impl CommitEntry {
+    /// 親コミットが2つ以上あるマージコミットかどうかを返します。
+    pub fn is_merge(&self) -> bool {
+        self.parents.len() >= 2
+    }
+}
+
+/// マージコミット詳細ペインに表示する子コミット情報。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergedSubCommit {
+    /// 40/64桁のフルハッシュ。
+    pub full_hash: String,
+    /// 先頭7桁の短縮ハッシュ。
+    pub short_hash: String,
+    /// 作成日時。
+    pub date: String,
+    /// 作成者名。
+    pub author_name: String,
+    /// コミットメッセージ1行目。
+    pub subject: String,
+}
+
+/// コミット内の変更ファイル情報。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogFileChange {
+    /// 変更ステータス（`A`/`M`/`D`/`R`/`C`/`T`/`U`）。
+    pub status: String,
+    /// ファイルパス（リネーム・コピー時は変更後パス）。
+    pub path: String,
+    /// リネーム・コピー時の変更前パス。
+    pub old_path: Option<String>,
+    /// 追加行数（バイナリ時は `None`）。
+    pub added: Option<usize>,
+    /// 削除行数（バイナリ時は `None`）。
+    pub deleted: Option<usize>,
+    /// バイナリファイルかどうか（`--numstat` が `-` の場合 `true`）。
+    pub is_binary: bool,
+    /// サブモジュール（gitlink / モード `160000`）かどうか。
+    pub is_submodule: bool,
+}
+
+impl LogFileChange {
+    /// 削除されたファイルかどうか（通常モードの `D` および `--cc` モードの `DD` 等）を返します。
+    #[allow(dead_code)]
+    pub fn is_deleted(&self) -> bool {
+        !self.status.is_empty() && self.status.chars().all(|c| c == 'D')
+    }
+}
+
+/// Logs 画面ヘッダー用のリポジトリ状態スナップショット。
+#[derive(Debug, Clone, Default)]
+pub struct LogsHeaderSnapshot {
+    /// 現在のブランチ名（Detached HEAD 時は短縮ハッシュ等）。
+    pub current_branch: String,
+    /// Detached HEAD 状態かどうか。
+    pub is_detached: bool,
+    /// 上流に対する先行コミット数（`ahead`）。
+    pub ahead: usize,
+    /// 上流に対する遅延コミット数（`behind`）。
+    pub behind: usize,
+    /// 特殊状態（`MERGE_HEAD` 等）。
+    pub special_status: Option<SpecialStatus>,
+    /// 現在のブランチの上流追跡ブランチ名（例: `"origin/main"`）。
+    pub upstream_branch: Option<String>,
+    /// 現在の `HEAD` が指すフルハッシュ。
+    pub head_commit_hash: Option<String>,
+    /// 選択可能なブランチ一覧（ローカル＋リモート、シンボリックRef除外）。
+    pub branches: Vec<String>,
+}
+
+/// フルハッシュから画面表示用の先頭7桁短縮ハッシュを生成します。
+pub fn to_short_hash(full_hash: &str) -> String {
+    full_hash.chars().take(7).collect()
+}
+
+/// `git log` の `%D` 装飾文字列をパースして `RefBadge` のリストを返します。
+///
+/// - `tag: <name>` は `RefBadge::Tag(<name>)` としてすべて保持します。
+/// - リモート参照（`/` を含み `HEAD -> ` ではないもの、例: `origin/main`）は `RefBadge::Remote` として保持します。
+/// - ローカルブランチ名や `HEAD` 単体は無視します。
+pub fn parse_ref_badges(decorations: &str) -> Vec<RefBadge> {
+    let mut badges = Vec::new();
+    for raw in decorations.split(',') {
+        let token = raw.trim();
+        if token.is_empty() {
+            continue;
+        }
+        if let Some(tag_name) = token.strip_prefix("tag: ") {
+            let tag = tag_name.trim();
+            if !tag.is_empty() {
+                badges.push(RefBadge::Tag(tag.to_string()));
+            }
+            continue;
+        }
+        // "HEAD -> main" や "HEAD"、および "origin/HEAD" 等のシンボリックRefは除外する
+        if token == "HEAD" || token.starts_with("HEAD -> ") || token.ends_with("/HEAD") {
+            continue;
+        }
+        // リモート追跡ブランチ（例: "origin/main", "upstream/feature/x"）を保持する
+        if token.contains('/') {
+            badges.push(RefBadge::Remote(token.to_string()));
+        }
+    }
+    badges
+}
+
+/// `git log -z` 出力をパースして `CommitEntry` のベクタを返します。
+pub fn parse_commit_log_output(raw: &[u8]) -> Vec<CommitEntry> {
+    let mut entries = Vec::new();
+    for record in raw.split(|&b| b == 0) {
+        if record.is_empty() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(record);
+        let mut fields = text.split('\x1f');
+        let full_hash = match fields.next() {
+            Some(h) if !h.trim().is_empty() => h.trim().to_string(),
+            _ => continue,
+        };
+        let parents_raw = fields.next().unwrap_or("");
+        let parents: Vec<String> = parents_raw
+            .split_whitespace()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .collect();
+        let decorations = fields.next().unwrap_or("");
+        let refs = parse_ref_badges(decorations);
+        let subject = fields.next().unwrap_or("").to_string();
+        let body = fields.next().unwrap_or("").trim_end().to_string();
+        let author_name = fields.next().unwrap_or("").to_string();
+        let author_email = fields.next().unwrap_or("").to_string();
+        let date = fields.next().unwrap_or("").to_string();
+
+        entries.push(CommitEntry {
+            short_hash: to_short_hash(&full_hash),
+            full_hash,
+            parents,
+            refs,
+            subject,
+            body,
+            author_name,
+            author_email,
+            date,
+        });
+    }
+    entries
+}
+
+/// Logs 画面ヘッダー用のリポジトリ状態スナップショットを取得します。
+pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
+    let mut snap = LogsHeaderSnapshot::default();
+
+    // 特殊状態の検知（MERGE_HEAD 等）
+    if let Some(git_dir) = resolve_git_dir(working_dir) {
+        if git_dir.join("MERGE_HEAD").exists() {
+            snap.special_status = Some(SpecialStatus::Merging);
+        } else if git_dir.join("CHERRY_PICK_HEAD").exists() {
+            snap.special_status = Some(SpecialStatus::CherryPicking);
+        } else if git_dir.join("REVERT_HEAD").exists() {
+            snap.special_status = Some(SpecialStatus::Reverting);
+        } else if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
+            snap.special_status = Some(SpecialStatus::Rebasing);
+        }
+    }
+
+    // 現在のブランチ名 / Detached HEAD 状態
+    let branch_out = new_git_command(working_dir, false)
+        .args(["symbolic-ref", "--short", "HEAD"])
+        .output();
+    if let Ok(out) = branch_out {
+        if out.status.success() {
+            snap.current_branch = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            snap.is_detached = false;
+        } else {
+            snap.is_detached = true;
+            if let Ok(rev_out) = new_git_command(working_dir, false)
+                .args(["rev-parse", "--short", "HEAD"])
+                .output()
+            {
+                if rev_out.status.success() {
+                    snap.current_branch =
+                        format!("HEAD ({})", String::from_utf8_lossy(&rev_out.stdout).trim());
+                } else {
+                    snap.current_branch = "HEAD (unborn)".to_string();
+                }
+            }
+        }
+    }
+
+    // 現在の HEAD フルハッシュ
+    snap.head_commit_hash = resolve_ref_full_hash(working_dir, "HEAD");
+
+    // 上流追跡ブランチ名と Ahead / Behind 数（上流ブランチが存在する場合）
+    if !snap.is_detached {
+        if let Ok(up_out) = new_git_command(working_dir, false)
+            .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
+            .output()
+        {
+            if up_out.status.success() {
+                let up = String::from_utf8_lossy(&up_out.stdout).trim().to_string();
+                if !up.is_empty() {
+                    snap.upstream_branch = Some(up);
+                }
+            }
+        }
+        if let Ok(ab_out) = new_git_command(working_dir, false)
+            .args(["rev-list", "--left-right", "--count", "@{upstream}...HEAD"])
+            .output()
+        {
+            if ab_out.status.success() {
+                let text = String::from_utf8_lossy(&ab_out.stdout);
+                let mut parts = text.split_whitespace();
+                if let (Some(b), Some(a)) = (parts.next(), parts.next()) {
+                    snap.behind = b.parse::<usize>().unwrap_or(0);
+                    snap.ahead = a.parse::<usize>().unwrap_or(0);
+                }
+            }
+        }
+    }
+
+    // 選択可能なブランチ一覧（ローカル + リモート、シンボリックRef除外）
+    if let Ok(refs_out) = new_git_command(working_dir, false)
+        .args([
+            "for-each-ref",
+            "--format=%(refname:short)%09%(symref)",
+            "refs/heads",
+            "refs/remotes",
+        ])
+        .output()
+    {
+        if refs_out.status.success() {
+            let text = String::from_utf8_lossy(&refs_out.stdout);
+            for line in text.lines() {
+                let mut cols = line.splitn(2, '\t');
+                let name = cols.next().unwrap_or("").trim();
+                let symref = cols.next().unwrap_or("").trim();
+                // シンボリックRef（例: origin/HEAD）は除外する
+                if !name.is_empty() && symref.is_empty() {
+                    snap.branches.push(name.to_string());
+                }
+            }
+        }
+    }
+    snap
+}
+
+/// 指定された `target_ref` のフルハッシュを解決します。
+pub fn resolve_ref_full_hash(working_dir: &Path, target_ref: &str) -> Option<String> {
+    let r = if target_ref.trim().is_empty() {
+        "HEAD"
+    } else {
+        target_ref.trim()
+    };
+    new_git_command(working_dir, false)
+        .args(["rev-parse", "--verify", r])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// 指定された `target_ref` がリモートブランチ（`refs/remotes/<target_ref>`）かどうかを判定します。
+pub fn is_remote_ref(working_dir: &Path, target_ref: &str) -> bool {
+    let target = target_ref.trim();
+    if target.is_empty() || target == "HEAD" {
+        return false;
+    }
+    let ref_path = format!("refs/remotes/{target}");
+    new_git_command(working_dir, false)
+        .args(["rev-parse", "--verify", "--quiet", &ref_path])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// 指定された `target_ref` に対応する追跡リモートブランチ名を解決します。
+///
+/// - `target_ref` がリモートブランチ（`refs/remotes/<target_ref>`）なら `Some(target_ref)` を返します。
+/// - `"HEAD"` またはローカルブランチなら `@{upstream}` で取得した追跡リモート名を返します。
+pub fn resolve_upstream_branch(working_dir: &Path, target_ref: &str) -> Option<String> {
+    let target = if target_ref.trim().is_empty() {
+        "HEAD"
+    } else {
+        target_ref.trim()
+    };
+    if is_remote_ref(working_dir, target) {
+        return Some(target.to_string());
+    }
+
+    let query = if target == "HEAD" {
+        "@{upstream}".to_string()
+    } else {
+        format!("{target}@{{upstream}}")
+    };
+    new_git_command(working_dir, false)
+        .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", &query])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// 対象ブランチと追跡リモートの進行（`ahead`）・分岐（`behind`）ハッシュ集合を取得します。
+///
+/// リモートブランチ直接閲覧時や追跡リモート未設定時は、両方とも空集合を返します。
+pub fn fetch_branch_divergence_sets(
+    working_dir: &Path,
+    target_ref: &str,
+    upstream_branch: Option<&str>,
+    is_remote_target: bool,
+) -> (HashSet<String>, HashSet<String>) {
+    if is_remote_target {
+        return (HashSet::new(), HashSet::new());
+    }
+    let Some(up) = upstream_branch.filter(|s| !s.is_empty()) else {
+        return (HashSet::new(), HashSet::new());
+    };
+    let target = if target_ref.trim().is_empty() {
+        "HEAD"
+    } else {
+        target_ref.trim()
+    };
+
+    let collect_rev_list = |range: &str| -> HashSet<String> {
+        new_git_command(working_dir, false)
+            .args(["rev-list", range])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    let ahead = collect_rev_list(&format!("{up}..{target}"));
+    let behind = collect_rev_list(&format!("{target}..{up}"));
+    (ahead, behind)
+}
+
+/// 対象リファレンスの第1親本線（`git rev-list --first-parent`）に含まれるコミットハッシュ集合を取得します。
+pub fn fetch_first_parent_hashes(
+    working_dir: &Path,
+    target_ref: &str,
+    limit: Option<usize>,
+) -> HashSet<String> {
+    let target = if target_ref.trim().is_empty() {
+        "HEAD"
+    } else {
+        target_ref.trim()
+    };
+    let mut cmd = new_git_command(working_dir, false);
+    cmd.args(["rev-list", "--first-parent"]);
+    if let Some(n) = limit {
+        cmd.args(["-n", &n.to_string()]);
+    }
+    cmd.arg(target);
+    cmd.output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 指定したリポジトリのコミット履歴を取得します。
+#[allow(clippy::too_many_arguments)]
+pub fn fetch_commit_logs(
+    working_dir: &Path,
+    target_ref: &str,
+    limit: usize,
+    since_date: Option<&str>,
+    until_date: Option<&str>,
+    search_kind: SearchKind,
+    search_query: &str,
+    show_out_of_scope: bool,
+    rel_anchor_path: Option<&str>,
+) -> Result<Vec<CommitEntry>, String> {
+    let mut cmd = new_git_command(working_dir, false);
+    cmd.args([
+        "log",
+        "-z",
+        "-n",
+        &limit.to_string(),
+        "--pretty=format:%H%x1f%P%x1f%D%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%ad",
+        "--date=format-local:%Y/%m/%d %H:%M:%S",
+    ]);
+
+    if let Some(since) = since_date.map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.arg(format!("--since={since} 00:00:00"));
+    }
+    if let Some(until) = until_date.map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.arg(format!("--until={until} 23:59:59"));
+    }
+
+    let trimmed_query = search_query.trim();
+    if !trimmed_query.is_empty() {
+        match search_kind {
+            SearchKind::Message => {
+                cmd.arg("-i");
+                cmd.arg(format!("--grep={trimmed_query}"));
+            }
+            SearchKind::Author => {
+                cmd.arg("-i");
+                cmd.arg(format!("--author={trimmed_query}"));
+            }
+            SearchKind::Hash => {
+                // ハッシュ検索は取得結果の full_hash に対して前方一致・部分一致で絞り込む
+            }
+        }
+    }
+
+    let target = if target_ref.trim().is_empty() {
+        "HEAD"
+    } else {
+        target_ref.trim()
+    };
+    cmd.arg(target);
+    // ローカルブランチ表示時は追跡リモートも併せて渡し、Reset 後や未 Pull 時の分岐を可視化する
+    if let Some(upstream) = resolve_upstream_branch(working_dir, target) {
+        if upstream != target {
+            cmd.arg(upstream);
+        }
+    }
+
+    if !show_out_of_scope {
+        if let Some(rel) = rel_anchor_path.map(str::trim).filter(|s| !s.is_empty() && *s != ".") {
+            cmd.arg("--");
+            cmd.arg(rel);
+        }
+    }
+
+    let out = cmd.output().map_err(|e| format!("Failed to run git log: {e}"))?;
+    if !out.status.success() {
+        let stderr = decode_git_output(&out.stderr);
+        // Unborn HEAD（初回コミット前）はエラーにせず空リストを返す
+        if stderr.contains("does not have any commits yet") {
+            return Ok(Vec::new());
+        }
+        return Err(format_git_command_error(&out, "git log"));
+    }
+
+    let mut entries = parse_commit_log_output(&out.stdout);
+    if search_kind == SearchKind::Hash && !trimmed_query.is_empty() {
+        let needle = trimmed_query.to_ascii_lowercase();
+        entries.retain(|e| e.full_hash.to_ascii_lowercase().contains(&needle));
+    }
+
+    Ok(entries)
+}
+
+/// 指定コミットの前後最大 50 件（合計最大 101 件）を取得し、中心コミットのインデックスも返します。
+pub fn fetch_surrounding_commits(
+    working_dir: &Path,
+    target_ref: &str,
+    center_full_hash: &str,
+) -> Result<(Vec<CommitEntry>, Option<usize>), String> {
+    let target = if target_ref.trim().is_empty() {
+        "HEAD"
+    } else {
+        target_ref.trim()
+    };
+
+    // 新しい側（最大 50 件）。center_full_hash が target_ref の祖先にない等で失敗した場合は空として扱う。
+    let range = format!("{center_full_hash}..{target}");
+    let mut newer_entries = Vec::new();
+    if let Ok(out) = new_git_command(working_dir, false)
+        .args([
+            "log",
+            "-z",
+            &range,
+            "--reverse",
+            "-n",
+            "50",
+            "--pretty=format:%H%x1f%P%x1f%D%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%ad",
+            "--date=format-local:%Y/%m/%d %H:%M:%S",
+        ])
+        .output()
+    {
+        if out.status.success() {
+            newer_entries = parse_commit_log_output(&out.stdout);
+            // --reverse で古い→新しい順に返るため、一覧表示順（新しい→古い）に反転する
+            newer_entries.reverse();
+        }
+    }
+
+    // 該当コミット＋古い側（最大 51 件）
+    let older_out = new_git_command(working_dir, false)
+        .args([
+            "log",
+            "-z",
+            center_full_hash,
+            "-n",
+            "51",
+            "--pretty=format:%H%x1f%P%x1f%D%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%ad",
+            "--date=format-local:%Y/%m/%d %H:%M:%S",
+        ])
+        .output()
+        .map_err(|e| format!("Failed to run git log (surrounding): {e}"))?;
+
+    if !older_out.status.success() {
+        return Err(format_git_command_error(&older_out, "git log"));
+    }
+
+    let older_entries = parse_commit_log_output(&older_out.stdout);
+    Ok(combine_surrounding_commits(
+        newer_entries,
+        older_entries,
+        center_full_hash,
+    ))
+}
+
+fn combine_surrounding_commits(
+    newer_entries: Vec<CommitEntry>,
+    older_entries: Vec<CommitEntry>,
+    center_full_hash: &str,
+) -> (Vec<CommitEntry>, Option<usize>) {
+    let mut combined = Vec::with_capacity(newer_entries.len() + older_entries.len());
+    combined.extend(newer_entries);
+    combined.extend(older_entries);
+    let center_idx = combined
+        .iter()
+        .position(|e: &CommitEntry| e.full_hash == center_full_hash);
+    (combined, center_idx)
+}
+
+/// マージコミットで取り込まれた子コミット一覧（詳細ペイン列挙用）を取得します。
+pub fn fetch_merged_subcommits(
+    working_dir: &Path,
+    merge_full_hash: &str,
+) -> Result<Vec<MergedSubCommit>, String> {
+    // <hash>^1..<hash> により、第1親側になく第2親以降で取り込まれたコミットのみを抽出する
+    let range = format!("{merge_full_hash}^1..{merge_full_hash}");
+    let out = new_git_command(working_dir, false)
+        .args([
+            "log",
+            "-z",
+            &range,
+            "--pretty=format:%H%x1f%ad%x1f%an%x1f%s",
+            "--date=format-local:%Y/%m/%d %H:%M:%S",
+        ])
+        .output()
+        .map_err(|e| format!("Failed to run git log (merged subcommits): {e}"))?;
+
+    if !out.status.success() {
+        return Err(format_git_command_error(&out, "git log"));
+    }
+
+    let mut subs = Vec::new();
+    for record in out.stdout.split(|&b| b == 0) {
+        if record.is_empty() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(record);
+        let mut fields = text.split('\x1f');
+        let h = match fields.next() {
+            Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+            _ => continue,
+        };
+        if h == merge_full_hash {
+            continue;
+        }
+        let date = fields.next().unwrap_or("").to_string();
+        let author_name = fields.next().unwrap_or("").to_string();
+        let subject = fields.next().unwrap_or("").to_string();
+        subs.push(MergedSubCommit {
+            short_hash: to_short_hash(&h),
+            full_hash: h,
+            date,
+            author_name,
+            subject,
+        });
+    }
+
+    Ok(subs)
+}
+
+/// マージコミットで取り込まれた子コミット一覧（コミット一覧切り替え用）を取得します。
+pub fn fetch_merged_commit_entries(
+    working_dir: &Path,
+    merge_full_hash: &str,
+) -> Result<Vec<CommitEntry>, String> {
+    // <hash>^1..<hash> により、マージで取り込まれたコミット群のみを抽出する
+    let range = format!("{merge_full_hash}^1..{merge_full_hash}");
+    let out = new_git_command(working_dir, false)
+        .args([
+            "log",
+            "-z",
+            &range,
+            "--pretty=format:%H%x1f%P%x1f%D%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%ad",
+            "--date=format-local:%Y/%m/%d %H:%M:%S",
+        ])
+        .output()
+        .map_err(|e| format!("Failed to run git log (merged entries): {e}"))?;
+
+    if !out.status.success() {
+        return Err(format_git_command_error(&out, "git log"));
+    }
+
+    let entries = parse_commit_log_output(&out.stdout);
+    Ok(entries)
+}
+
+/// 単一または複数コミット選択時の変更ファイル一覧（ステータス・行数増減・バイナリ・サブモジュール判定）を取得します。
+///
+/// `selected_oldest_to_newest` は古い順に並べたフルハッシュのスライスを渡してください。
+pub fn fetch_commit_file_changes(
+    working_dir: &Path,
+    selected_oldest_to_newest: &[String],
+) -> Result<Vec<LogFileChange>, String> {
+    if selected_oldest_to_newest.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut name_status_cmd = new_git_command(working_dir, false);
+    let mut numstat_cmd = new_git_command(working_dir, false);
+    let mut raw_cmd = new_git_command(working_dir, false);
+
+    let oldest = &selected_oldest_to_newest[0];
+    let newest = &selected_oldest_to_newest[selected_oldest_to_newest.len() - 1];
+
+    // oldest に第1親があるか確認し、初回コミット（親なし）の場合は EMPTY_TREE_HASH へフォールバックする
+    let has_parent = new_git_command(working_dir, false)
+        .args(["rev-parse", "--verify", &format!("{oldest}^1")])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    let base = if has_parent {
+        format!("{oldest}^1")
+    } else {
+        EMPTY_TREE_HASH.to_string()
+    };
+
+    name_status_cmd.args([
+        "diff-tree",
+        "--no-commit-id",
+        "-r",
+        "--name-status",
+        "-z",
+        &base,
+        newest,
+    ]);
+    numstat_cmd.args([
+        "diff-tree",
+        "--no-commit-id",
+        "-r",
+        "--numstat",
+        "-z",
+        &base,
+        newest,
+    ]);
+    raw_cmd.args([
+        "diff-tree",
+        "--no-commit-id",
+        "-r",
+        "--raw",
+        "-z",
+        &base,
+        newest,
+    ]);
+
+    let (ns_res, num_res, raw_res) = std::thread::scope(|s| {
+        let h_ns = s.spawn(|| name_status_cmd.output());
+        let h_num = s.spawn(|| numstat_cmd.output());
+        let h_raw = s.spawn(|| raw_cmd.output());
+        (h_ns.join(), h_num.join(), h_raw.join())
+    });
+
+    let ns_out = ns_res
+        .map_err(|_| "Worker thread panicked for git diff-tree --name-status".to_string())?
+        .map_err(|e| format!("Failed to run git diff-tree --name-status: {e}"))?;
+    if !ns_out.status.success() {
+        return Err(format_git_command_error(&ns_out, "git diff-tree --name-status"));
+    }
+
+    let num_out = num_res
+        .map_err(|_| "Worker thread panicked for git diff-tree --numstat".to_string())?
+        .map_err(|e| format!("Failed to run git diff-tree --numstat: {e}"))?;
+    if !num_out.status.success() {
+        return Err(format_git_command_error(&num_out, "git diff-tree --numstat"));
+    }
+
+    let submodule_paths = raw_res
+        .ok()
+        .and_then(|r| r.ok())
+        .filter(|o| o.status.success())
+        .map(|o| parse_submodule_paths_from_raw_z(&o.stdout))
+        .unwrap_or_default();
+
+    let mut files = parse_diff_tree_outputs(
+        &ns_out.stdout,
+        &num_out.stdout,
+        &submodule_paths,
+    );
+    sort_file_changes_by_path(&mut files);
+    Ok(files)
+}
+
+/// マージコミット作成時の手動修正・コンフリクト解消ファイルのみを `git diff-tree --cc` で取得します。
+pub fn fetch_merge_resolution_file_changes(
+    working_dir: &Path,
+    merge_full_hash: &str,
+) -> Result<Vec<LogFileChange>, String> {
+    let second_parent = format!("{merge_full_hash}^2");
+    let (ns_res, num_res, raw_res) = std::thread::scope(|s| {
+        let h_ns = s.spawn(|| {
+            new_git_command(working_dir, false)
+                .args([
+                    "diff-tree",
+                    "--cc",
+                    "--no-commit-id",
+                    "-r",
+                    "--no-renames",
+                    "--name-status",
+                    "-z",
+                    merge_full_hash,
+                ])
+                .output()
+        });
+        let h_num = s.spawn(|| {
+            new_git_command(working_dir, false)
+                .args([
+                    "diff-tree",
+                    "--no-commit-id",
+                    "-r",
+                    "--no-renames",
+                    "--numstat",
+                    "-z",
+                    &second_parent,
+                    merge_full_hash,
+                ])
+                .output()
+        });
+        let h_raw = s.spawn(|| {
+            new_git_command(working_dir, false)
+                .args([
+                    "diff-tree",
+                    "--cc",
+                    "--no-commit-id",
+                    "-r",
+                    "--no-renames",
+                    "--raw",
+                    "-z",
+                    merge_full_hash,
+                ])
+                .output()
+        });
+        (h_ns.join(), h_num.join(), h_raw.join())
+    });
+
+    let ns_out = ns_res
+        .map_err(|_| "Worker thread panicked for git diff-tree --cc --name-status".to_string())?
+        .map_err(|e| format!("Failed to run git diff-tree --cc --name-status: {e}"))?;
+    if !ns_out.status.success() {
+        return Err(format_git_command_error(&ns_out, "git diff-tree --cc --name-status"));
+    }
+
+    let num_out = num_res
+        .map_err(|_| "Worker thread panicked for git diff-tree --numstat".to_string())?
+        .map_err(|e| format!("Failed to run git diff-tree --numstat: {e}"))?;
+    if !num_out.status.success() {
+        return Err(format_git_command_error(&num_out, "git diff-tree --numstat"));
+    }
+
+    let submodule_paths = raw_res
+        .ok()
+        .and_then(|r| r.ok())
+        .filter(|o| o.status.success())
+        .map(|o| parse_submodule_paths_from_raw_z(&o.stdout))
+        .unwrap_or_default();
+
+    let mut files = parse_cc_diff_tree_outputs(
+        &ns_out.stdout,
+        &num_out.stdout,
+        &submodule_paths,
+    );
+    sort_file_changes_by_path(&mut files);
+    Ok(files)
+}
+
+/// 変更ファイル一覧をパス名の昇順（大文字・小文字を区別しない比較を優先）でソートします。
+fn sort_file_changes_by_path(items: &mut [LogFileChange]) {
+    items.sort_by(|a, b| {
+        a.path
+            .to_ascii_lowercase()
+            .cmp(&b.path.to_ascii_lowercase())
+            .then_with(|| a.path.cmp(&b.path))
+    });
+}
+
+/// `git diff-tree --raw -z` 出力からモード `160000`（gitlink / サブモジュール）のパス集合を抽出します。
+pub fn parse_submodule_paths_from_raw_z(raw: &[u8]) -> HashSet<String> {
+    let mut set = HashSet::new();
+    let tokens: Vec<&[u8]> = raw.split(|&b| b == 0).filter(|t| !t.is_empty()).collect();
+    let mut i = 0;
+    while i < tokens.len() {
+        let meta = String::from_utf8_lossy(tokens[i]);
+        // 例: ":160000 160000 <old> <new> M"
+        let is_gitlink = meta.contains("160000");
+        let status_char = meta
+            .split_whitespace()
+            .last()
+            .and_then(|s| s.chars().next())
+            .unwrap_or(' ');
+        if status_char == 'R' || status_char == 'C' {
+            // リネーム・コピー時は old_path, new_path の 2 トークンを消費する
+            if i + 2 < tokens.len() {
+                if is_gitlink {
+                    set.insert(String::from_utf8_lossy(tokens[i + 2]).to_string());
+                }
+                i += 3;
+                continue;
+            }
+        } else if i + 1 < tokens.len() {
+            if is_gitlink {
+                set.insert(String::from_utf8_lossy(tokens[i + 1]).to_string());
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    set
+}
+
+/// `--name-status -z` と `--numstat -z` の出力を結合して `LogFileChange` のリストを構築します。
+pub fn parse_diff_tree_outputs(
+    name_status_raw: &[u8],
+    numstat_raw: &[u8],
+    submodule_paths: &HashSet<String>,
+) -> Vec<LogFileChange> {
+    let stats_map = parse_numstat_z(numstat_raw);
+    let tokens: Vec<&[u8]> = name_status_raw
+        .split(|&b| b == 0)
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    let mut changes = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let status_tok = String::from_utf8_lossy(tokens[i]).to_string();
+        let status_head = status_tok.chars().next().unwrap_or('M');
+
+        if status_head == 'R' || status_head == 'C' {
+            // `-z` 指定時、R/C エントリは `old_path` と `new_path` の 2 トークンが続くため両方消費する
+            if i + 2 < tokens.len() {
+                let old_path = String::from_utf8_lossy(tokens[i + 1]).to_string();
+                let new_path = String::from_utf8_lossy(tokens[i + 2]).to_string();
+                let (added, deleted, is_binary) =
+                    stats_map.get(&new_path).copied().unwrap_or((None, None, false));
+                let is_submodule = submodule_paths.contains(&new_path);
+                changes.push(LogFileChange {
+                    status: status_head.to_string(),
+                    path: new_path,
+                    old_path: Some(old_path),
+                    added,
+                    deleted,
+                    is_binary,
+                    is_submodule,
+                });
+                i += 3;
+                continue;
+            }
+        } else if i + 1 < tokens.len() {
+            let path = String::from_utf8_lossy(tokens[i + 1]).to_string();
+            let (added, deleted, is_binary) =
+                stats_map.get(&path).copied().unwrap_or((None, None, false));
+            let is_submodule = submodule_paths.contains(&path);
+            changes.push(LogFileChange {
+                status: status_head.to_string(),
+                path,
+                old_path: None,
+                added,
+                deleted,
+                is_binary,
+                is_submodule,
+            });
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+
+    changes
+}
+
+/// `--numstat -z` 出力をパースし、`path -> (added, deleted, is_binary)` のマップを返します。
+fn parse_numstat_z(numstat_raw: &[u8]) -> HashMap<String, (Option<usize>, Option<usize>, bool)> {
+    let mut map = HashMap::new();
+    let tokens: Vec<&[u8]> = numstat_raw
+        .split(|&b| b == 0)
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    let mut i = 0;
+    while i < tokens.len() {
+        let line = String::from_utf8_lossy(tokens[i]);
+        let mut parts = line.split('\t');
+        let added_str = parts.next().unwrap_or("");
+        let deleted_str = parts.next().unwrap_or("");
+        let rest_path = parts.next().unwrap_or("");
+
+        let is_binary = added_str == "-" || deleted_str == "-";
+        let added = if is_binary {
+            None
+        } else {
+            added_str.parse::<usize>().ok()
+        };
+        let deleted = if is_binary {
+            None
+        } else {
+            deleted_str.parse::<usize>().ok()
+        };
+
+        if rest_path.is_empty() {
+            // `-z` のリネーム/コピー時は `<added>\t<deleted>\t\0<old_path>\0<new_path>\0` となるため 2 トークン消費する
+            if i + 2 < tokens.len() {
+                let new_path = String::from_utf8_lossy(tokens[i + 2]).to_string();
+                map.insert(new_path, (added, deleted, is_binary));
+                i += 3;
+                continue;
+            }
+        } else {
+            map.insert(rest_path.to_string(), (added, deleted, is_binary));
+        }
+        i += 1;
+    }
+
+    map
+}
+
+/// `--cc` の `--name-status -z` と `--numstat -z` の出力を結合して `LogFileChange` のリストを構築します。
+pub fn parse_cc_diff_tree_outputs(
+    name_status_raw: &[u8],
+    numstat_raw: &[u8],
+    submodule_paths: &HashSet<String>,
+) -> Vec<LogFileChange> {
+    let stats_map = parse_numstat_z(numstat_raw);
+    let tokens: Vec<&[u8]> = name_status_raw
+        .split(|&b| b == 0)
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    let mut changes = Vec::new();
+    let mut i = 0;
+    while i + 1 < tokens.len() {
+        let status = String::from_utf8_lossy(tokens[i]).to_string();
+        let path = String::from_utf8_lossy(tokens[i + 1]).to_string();
+        let (added, deleted, is_binary) = stats_map
+            .get(&path)
+            .copied()
+            .unwrap_or((None, None, false));
+        let is_submodule = submodule_paths.contains(&path);
+        changes.push(LogFileChange {
+            status,
+            path,
+            old_path: None,
+            added,
+            deleted,
+            is_binary,
+            is_submodule,
+        });
+        i += 2;
+    }
+
+    changes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_ref_badges() {
+        let badges = parse_ref_badges(
+            "HEAD -> main, origin/HEAD, origin/main, tag: v1.0.0, tag: v1.0.1, dev",
+        );
+        assert_eq!(
+            badges,
+            vec![
+                RefBadge::Remote("origin/main".to_string()),
+                RefBadge::Tag("v1.0.0".to_string()),
+                RefBadge::Tag("v1.0.1".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_parse_commit_log_output_multiline_and_merge() {
+        let rec1 = b"1111111111111111111111111111111111111111\x1f0000000000000000000000000000000000000000 2222222222222222222222222222222222222222\x1fHEAD -> main, origin/main, tag: v2.0\x1fMerge branch 'feat'\x1fline1\nline2\n\x1fAlice\x1falice@example.com\x1f2026/11/29 12:00:00\0";
+        let entries = parse_commit_log_output(rec1);
+        assert_eq!(entries.len(), 1);
+        let e = &entries[0];
+        assert_eq!(e.full_hash, "1111111111111111111111111111111111111111");
+        assert_eq!(e.short_hash, "1111111");
+        assert!(e.is_merge());
+        assert_eq!(e.parents.len(), 2);
+        assert_eq!(e.body, "line1\nline2");
+        assert_eq!(
+            e.refs,
+            vec![
+                RefBadge::Remote("origin/main".to_string()),
+                RefBadge::Tag("v2.0".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_parse_cc_diff_tree_outputs() {
+        let name_status = b"MM\0src/main.rs\0AM\0src/new.rs\0MM\0assets/icon.png\0";
+        let numstat = b"5\t2\tsrc/main.rs\x0010\t0\tsrc/new.rs\0-\t-\tassets/icon.png\0";
+        let mut submodules = HashSet::new();
+        submodules.insert("src/new.rs".to_string());
+
+        let changes = parse_cc_diff_tree_outputs(name_status, numstat, &submodules);
+        assert_eq!(changes.len(), 3);
+
+        assert_eq!(changes[0].status, "MM");
+        assert_eq!(changes[0].path, "src/main.rs");
+        assert_eq!(changes[0].added, Some(5));
+        assert_eq!(changes[0].deleted, Some(2));
+        assert!(!changes[0].is_binary);
+        assert!(!changes[0].is_submodule);
+
+        assert_eq!(changes[1].status, "AM");
+        assert_eq!(changes[1].path, "src/new.rs");
+        assert_eq!(changes[1].added, Some(10));
+        assert_eq!(changes[1].deleted, Some(0));
+        assert!(!changes[1].is_binary);
+        assert!(changes[1].is_submodule);
+
+        assert_eq!(changes[2].status, "MM");
+        assert_eq!(changes[2].path, "assets/icon.png");
+        assert_eq!(changes[2].added, None);
+        assert_eq!(changes[2].deleted, None);
+        assert!(changes[2].is_binary);
+        assert!(!changes[2].is_submodule);
+    }
+
+    #[test]
+    fn test_parse_diff_tree_outputs_rename_and_binary() {
+        let ns = b"R100\0old/file.rs\0new/file.rs\0M\0assets/logo.png\0";
+        let num = b"10\t2\t\0old/file.rs\0new/file.rs\0-\t-\tassets/logo.png\0";
+        let subs = HashSet::new();
+
+        let changes = parse_diff_tree_outputs(ns, num, &subs);
+        assert_eq!(changes.len(), 2);
+
+        assert_eq!(changes[0].status, "R");
+        assert_eq!(changes[0].old_path.as_deref(), Some("old/file.rs"));
+        assert_eq!(changes[0].path, "new/file.rs");
+        assert_eq!(changes[0].added, Some(10));
+        assert_eq!(changes[0].deleted, Some(2));
+        assert!(!changes[0].is_binary);
+
+        assert_eq!(changes[1].status, "M");
+        assert_eq!(changes[1].path, "assets/logo.png");
+        assert_eq!(changes[1].added, None);
+        assert_eq!(changes[1].deleted, None);
+        assert!(changes[1].is_binary);
+    }
+
+    fn make_dummy_commit(full_hash: &str) -> CommitEntry {
+        CommitEntry {
+            full_hash: full_hash.to_string(),
+            short_hash: to_short_hash(full_hash),
+            parents: Vec::new(),
+            refs: Vec::new(),
+            subject: String::new(),
+            body: String::new(),
+            author_name: String::new(),
+            author_email: String::new(),
+            date: String::new(),
+        }
+    }
+
+    #[test]
+    fn test_combine_surrounding_commits_returns_center_idx() {
+        let newer = vec![
+            make_dummy_commit("aaaaaaa111111111111111111111111111111111"),
+            make_dummy_commit("bbbbbbb222222222222222222222222222222222"),
+        ];
+        let center_hash = "ccccccc333333333333333333333333333333333";
+        let older = vec![
+            make_dummy_commit(center_hash),
+            make_dummy_commit("ddddddd444444444444444444444444444444444"),
+        ];
+
+        let (combined, center_idx) = combine_surrounding_commits(newer, older, center_hash);
+        assert_eq!(combined.len(), 4);
+        assert_eq!(center_idx, Some(2));
+        assert_eq!(combined[2].full_hash, center_hash);
+    }
+
+    #[test]
+    fn test_combine_surrounding_commits_missing_center_returns_none() {
+        let newer = vec![make_dummy_commit("aaaaaaa111111111111111111111111111111111")];
+        let older = vec![make_dummy_commit("ddddddd444444444444444444444444444444444")];
+
+        let (combined, center_idx) = combine_surrounding_commits(
+            newer,
+            older,
+            "ccccccc333333333333333333333333333333333",
+        );
+        assert_eq!(combined.len(), 2);
+        assert_eq!(center_idx, None);
+    }
+
+    #[test]
+    fn test_log_file_change_is_deleted() {
+        let make = |status: &str| LogFileChange {
+            status: status.to_string(),
+            path: "a.txt".to_string(),
+            old_path: None,
+            added: None,
+            deleted: None,
+            is_binary: false,
+            is_submodule: false,
+        };
+        assert!(make("D").is_deleted());
+        assert!(make("DD").is_deleted());
+        assert!(!make("M").is_deleted());
+        assert!(!make("MD").is_deleted());
+        assert!(!make("").is_deleted());
+    }
+
+    #[test]
+    fn test_fetch_commit_file_changes_merge_commit() {
+        use std::process::Command;
+
+        let unique = format!(
+            "crustgit_test_merge_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let repo_dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(&repo_dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.name", "Test User"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+
+        std::fs::write(repo_dir.join("base.txt"), "base\n").unwrap();
+        run_git(&["add", "base.txt"]);
+        run_git(&["commit", "-m", "initial"]);
+
+        run_git(&["checkout", "-b", "feat"]);
+        std::fs::write(repo_dir.join("feat_a.txt"), "a1\na2\n").unwrap();
+        std::fs::write(repo_dir.join("feat_b.txt"), "b1\n").unwrap();
+        run_git(&["add", "feat_a.txt", "feat_b.txt"]);
+        run_git(&["commit", "-m", "feat commit"]);
+
+        run_git(&["checkout", "main"]);
+        run_git(&["merge", "--no-ff", "feat", "-m", "Merge feat"]);
+        let merge_hash = run_git(&["rev-parse", "HEAD"]);
+
+        let changes = fetch_commit_file_changes(&repo_dir, &[merge_hash]).unwrap();
+        let _ = std::fs::remove_dir_all(&repo_dir);
+
+        assert_eq!(changes.len(), 2);
+        let paths: Vec<&str> = changes.iter().map(|c| c.path.as_str()).collect();
+        assert!(paths.contains(&"feat_a.txt"));
+        assert!(paths.contains(&"feat_b.txt"));
+        assert_eq!(changes[0].status, "A");
+    }
+
+    #[test]
+    fn test_fetch_commit_file_changes_conflict_resolved_merge_no_duplicates() {
+        use std::process::Command;
+
+        let unique = format!(
+            "crustgit_test_merge_conflict_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let repo_dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(&repo_dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.name", "Test User"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+
+        std::fs::write(repo_dir.join("shared.txt"), "base\n").unwrap();
+        run_git(&["add", "shared.txt"]);
+        run_git(&["commit", "-m", "initial"]);
+
+        run_git(&["checkout", "-b", "feat"]);
+        std::fs::write(repo_dir.join("shared.txt"), "feat\n").unwrap();
+        run_git(&["add", "shared.txt"]);
+        run_git(&["commit", "-m", "feat edit"]);
+
+        run_git(&["checkout", "main"]);
+        std::fs::write(repo_dir.join("shared.txt"), "main\n").unwrap();
+        run_git(&["add", "shared.txt"]);
+        run_git(&["commit", "-m", "main edit"]);
+
+        // コンフリクトを発生させて手動解消してコミットする
+        let merge_out = Command::new("git")
+            .current_dir(&repo_dir)
+            .args(["merge", "--no-ff", "feat"])
+            .output()
+            .unwrap();
+        assert!(!merge_out.status.success());
+
+        std::fs::write(repo_dir.join("shared.txt"), "resolved\n").unwrap();
+        run_git(&["add", "shared.txt"]);
+        run_git(&["commit", "-m", "Merge feat with conflict resolution"]);
+        let merge_hash = run_git(&["rev-parse", "HEAD"]);
+
+        let changes = fetch_commit_file_changes(&repo_dir, &[merge_hash]).unwrap();
+        let _ = std::fs::remove_dir_all(&repo_dir);
+
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].path, "shared.txt");
+        assert_eq!(changes[0].status, "M");
+    }
+
+    #[test]
+    fn test_fetch_first_parent_hashes() {
+        use std::process::Command;
+
+        let unique = format!(
+            "crustgit_test_first_parent_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let repo_dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(&repo_dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.name", "Test User"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+
+        std::fs::write(repo_dir.join("a.txt"), "1\n").unwrap();
+        run_git(&["add", "a.txt"]);
+        run_git(&["commit", "-m", "c1"]);
+        let c1 = run_git(&["rev-parse", "HEAD"]);
+
+        run_git(&["checkout", "-b", "feat"]);
+        std::fs::write(repo_dir.join("b.txt"), "2\n").unwrap();
+        run_git(&["add", "b.txt"]);
+        run_git(&["commit", "-m", "feat1"]);
+        let f1 = run_git(&["rev-parse", "HEAD"]);
+
+        run_git(&["checkout", "main"]);
+        run_git(&["merge", "--no-ff", "feat", "-m", "merge feat"]);
+        let m1 = run_git(&["rev-parse", "HEAD"]);
+
+        let fp = fetch_first_parent_hashes(&repo_dir, "main", None);
+        let fp_limited = fetch_first_parent_hashes(&repo_dir, "main", Some(1));
+        let _ = std::fs::remove_dir_all(&repo_dir);
+
+        assert!(fp.contains(&m1));
+        assert!(fp.contains(&c1));
+        assert!(!fp.contains(&f1));
+
+        assert!(fp_limited.contains(&m1));
+        assert!(!fp_limited.contains(&c1));
+        assert!(!fp_limited.contains(&f1));
+    }
+}

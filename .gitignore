@@ -1,0 +1,22 @@
+# Build outputs
+/target
+
+# Cargo lockfile (uncomment if library, keep for binary if desired, but standard is to ignore or track. For local git tools tracking is fine, but standard rust gitignore ignores target)
+# Cargo.lock
+
+# Editor & OS specific files
+**/*.rs.bk
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+*.tar
+*.gz
+*.zip
+*.rar
+
+# Added by cargo
+#
+# already existing elements were commented out
+
+#/target

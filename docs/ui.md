@@ -1,0 +1,831 @@
+# CrustGit UI画面レイアウト仕様書 (Wireframes - Rust + Iced / NerdFont 版)
+
+## 0. 共通レイアウト・ウィンドウサイズ・スクロール規定
+
+### 0.1. 基本サイズ規定 (初期サイズ / 最小サイズ) およびウィンドウタイトル表記規定
+
+すべての専用 UI は各画面規定の初期サイズおよび `iced::window::Position::Centered`（プライマリモニター中央配置）で起動する。各画面セクションに個別指定がある場合はそちらを優先する。
+
+- **ウィンドウタイトル表記統一ルール**:
+  - **専用 UI・コンソール付き実行画面（トップレベルウィンドウ）**: `CrustGit - <画面名>` 形式に統一する（対象パス付記時は `CrustGit - Diff (<path>)` / `CrustGit - Merge (<path>)` / `CrustGit - Submodule Diff (<path>)`）。
+  - **小モーダル・確認ダイアログ・認証ダイアログ**: 簡潔な `<ダイアログ名>` のみとする（`CrustGit - ` プレフィックスなし）。
+  - **ハッシュ付記**: `(<short_hash>)` 形式に統一する（例: `Create Tag (e4f5g6h)`, `Edit Message (e4f5g6h)`）。
+
+| 画面種別 | 対象画面 | 初期サイズ (px) | 最小サイズ (px) |
+|---|---|---|---|
+| メイン作業画面 | Changes / Branch & Tag | `900 x 650` | `640 x 450` |
+| 履歴画面 | Logs | `1000 x 720` | `800 x 500` |
+| 内蔵ビューア | Built-in Diff / Built-in Merge | `900 x 720` | `640 x 480` |
+| コンソール付き実行画面 | Clone / Push / Pull / Merge / Cleanup | `720 x 520` | `500 x 360` |
+| 専用ダイアログ（標準） | — | `560 x 400` | `420 x 260` |
+| 専用ダイアログ（個別） | Submodules | `760 x 460` | `560 x 360` |
+| 専用ダイアログ（個別） | Sparse Checkout | `760 x 560` | `560 x 400` |
+| 専用ダイアログ（個別） | Stash Manager | `780 x 520` | `520 x 360` |
+| 専用ダイアログ（個別） | Edit Message | `520 x 300` | `400 x 240` |
+| 専用ダイアログ（個別） | Settings | `500 x 300` | 固定 |
+| 専用ダイアログ（個別） | Rename（独立ウィンドウ） | `480 x 180` | `380 x 180` |
+| 専用ダイアログ（個別） | Submodule Diff | `560 x 320` | `460 x 280` |
+| 専用ダイアログ（個別） | About | `460 x 240` | 固定 |
+| 認証・単一行入力・確認モーダル | Askpass / Create Tag / Create New Branch / Create Stash / Rename / Delete / Date Range | `440 x 140` 〜 `440 x 220` | 固定または横幅のみ可変 |
+| 複数選択ダイアログ | Delete Tag 選択 | `400 x 220` | 固定 |
+| エラーダイアログ | Operation Failed | `480 x 220` | `400 x 180` |
+
+### 0.2. 3 層パネル固定とスクロール領域の統一ルール (`iced::widget::column!`)
+
+ヘッダー情報や確定ボタンがスクロールに巻き込まれるのを防ぐため、全画面を `column!` による以下の 3 層構造で構築する（ポップアップメニューやモーダルを重ねる場合は外側を `stack!` でラップする）。
+
+1. **上部固定 (`header_container`: `Length::Shrink`)**: ブランチ情報・ステータスバッジ・検索バー・Refresh ボタン等（スクロール不可）。
+2. **中央可変 (`central_scrollable`: `Length::Fill`)**: 残余全領域を使用し、内部のリストやログ領域のみを `scrollable`（大量行は仮想スクロール `VirtualList`）でスクロールさせる。
+3. **下部固定 (`footer_container`: `Length::Shrink`)**:
+   - 全画面および小ダイアログの確定・閉じるボタン群を `row![horizontal_space(), ...]` により**右詰め**で配置する。
+   - ボタンラベルは汎用的な `[OK]` を避け、目的が明確な名称（`[Rename]` / `[Create]` / `[Save]` / `[Delete]` / `[Stash]` / `[Overwrite]` / `[Authenticate]` / `[Close]` 等）を使用する。
+   - キャンセルを伴う場合は右詰めで `[Action] [Cancel]` の順に揃える。
+   - 確認ダイアログや小モーダルは画面内オーバーレイモーダル（`stack!`）として親ウィンドウ中央に表示する（`Stash Manager` のみ別プロセス独立ウィンドウとして起動）。
+
+### 0.3. リストの複数選択・全幅行・右クリック操作の統一ルール
+
+対象: Changes 画面の各ファイルリスト、Branch / Tag 画面の参照リスト、Logs 画面のコミット一覧・変更ファイル一覧、Stash Manager の一覧。
+
+- **行全体幅 (Full-Width) 描画**:
+  - 各行は `container(...).width(Length::Fill).height(22.0)` を `mouse_area` でラップし、選択状態・ホバー状態に応じた `container::Style` 背景ハイライトを描画する。
+  - Iced の `text` ウィジェットは標準で非選択であるため、I ビームカーソル化や右クリック阻害は発生しない。
+- **リネーム表記統一**: `path_dst [← path_src]` 形式で移動先パスを主役にして表示する。
+- **クリック操作 (`mouse_area` + `keyboard::Modifiers`)**:
+  - **左クリック**: 単一選択（既存選択を解除）。リスト外の余白 `mouse_area` クリック時は選択解除。
+  - **Ctrl + 左クリック**: クリック行の選択状態をトグル。
+  - **Shift + 左クリック**: アンカー行（直前クリック行）からクリック行まで連続範囲選択。
+  - **右クリック (`on_right_press`)**: 未選択行は単一選択へ切替後にコンテキストメニュー座標をセット、選択済み行は複数選択を維持してコンテキストメニューを表示。
+- **右クリックメニューオーバーレイ (`stack!`)**: 画面最前面のオーバーレイ層にクリック座標配置のフローティングメニュー `container` を描画し、固定幅アイコン枠（`22.0px`）＋固定インデント（`+26.0px`）でラベル開始位置を揃える。
+
+### 0.4. UI 表示言語・入力制限・警告バッジの統一規定
+
+- **表示言語**:
+  - DLL（エクスプローラー右クリックメニュー）は英語固定とする。
+  - EXE 側の多言語対象文言（警告・確認ダイアログ・補足説明文・一部ボタン／ラベル等）は `Settings` の `Language`（`日本語` / `English`、初回は OS 言語自動判定）および `i18n.rs` に応じて切り替える（第 9 章参照）。
+- **ASCII 専用入力欄**:
+  - 対象: ブランチ名（Create New Branch / Rename Branch / Stash からの Create branch / Changes の New Branch）、タグ名（Create Tag）、リモート名、リポジトリ URL、Clone Depth。
+  - 制御: `text_input` の `on_input` ハンドラで全角文字・空白・Git Ref 禁止文字（`~ ^ : ? * [ \`）を即時除去する共通ヘルパーを使用する。
+  - 例外（日本語許可）: ファイル／フォルダの `Rename...`、コミットメッセージ、Stash メッセージ、検索フィルター。
+- **日本語 IME 入力ガード**: `iced`（`cosmic-text` + `winit`）のネイティブ IME プリエディット処理を使用し、変換確定の `Enter` による誤送信・フォーカス喪失を防ぐ。
+- **ワーニングバッジ配色統一**: 淡い文字色のみの表示を廃止し、`container::Style` による「背景色塗りつぶし＋白文字 (`Color::WHITE`)＋角丸 `4.0px`（`border::rounded(4.0)`）」で統一する。
+
+| 警告種別 | 背景 RGB (`Color::from_rgb8`) | 文字色 | 角丸 |
+|---|---|---|---|
+| 注意・状態警告（アンバー系） | `Color::from_rgb8(150, 75, 0)` | `Color::WHITE` | `4.0px` |
+| エラー・破壊的警告・競合（クリムゾン系） | `Color::from_rgb8(150, 40, 40)` | `Color::WHITE` | `4.0px` |
+
+### 0.5. コンテキストメニューのアイコン・インデント統一規定 (Codicons マッピング)
+
+共通ヘルパー（`icon_menu_button`）で左端に `22.0px` の固定アイコン枠（`container(text(icon).font(ICON_FONT)).width(22.0).center_x(22.0)`）を確保し、`4.0px` のスペーシング（`+26.0px` 位置）からラベルを左寄せ描画する。
+アイコンは埋め込み済みの **Microsoft Codicons（`codicon.ttf`）** を使用する（`crustgit-common::icons` に集約）。
+
+| Codicons 名 | Unicode (`char`) | 対応操作 | 適用画面 |
+|---|---|---|---|
+| `git-compare` | `\u{eafd}` | Diff（差分表示） | 全画面共通 |
+| `git-merge` | `\u{eafe}` | Merge（マージ・統合） | 全画面共通 |
+| `layers` | `\u{ebd2}` | Log（履歴表示） | 全画面共通 |
+| `add` | `\u{ea60}` | Stage（ステージング） | Changes |
+| `remove` | `\u{eb3b}` | Unstage（ステージ解除） | Changes |
+| `git-branch-changes` | `\u{ec6c}` | Changes（変更一覧） | DLL コンテキストメニュー / Changes |
+| `repo-clone` | `\u{eb3e}` | Clone（クローン） | Console / DLL |
+| `repo` | `\u{ea62}` | Init（リポジトリ初期化） | Console / DLL |
+| `clear-all` | `\u{eabf}` | Cleanup（クリーンアップ） | Console / DLL |
+| `git-stash` | `\u{ec26}` | Stash（退避・Stash 管理） | Stash 等 |
+| `git-stash-apply` | `\u{ec27}` | Stash Apply（適用） | Stash 等 |
+| `git-stash-pop` | `\u{ec28}` | Stash Pop（適用して削除） | Stash 等 |
+| `repo-fetch` | `\u{ec1d}` | Fetch（リモート取得） | 全画面共通 |
+| `repo-pull` | `\u{eb40}` | Pull / Fast-forward pull（取得＋統合） | 全画面共通 |
+| `repo-push` | `\u{eb41}` | Push / Push to remote（リモート送信） | 全画面共通 |
+| `discard` | `\u{eae2}` | Revert（変更取消・打ち消しコミット） | 全画面共通 |
+| `trash` | `\u{ea81}` | Delete / Drop（削除・破棄系） | 全画面共通 |
+| `git-branch` | `\u{ec6f}` | Create new branch / Branch（ブランチ操作系） | 全画面共通 |
+| `arrow-swap` | `\u{ebcb}` | Switch（ブランチ・Ref 切替系） | 全画面共通 |
+| `pass` | `\u{eba4}` | Resolve Current（確定系） | Changes |
+| `arrow-circle-left` / `arrow-circle-right` | `\u{ebfd}` / `\u{ebfe}` | Resolve Ours / Resolve Theirs（方向指定の競合解決） | Changes |
+| `edit` | `\u{ea73}` | Rename / Edit Message（名称・文面編集系） | Changes / Branch & Tag / Logs |
+| `tag` | `\u{ea66}` | Create Tag / Delete Tag（タグ操作系） | Logs / Branch & Tag |
+| `git-commit` | `\u{eafc}` | Cherry-pick | Logs 固有操作 |
+| `debug-restart` | `\u{ead2}` | Reset | Logs 固有操作 |
+| `copy` | `\u{ebcc}` | Copy | Changes / Logs |
+| `share` | `\u{ec25}` | Export | Logs 固有操作 |
+| `folder-opened` | `\u{eaf7}` | Open / Open in Explorer | Changes / Logs |
+| `search-sparkle` | `\u{ec50}` | Blame | DLL コンテキストメニュー |
+| `warning` | `\u{ea6c}` | Warning / Conflict バッジ | 全画面共通 |
+| `cloud` | `\u{ebaa}` | Remote 追跡・リモート参照バッジ | 全画面共通 |
+| `location` | `\u{eb1a}` | Local HEAD 先端バッジ | Logs |
+| `refresh` | `\u{eb37}` | Refresh ボタン | 全画面共通 |
+| `history` | `\u{ea82}` | Message History ボタン | Changes |
+| `checklist` | `\u{eab3}` | Sparse Checkout | Shell / Sparse Checkout |
+| `type-hierarchy-sub` | `\u{ebba}` | Submodules | Shell / Submodules |
+| `settings-gear` | `\u{eb51}` | Settings（設定） | Shell / Settings |
+| `info` | `\u{ea74}` | Info ツールチップ・About | 全画面共通 |
+| `circle-large-filled` | `\u{ebb4}` | 本流通常コミット | Logs |
+| `circle-large` | `\u{ebb5}` | 本流マージコミット | Logs |
+| `circle-filled` | `\u{ea71}` | 本線外通常コミット | Logs |
+| `circle` | `\u{eabc}` | 本線外マージコミット | Logs |
+
+### 0.6. UI・フォントサイズ・スペーシング基本設計
+
+プロジェクト全体で一貫した視認性・操作性を保つため、フォントサイズおよび余白・コントロール寸法を以下の基準に統一する。
+
+- **フォントサイズ階層 (`px`)**:
+  - **大見出し (`20.0`)**: About 画面のアプリ名等。
+  - **画面ヘッダータイトル (`15.0` 〜 `16.0`)**: `console.rs` 等の画面種別タイトル（アイコン＋タイトル）。
+  - **セクション見出し (`13.0` Bold)**: `Unmerged` / `Staged Changes` / `Local Branches` 等。
+  - **標準 UI テキスト (`13.0`)**: ラベル、`text_input`、`text_editor`、チェックボックス (`text_size(13)`)、リスト行のファイル名、標準フッターボタン（`[Commit]`, `[Close]` 等）。
+  - **補助・コンパクト UI (`12.0`)**: ヘッダー内のコンパクトボタン（`[Stash...]`, `[Abort]`, `[Continue]`, `[Unlock]`）、バッジ内テキスト、ステータスコード、リネーム元パス・Submodule 補足。
+  - **極小記号 (`11.0`)**: 折りたたみトグル矢印（`▼` / `▶`）。
+- **余白・スペーシング・コントロール寸法**:
+  - **ウィンドウ／パネル外側余白**: 画面全体の外側を `padding(12)` で囲み、3 層パネル（ヘッダー・中央・フッター）間は `spacing(10)` で配置する（`console.rs` 準拠）。
+  - **要素間スペーシング**: ヘッダー内行間 `8.0` / フッター内行間 `6.0` / 横並び要素間 `6.0` 〜 `8.0` / アイコン＋テキスト間 `4.0`。
+  - **標準ボタンパディング**: `padding([5, 12])` 〜 `padding([6, 14])`（フッター確定・閉じるボタン等）。
+  - **コンパクトボタンパディング**: `padding([2, 6])` 〜 `padding([3, 8])`（ヘッダー行内アクションボタン等）。
+  - **リスト行高さ**: `22.0` (`ROW_HEIGHT`)（全画面の仮想スクロール・選択リスト共通）。
+  - **チェックボックス寸法**: `size(15)` + `text_size(13)`。
+  - **複数行メッセージ入力欄**: `height(96.0)`（`text_editor` 固定高さ）。
+- **メイン UI 共通ヘッダー1行目**（Changes / Logs / Branch & Tag / Stash / Console / Built-in Diff / Built-in Merge 等、小モーダル等の子画面は除外）:
+  - `[icon] <画面名> | <path>` の形式で配置し、区切り線（`horizontal_rule`）は引かず、余白（マージン / `spacing(8)`）で本体領域と区切る。
+  - アイコン・画面名は `16.0px`（アイコン色 `rgb(110, 180, 255)`）、区切り `|` と `<path>` は `14.0px`。
+
+
+### 0.7. テーマ・カラーパレット仕様 (`theme.rs`)
+
+外部クレートを使用せず、`theme.rs` にセマンティックカラートークン（`ColorKey`）と解決済みテーマ（`ResolvedTheme::{Dark, Light}`）を定義し、`color(theme, key) -> Color` でコンパイル時網羅チェック付きの色解決を行う。
+
+- **3 種テーマ設定 (`ThemePreference`)**:
+  - `System`（既定）: OS のアプリテーマ設定を自動判定する（Windows は `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` の `AppsUseLightTheme` を参照し、`0` = `Dark`、`1` = `Light`、取得失敗時は `Dark` フォールバック）。
+  - `Dark`: ダークテーマ固定。
+  - `Light`: ライトテーマ固定。
+- **代表カラートークン（Dark / Light 対照）**:
+
+| カテゴリ | `ColorKey` | Dark (`rgb8` / `rgba8`) | Light (`rgb8` / `rgba8`) |
+|---|---|---|---|
+| テキスト | `TextPrimary` / `TextSecondary` / `TextMuted` | `(234,237,242)` / `(188,193,204)` / `(158,164,176)` | `(26,30,38)` / `(70,77,90)` / `(94,102,114)` |
+| サーフェス | `SurfacePanelBg` / `SurfacePanelBorder` | `(28,31,37)` / `(65,68,76)` | `(245,247,250)` / `(208,214,224)` |
+| カード・メニュー | `SurfaceCardBg` / `MenuBg` / `MenuHoverBg` | `(36,40,48)` / `(36,40,48)` / `(48,78,120)` | `(255,255,255)` / `(255,255,255)` / `(218,233,252)` |
+| 選択・タブ | `RowSelectedBg` / `TabActiveBg` / `TabInactiveBg` | `(34,58,92)` / `(34,58,92)` / `(33,36,44)` | `(216,232,252)` / `(216,232,252)` / `(236,240,246)` |
+| ヘッダー | `HeaderIcon` / `BranchCurrent` | `(120,188,255)` / `(130,195,255)` | `(18,95,188)` / `(14,88,185)` |
+| バッジ背景 | `BadgeWarningBg` / `BadgeErrorBg` / `BadgeSuccessBg` | `(155,78,0)` / `(160,40,40)` / `(30,115,52)` | `(162,80,0)` / `(175,38,38)` / `(26,118,50)` |
+| Git 状態文字 | `GitModified` / `GitAdded` / `GitDeleted` | `(235,195,95)` / `(115,218,138)` / `(255,134,134)` | `(140,88,0)` / `(16,118,38)` / `(178,28,28)` |
+| Diff 行 | `DiffAddBg` / `DiffAddText` | `(42,165,72,0.25)` / `(162,244,182)` | `(220,246,226)` / `(10,92,28)` |
+| Diff 行 | `DiffDelBg` / `DiffDelText` | `(210,52,52,0.26)` / `(255,172,172)` | `(252,226,226)` / `(138,18,18)` |
+| Logs 同期背景 | `LogUnpushedBg` / `LogUnpulledBg` | `DiffAddBg` / `DiffDelBg` と共通 | `DiffAddBg` / `DiffDelBg` と共通 |
+| Console | `ConsoleBg` / `ConsoleDefaultText` | `(16,18,22)` / `(218,222,228)` | `(16,18,22)` / `(218,222,228)` |
+
+---
+
+## 1. コンソール付き実行画面 (純粋 GUI パイプ型)
+
+- **基本サイズ**: 初期 `720 x 520` px / 最小 `500 x 360` px
+- **配色**:
+  - コンソールログ領域は黒背景 `container::Style` を基調として描画する。
+  - `fatal:` / `error:` / `warning:` / `hint:` 等の行は ANSI カラー未付与時も自動で色付け（`rich_text!` の `Span`）を行う。
+- **フッター・ボタン制御**:
+  - `[Execute]` ボタンは設定フェーズのみ表示して 2 度押しを防止する。
+  - 結果要約（`CHECK` + `Success` / `WARNING` + `Completed with warnings` / `X` + `Failed`）は背景色付き＋白文字バッジで表示する。
+- **スクロール領域**: 上部設定フェーズと最下部ステータスフッターを固定し、中央ログ領域のみ `scrollable`（新着ログ追従オートスクロール `scrollable::snap_to` 付き）とする。
+
+### 1.1. Clone 実行画面 (設定フェーズ ＋ 実行・確認フェーズ)
+
+```
++-------------------------------------------------+
+| CrustGit - Clone                      [_][ ][X] |
++-------------------------------------------------+
+| [icon] Clone | <path>                           |
+| ----------------------------------------------- |
+| URL:    [ https://github.com/user/repo.git    ] |
+| ----------------------------------------------- |
+| [x] DirName: [ repo                           ] |
+| [ ] Depth:   [ 1      ]                         |
+| [ ] --recurse-submodules (サブモジュールもクローン) |
+| [ ] --sparse (必要なフォルダだけを取得 / Sparse checkout)|
+|-------------------------------------------------|
+| > git clone --progress https://... repo         |
+| Cloning into 'repo'...                          |
+| Receiving objects:  45% (450/1000)              |
+| (scrollable)                                    |
+|-------------------------------------------------|
+| [OK] Success [Configure Sparse] [Copy] [Close]  |
++-------------------------------------------------+
+```
+
+### 1.2. Push / Pull / Merge 実行画面 (ディスパッチ・対象固定時の例)
+
+※ `--exec` 指定時は設定エリアをスキップし、即座に実行ログ領域へ遷移する。
+
+```
++-------------------------------------------------+
+| CrustGit - Merge                      [_][ ][X] |
++-------------------------------------------------+
+| [icon] Merge | <path>                           |
+| ----------------------------------------------- |
+| Target Ref: [ feature/login          ] (Locked) |
+| ----------------------------------------------- |
+| [x] --ff-only (履歴を分岐させず直列に取り込む)  |
+| [ ] --no-commit (取り込み後、コミットせず確認する)|
+| [ ] --squash (相手の変更を1つにまとめて取り込む)  |
+|-------------------------------------------------|
+| > git merge --ff-only feature/login             |
+| Updating a1b2c3d..e4f5g6h                       |
+| Fast-forward                                    |
+|  src/auth.rs | 24 ++++++++++++++++++++++++      |
+|-------------------------------------------------|
+| [OK] Success            [Copy Log]       [Close] |
++-------------------------------------------------+
+```
+
+### 1.3. Cleanup 実行画面 (設定フェーズ)
+
+```
++-------------------------------------------------+
+| CrustGit - Cleanup                    [_][ ][X] |
++-------------------------------------------------+
+| [icon] Cleanup | <path>                         |
+| ----------------------------------------------------- |
+| [! 警告: 削除されたファイルは復元できません]    |
+| ----------------------------------------------- |
+| (o) 無視ファイルのみ削除 (git clean -fdX)       |
+| ( ) 未追跡ファイルをすべて削除 (git clean -fdx) |
+| ( ) 全削除 ＋ 変更を完全リセット (checkout HEAD & clean) |
+|-------------------------------------------------|
+| (実行ログ領域 - scrollable)                     |
+|-------------------------------------------------|
+| Ready                   [Copy Log]     [Execute] |
++-------------------------------------------------+
+```
+
+### 1.4. 初回 Push 実行画面 (リモート未登録時の設定フェーズ)
+
+```
++-------------------------------------------------+
+| CrustGit - Push                       [_][ ][X] |
++-------------------------------------------------+
+| [icon] Push | <path>                            |
+| ----------------------------------------------------- |
+| [! リモートリポジトリが登録されていません]      |
+| Remote Name: [ origin                         ] |
+| Remote URL:  [ https://github.com/u/repo.git  ] |
+| [ ] --tags (タグも含めてPushする)               |
+|-------------------------------------------------|
+| (実行ログ領域 - scrollable)                     |
+|-------------------------------------------------|
+| Ready                   [Copy Log]     [Execute] |
++-------------------------------------------------+
+```
+
+---
+
+## 2. Changes 画面 (変更一覧・競合解決)
+
+- **基本サイズ**: 初期 `900 x 650` px / 最小 `640 x 450` px
+- **スクロール領域**: 上部ヘッダーと下部アクション領域（メッセージ入力欄は固定高さコンテナ `96.0px` 内の `text_editor`＋確定ボタン群）を固定し、中央ファイルリスト領域全体を 1 つの仮想 `scrollable`（`VirtualList`）とする。
+- **ヘッダー構成**:
+  - どのサブフォルダから開いた場合も常にリポジトリ全体の変更を表示する（サブモジュールフォルダではサブモジュールルート）。
+  - 1行目: `[icon] Changes | <working_dir>`（アイコンは `nf-cod-git_branch_staged_changes`、読み込み中・処理中は右端に `Loading...`）。
+  - 2行目: `Branch:` ラベルは通常色のまま、現在ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調し、`GLOBE` アイコン、`[↑ N / ↓ M]`、Detached HEAD 時は `DETACHED HEAD` バッジを表示。右端に `[Stash...]` `[Stashes (N)]` `[↻]` を配置する。
+  - 3行目: 特殊ステータス検知時（`[! MERGING] [Abort] [Continue]`、`[Abort]` 押下時は誤操作防止のため確認モーダルを表示）および `index.lock` 残留検知時（`[! index.lock] [ロック解除]`）のみ表示し、通常時は行ごと非表示にする。
+  - 4行目: フィルタ入力欄（プレースホルダー `Filter files...` / `ファイルを絞り込み...`、`Filter:` ラベルなし、クリア用 `x` ボタン付き）と `[ ] Show ignored`（既定: OFF）。
+- **セクション見出し・リスト行**:
+  - `Unmerged` / `Staged Changes` / `Unstaged Changes` / `Ignored`（`Show ignored` ON 時のみ）は背景帯なしの `▼` / `▶` 折りたたみトグル＋ Bold 見出しで統一し、`Unmerged` 横のみクリムゾン背景＋白文字の `Conflict` バッジ（NerdFont `WARNING` アイコン付き）を添える。
+  - `Staged Changes` / `Unstaged Changes` 右端に枠なしフラットボタン（`[-]` / `[+]`）を配置する（`Ignored` には配置しない）。
+  - 全行 Full-Width 描画（余白クリックで選択解除）。ステータスコード列は固定幅（`26.0px`）で描画してパス開始位置を揃え、各リストはパス名昇順で自動ソートする。リネームは `  R   src/new.rs  [← src/old.rs]` 表記。
+  - Submodule 行は `[Submodule: a1b2c3d → e4f5g6h]` を添え、ダブルクリック／`Diff` 時はツール設定に関わらず `--internal-submodule-diff` を起動する。
+  - 全セクションを単一の仮想スクロール（`VirtualList`）で描画する。
+  - `Filter:` 入力中は `path` およびリネーム元パス（`orig_path`）を大文字・小文字非区別で部分一致照合し、見出しを `表示件数 / 全件数` 表記として一括 `[+]` / `[-]` ボタンを非活性化する（フィルタ変更・クリア時は選択状態をクリアする）。
+  - 変更 0 件時は「変更はありません」を表示し `[Commit]` / `[Commit & Push]` を無効化する（コミットメッセージ未入力時も同様に無効化）。内蔵ビューア（`BuiltIn`）選択時のみ、バイナリファイルの Diff / Merge 起動をスキップする（ダブルクリック時はバイナリ非対応ダイアログを表示。外部ツール選択時はそのまま外部ツールへ渡す）。
+- **デフォルトメッセージ自動読込・ディスパッチ**:
+  - 特殊ステータス時は `<git_dir>/MERGE_MSG`（Rebase 時は `rebase-merge/message` / `rebase-apply/final-commit`）を読み込む。マージ中は 1 行目に ` into <current_branch>` を自動補完し、`# Conflicts:` ブロックは `#` を除去せず `#` 付きコメントアウト形式のまま保持する（Merge 以外の特殊状態にも共通適用）。
+  - 通常状態時は `.git/SQUASH_MSG` が存在すれば同様に読み込み、それも存在しない場合に限り `git config commit.template` のテンプレートファイルを読み込む（優先順位：`MERGE_MSG` 等 ＞ `SQUASH_MSG` ＞ `commit.template`）。
+  - `[Commit & Push]` はコミット完了後に `crustgit.exe push <working_dir> --exec` を自動起動する。
+  - `Commit Message:` 横の `[メッセージ履歴]`（英語: `[Message History]`）ボタンから直近 20 件のコミットメッセージ履歴モーダルを開き、選択して入力欄を上書きできる。
+
+```
+（通常時のヘッダー構成）
++-----------------------------------------------------------------+
+| CrustGit - Changes                                    [_][ ][X] |
++-----------------------------------------------------------------+
+| [icon] Changes | <working_dir>                                  |
+| Branch: main (GLOBE) [↑2 / ↓1]  [Stash...] [Stashes (2)] [↻] |
+| [ Filter files...          ] [x]  [ ] Show ignored              |
+
+（特殊ステータス・index.lock 検知時の全体構成）
++-----------------------------------------------------------------+
+| CrustGit - Changes                                    [_][ ][X] |
++-----------------------------------------------------------------+
+| [icon] Changes | <working_dir>                                  |
+| Branch: main (GLOBE) [↑2 / ↓1]  [Stash...] [Stashes (2)] [↻] |
+| Status: [! MERGING] [Abort] [Continue] [! index.lock] [Unlock]  |
+| [ Filter files...          ] [x]  [x] Show ignored              |
+| ▼ Unmerged (1)  [! Conflict]          (Central                 |
+|   UU  src/config.rs                    VirtualList)             |
+| ▼ Staged Changes (2)                                       [-] |
+|   M   src/main.rs                                               |
+|   R   src/utils_v2.rs  [← src/utils.rs]                        |
+| ▼ Unstaged Changes (3)                                     [+] |
+|   M   src/main.rs                                               |
+|   M   libs/core  [Submodule: a1b2c3d → e4f5g6h]                |
+|   ??  notes.txt                                                 |
+| ▶ Ignored (1)                                                  |
+|   !!  target/                                                   |
+| +-------------------------------------------------------------+ |
+| | (Commit Message... (ウォーターマーク))                      | |
+| | Merge branch 'feature/login' into main                      | |
+| |                                                             | |
+| | # Conflicts:                                                | |
+| | #   src/config.rs                                           | |
+| +-------------------------------------------------------------+ |
+| [Message History] | [ ] Amend  [ ] New Branch: [   ]   [Commit] [Commit & Push] |
++-----------------------------------------------------------------+
+```
+
+---
+
+## 3. Logs 画面 (履歴・検索機能)
+
+- **基本サイズ**: 初期 `1000 x 720` px / 最小 `800 x 500` px
+- **3 ペイン構成とサイズ調整**:
+  - 上部検索コントロールを固定し、中央に ①コミット一覧（初期 `260px`）、②詳細プレビュー（初期 `110px`）、③変更ファイル一覧（残余高さ `Length::Fill`）を配置する。
+  - 各ペインは独立した縦スクロール（`scrollable`）を持つ。
+  - ペイン境界にドラッグ可能な水平セパレータ（`mouse_area` + `Interaction::ResizingVertically`）を配置する。
+- **挙動仕様**:
+  - ヘッダーの `Branch:` ラベルは通常色のまま、現在ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調する（Detached HEAD 時は背景色＋白文字バッジ）。
+  - 通常時は `Status: Normal` を表示せず、特殊ステータス時のみ警告バッジを描画して変更操作（`Reset`, `Revert`, `Cherry-pick`, `Edit Message`, `復元`）を一括ロックする。
+  - ロード中は中央にローディング表示、0 件時は「該当するコミットが見つかりません」を表示する。
+  - 初期表示・条件リセット時は日付未指定（空欄＝期間制限なし）＋初期上限 `1000` 件（`-n 1000`）で取得する（取得結果の日付を `Date` 欄へ自動設定しない）。`Date:` 欄は ReadOnly 表示枠とし、右横の `[CAL]` ボタン（または枠クリック）で開く日付範囲選択ダイアログ（開始日・終了日を指定して `[Apply]`）からのみ設定可能とし、`[x]`（クリア）ボタン押下で日付絞り込みを解除する。
+  - コミット一覧テーブルの上部（ヘッダー行）に、取得済みコミットの範囲と件数（`yyyy/MM/dd HH:mm:ss ~ yyyy/MM/dd HH:mm:ss (N 件)`）を ReadOnly 表示し、取得件数が上限（`1000` 件単位）に達している場合のみ同サマリー行の右端に `[さらに読み込む (+1000件)]` ボタンを配置する（`[さらに読み込む (+1000件)]` 実行時は選択していたコミットとスクロール位置を維持し、検索・Target 等の条件変更時は上限を `1000` へリセット）。
+  - ヘッダーに基準フォルダ（`Folder: <anchor_path>`）を表示する。
+  - 4 カラム（`Date`（`yyyy/MM/dd HH:mm:ss`） / `Hash` / `Author` / `Message`）すべてヘッダードラッグで幅調整可能。
+  - `origin/HEAD` は除外。対象ブランチ固有の追跡リモートを解決し双方を起点に取得する。
+  - `Hash` カラム: 未 Push＝薄い青、未 Pull / 分岐＝薄い赤でセル背景を塗り分け、短縮ハッシュ（等幅フォント、Windows は `Consolas`）の前に第 1 親本線（`git rev-list --first-parent`）か否か・マージコミットか否かに応じた 4 種のコミットタイプ記号（本流通常: `nf-md-circle`、本流マージ: `nf-md-record_circle_outline`、本線外通常: `nf-oct-dot`、本線外マージ: `nf-cod-circle_small`）を表示し、`[アイコン] ハッシュ [PIN / GLOBE / TAG]`（各最大 1 つ詰め、NerdFont Icons）の構成とする（ホバーで詳細表示）。全画面のハッシュ表示にも同様に等幅フォントを適用する。
+  - 詳細プレビューペイン: タグ名・リモート名を省略なしで列挙し、マージコミット単一選択時は `Merged Commits (N)` も列挙する。
+  - 右クリックから `Show surrounding commits`（前後 50 件）、マージ時に `Show merged commits`（マージ内子コミット一覧）、および親コミット移動（通常: `Move to Parent (<hash>)`、マージ: `Move to Mainline Parent (<hash>)` / `Move to Merged Parent (<hash>)`、一覧内に無ければ `Show surrounding commits` へフォールバック）を実行可能。特殊表示モード中は `Target`・`スコープ外も表示`・`Search`・`Date` の各検索条件コントロールを操作不可（ロック）とし、ヘッダー右上の `絞り込み解除`（英語: `Exit Focused View`）押下時は突入前に退避した検索条件・取得上限・選択コミット・スクロール位置を復元する（元のコミットが履歴から消えて見つからない場合のみ先頭選択・スクロール先頭へフォールバック）。
+  - 変更ファイル一覧: パス名の昇順（大文字・小文字を区別しない比較を優先）でソートして表示する。リネームは `name_dst [← name_src]`、バイナリは `Binary` 表記＋内蔵ビューア選択時のみ Diff 抑止（ダブルクリック時はバイナリ非対応の `Notice` ダイアログを表示。外部ツール選択時は起動可）。上部に `Filter:` パス名フィルタ入力欄（クリア用 `x` ボタン付き）を配置し、`path` およびリネーム元パス（`old_path`）に対する大文字・小文字を区別しない部分一致で絞り込む（変更時は選択クリア・スクロールリセット）。マージコミット単一選択時のみ上部に `[ ] マージ時の手動修正のみ表示`（既定: OFF、別コミット選択・複数選択切替時は自動 OFF リセット）を表示し、OFF 時は第 1 親（`^1`）との全変更ファイル、ON 時は `git diff-tree --cc` による手動修正・コンフリクト解消ファイルのみに絞り込む（0 件時は「マージ時の手動修正はありません（自動マージのみ）」を表示、Diff ビューア起動時は内蔵・外部ツールともに `git show --remerge-diff` により自動マージ結果 vs `<hash>` を表示）。
+
+```text
++------------------------------------------------------------------------+
+| CrustGit - Logs                                              [_][ ][X] |
++------------------------------------------------------------------------+
+| [icon] Logs | <path>                                                   |
+| Branch: main (GLOBE) [↑ 2]                                       [↻] |
+| Target: [ main v ]  [ ] スコープ外も表示                               |
+| Search: [ Message v ] [      ][x]  [ 2026-11-04 ~ 2026-11-18 ] [CAL][x]|
++------------------------------------------------------------------------+
+| 2026/11/15 10:20:30 ~ 2026/11/18 14:30:12 (4 件)       [さらに読み込む]|
+| Date                | Hash          | Author | Message                 |
+|---------------------+---------------+--------+-------------------------|
+| 2026/11/18 14:30:12 | ● e4f5g6h [P] | Taro   | feat: auth UI          |
+| 2026/11/18 12:15:00 | ○ c7d8e9f [G] | Taro   | Merge branch wip       |
+| 2026/11/17 09:15:40 | ● a1b2c3d [T] | Taro   | fix: lock bug          |
+| 2026/11/15 10:20:30 | ● 9f8e7d6     | Hanako | init project           |
++==================== (Drag Splitter) ===================================+
+| Hash: e4f5g6h7890abcdef1234567890abcdef1234 (2026/11/18 14:30:12)      |
+| Author: Taro Yamada <taro@example.com>                                 |
+| Tags: [TAG] v1.1.0                                                     |
+| feat: auth UI (Independent scrollable)                                 |
++==================== (Drag Splitter) ===================================+
+| Filter: [              ] [x] [ ] マージ時の手動修正のみ                |
+| St | File          | Directory  (Fill)     | Changes                   |
+|----+---------------+-----------------------+---------------------------|
+| M  | main.rs       | src/                  | +45 / -12                 |
+| A  | askpass.rs    | src/ui/               | +88 / -0                  |
++------------------------------------------------------------------------+
+```
+
+Select Date Range画面
+```text
++-------------------------------------------------+
+| Select Date Range                               |
+| From: [ yyyy/MM/dd ] [CAL] [x]                  |
+| To:   [ yyyy/MM/dd ] [CAL] [x]                  |
+|                                [Apply] [Cancel] |
++-------------------------------------------------+
+```
+
+---
+
+## 4. Branch / Tag 画面
+
+- **基本サイズ**: 初期 `900 x 650` px / 最小 `640 x 450` px
+- **タブ構成・スクロール領域**:
+  - 上部固定ヘッダー: `[icon] Branch / Tag | <path>`、検索バー（`Filter branches / tags...`、入力時のみクリアボタン `[x]` 表示）、`[Fetch]` ボタン、`[↻]`（Refresh）ボタン、状態バナー（特殊状態時・Detached HEAD 時のみ）、およびタブ切り替えバー（`Branches (N)` / `Tags (N)`、各件数はフィルタ後の表示件数に連動）を固定する。
+  - 中央可変領域: 1 つの仮想 `scrollable`（`VirtualList`、`ROW_HEIGHT = 22.0`）。該当 0 件時は `"No matching items."` を中央表示し、余白クリックで選択を解除する。
+    - **Branches タブ**: `Local Branches (N)` および `Remote Branches (N)` の折りたたみ可能なセクションヘッダー（`▼` / `▶`）＋リストを表示する。
+    - **Tags タブ**: `Tags` 一覧のみを仮想リストで表示する。
+  - 下部固定フッター: 独立ウィンドウのため `[Close]` ボタンは配置せず、ステータス表示（ロード中は `Loading...`、通常時は `Local: N / Remote: M` または `Tags: N`）のみを左寄せで配置する。
+- **参照情報・日時フォーマット**:
+  - 各行 Full-Width 描画（クリックで選択、右クリックでコンテキストメニュー表示、行内の個別アクションボタンは配置しない）。長い参照名は中央省略（`head...tail`）で表示する。
+  - 現在ブランチは `CHECK` アイコン＋青系強調色で表示する。右端に短縮ハッシュとコミット日時（`yyyy/MM/dd HH:mm:ss`）。
+  - Local Branch 追跡表示: 追跡中は `GLOBE` アイコン（ホバーで追跡先ツールチップ）および `[↑ N ↓ M]` バッジ（差分あり時のみ）、追跡先削除済みは `[remote deleted]` バッジ（アンバー系）、未追跡は非表示。
+  - Tag 行: リモートに存在しないローカル限定タグには `[local only]` バッジ（ニュートラル系）を表示する（`git ls-remote --tags` でバックグラウンド判定）。注釈付きタグはデリファレンス先（`*`）の対象コミットのハッシュ・日時を表示し、タグ名横の `INFO` アイコンホバー時のツールチップに注釈内容（Tagger・日時・メッセージ）を表示する。
+- **操作・状態ガード**:
+  - ダブルクリックによる `Switch` は行わず、右クリックメニューへ統一する。
+  - 通常時（非特殊状態・非 Detached HEAD）はステータス行を省略する。
+  - 特殊状態時（`MERGING` / `REBASING` / `CHERRY-PICKING` / `REVERTING`）は警告バッジ、`[Open Changes]`、ロック案内文言を表示し、右クリックメニュー上部にロック通知を表示して全項目を非活性化する（`[Fetch]` も非活性）。
+  - Detached HEAD 時は NerdFont `WARNING` アイコン付き `Detached HEAD (<short_hash>)` と `[Create branch here...]` を表示し、`Merge into ...` は非活性とする。
+- **大量データ対策・仮想スクロール**:
+  - 件数制限なしで全件を軽快にスクロール閲覧でき、検索入力時はブランチ名・タグ名を対象にメモリ上の全件からインクリメンタル検索する（フィルタ結果をキャッシュしてスクロール時の再計算を回避）。
+
+```
++------------------------------------------------------------+
+| CrustGit - Branch / Tag                          [_][ ][X] |
++------------------------------------------------------------+
+| [icon] Branch / Tag | <path>                               |
+| [Filter branches / tags...        ] [x] [Fetch] [↻]        |
+| (※特殊状態時のみ: [! MERGING] [Open Changes] 操作ロック)   |
+| (※Detached時のみ: [! Detached HEAD (e4f5g6h)] [Create branch here...]) |
+| [ Branches (131) ]  [ Tags (340) ]                         |
++------------------------------------------------------------+
+| ▼ Local Branches (3)                                       |
+|   [CHECK] main [G] [↑ 2 ↓ 1]  e4f5g6h 2026/11/18 14:30:12  |
+|     feature/login [G]         a1b2c3d 2026/11/17 09:15:40  |
+|     feature/wip               9f8e7d6 2026/11/16 18:05:03  |
+| ▼ Remote Branches (128)                                    |
+|   [G] origin/main             c0ffee1 2026/11/16 12:00:00  |
+|   [G] origin/develop          bada552 2026/11/15 10:20:30  |
++------------------------------------------------------------+
+| Local: 3 / Remote: 128                                     |
++------------------------------------------------------------+
+```
+
+- **右クリックメニュー**:
+  - **Local Branch**: `Switch` / `Create new branch...` / `Pull...`（現在ブランチかつ追跡あり時のみ） / `Fast-forward pull`（非現在・追跡あり・`ahead == 0 && behind >= 1` 時のみ） / `Push...`（現在ブランチ時のみ） / `Merge into '<current>'` / `Log`（`--target <branch>` で Logs 画面を起動） / `Copy Name`（特殊状態ロック中も有効） / `Rename`（`main`・`master` 以外かつ未追跡時のみ） / `Delete`（非現在ブランチ時のみ、未マージ時は 2 段階強制削除確認）
+  - **Remote Branch**: `Switch (Create local track)` / `Create local branch`（切替なし、同名・同追跡のローカル未存在時のみ） / `Create new branch...` / `Merge into '<current>'` / `Log`（`--target <remote>/<branch>` で Logs 画面を起動） / `Copy Name`（特殊状態ロック中も有効） / `Delete`（`*/HEAD`・`*/main`・`*/master`・`init.defaultBranch`・`refs/remotes/*/HEAD` の指す保護ブランチは非活性）
+  - **Tag**: `Create new branch...` / `Switch (Detached HEAD)` / `Push to remote`（未プッシュタグ時のみ活性） / `Copy Name`（特殊状態ロック中も有効） / `Delete`（リモート存在かつプッシュ済み時は確認ダイアログに「リモートからも削除する」チェック付き）
+
+---
+
+## 5. Settings / About / 認証ダイアログ
+
+### 5.1. Settings 画面
+
+- **基本サイズ**: 初期 `500 x 300` px
+- **挙動仕様**: 言語設定（初回は OS 言語自動判定）、テーマ設定（`System` / `Dark` / `Light`、既定 `System`）、および Diff / Merge ツール設定（VS Code / WinMerge は自動検出し、未検出時は `radio` ウィジェット無効化）を保存する。
+
+```
++-------------------------------------------------------+
+| CrustGit - Settings                         [_][ ][X] |
++-------------------------------------------------------+
+| [icon] Settings                                       |
+| ----------------------------------------------------- |
+| Language:  (o) 日本語   ( ) English                   |
+| Theme:     (o) System   ( ) Dark      ( ) Light       |
+| ----------------------------------------------------- |
+| Diff / Merge Tool:                                    |
+| (o) Built-in (内蔵簡易ビューア)                       |
+| ( ) VS Code   [Detected: C:\Users\...\Code.exe]       |
+| ( ) WinMerge  [Not Detected]                          |
+|                                                       |
+|                                        [Save] [Cancel]|
++-------------------------------------------------------+
+```
+
+### 5.2. About 画面
+
+- **基本サイズ**: 初期 `460 x 240` px
+- **挙動仕様**: 画面左上にアプリアイコン（`64 x 64` px）を表示する。
+
+```
++-------------------------------------------------------+
+| CrustGit - About                            [_][ ][X] |
++-------------------------------------------------------+
+| +-+ CrustGit v0.10.0                                  |
+| +-+ Lightweight Windows Shell Extension Git Wrapper   |
+|                                                       |
+| System Git: git version 2.47.0.windows.1              |
+|                                                       |
+|                           [Open Log Folder]   [Close] |
++-------------------------------------------------------+
+```
+
+### 5.3. Askpass 認証ダイアログ (`CRUSTGIT_ASKPASS=1`)
+
+- **基本サイズ**: 初期 `440 x 160` px（サイズ固定、`text_input::secure(true)`）
+
+```
++---------------------------------------------+
+| Authentication Required                 [X] |
++---------------------------------------------+
+| Password for 'https://user@example.com':    |
+| [ *************************************** ] |
+|                                             |
+|                     [Authenticate] [Cancel] |
++---------------------------------------------+
+```
+
+---
+
+## 6. 共通サブダイアログ・Stash モーダル群
+
+### 6.1. Create Tag ダイアログ (Logs 画面より起動)
+
+- **基本サイズ**: 初期 `440 x 210` px（サイズ固定）
+- **挙動仕様**: リモート未登録時（`resolve_default_remote()` が `None`）は `[ ] Create & Push to remote` を非活性化する。
+
+```
++---------------------------------------------+
+| Create Tag (e4f5g6h)                    [X] |
++---------------------------------------------+
+| Tag Name: [ v1.2.1                        ] |
+| Message:  [ Release v1.2.1 (Optional)     ] |
+| [ ] Create & Push to remote                 |
+|                                             |
+|                             [Create] [Cancel] |
++---------------------------------------------+
+```
+
+### 6.2. Create New Branch ダイアログ (Branch / Tag・Logs 画面より起動)
+
+- **基本サイズ**: 初期 `440 x 220` px（サイズ固定）
+- **挙動仕様**:
+  - `Base: <branch or hash>` の `INFO` アイコン（および行ラベル）ホバー時に、派生元コミットのツールチップ（Author / ハッシュ / 日時 `yyyy/MM/dd HH:mm:ss` / コミットメッセージ 1 行目・長文省略）を表示する。
+  - Branch / Tag 画面から起動し、派生元ローカルブランチに未 Pull（`Behind >= 1`）がある場合のみ、遅れ警告バッジとリモート最新起点チェックボックス（既定 ON）を表示する。
+
+```
++---------------------------------------------+
+| Create New Branch                       [X] |
++---------------------------------------------+
+| Base: main [i]                              |
+| Branch Name: [ feature/new-task           ] |
+| [x] 作成後に切り替える (Switch)             |
+| [! 派生元 'main' はリモートより 3 件遅れています] |
+| [x] リモート (origin/main) の最新状態から作成 |
+|                                             |
+|                             [Create] [Cancel] |
++---------------------------------------------+
+```
+
+### 6.3. 単一行入力ダイアログ (Rename)
+
+- **基本サイズ**: 初期 `440 x 140` px（サイズ固定）
+
+```
++---------------------------------------------+
+| Rename Branch                           [X] |
++---------------------------------------------+
+| New Name: [ feature/login-v2              ] |
+|                                             |
+|                           [Rename] [Cancel] |
++---------------------------------------------+
+```
+
+### 6.4. 軽量アクション失敗時エラーダイアログ / 削除確認ダイアログ
+
+- **基本サイズ**: 初期 `480 x 220` px / 最小 `400 x 180` px（エラー文面は `scrollable` 内表示）
+- **補足**:
+  - ローカルブランチ削除（`git branch -d`）が未マージ失敗した場合は、2 段階確認ダイアログ（`[Force Delete (-D)]` / `[Cancel]`）を表示する。
+  - Logs 画面で複数タグ付与コミットの `Delete Tag` 実行時は、画面内モーダル（初期 `400 x 220` px）で削除対象タグを選択させる。
+
+```
++---------------------------------------------+
+| Operation Failed                        [X] |
++---------------------------------------------+
+| error: The branch 'feature/x' is not fully  |
+| merged. If you are sure you want to delete  |
+| it, run 'git branch -D feature/x'.          |
+| (scrollable)                                |
+|                      [Copy Error]  [Close] |
++---------------------------------------------+
+```
+
+### 6.5. Create Stash モーダル (Changes 画面 `[Stash...]` より起動)
+
+- **基本サイズ**: 初期 `440 x 210` px（サイズ固定）
+- **挙動仕様**: メッセージ空欄時は Git 標準の `WIP on <branch>: <hash> <msg>` で作成する。
+
+```
++---------------------------------------------+
+| Create Stash                            [X] |
++---------------------------------------------+
+| Message: [ WIP: auth refactor (Optional)  ] |
+| [ ] -u (Include untracked files)            |
+| [ ] --keep-index (Keep staged changes)      |
+|                                             |
+|                            [Stash] [Cancel] |
++---------------------------------------------+
+```
+
+### 6.6. Edit Message モーダル (Logs 画面より起動)
+
+- **基本サイズ**: 初期 `520 x 300` px / 最小 `400 x 240` px
+- **挙動仕様**:
+  - 元のフルメッセージを初期表示し、空または空白のみの場合は `[Save]` を非活性化する。
+  - `[Save]` 押下時、一時ファイルへ書き出し、`HEAD` は `git commit --amend --only -F <tmp_msg>`、過去コミットは `CRUSTGIT_EDIT_MSG_FILE=<tmp_msg>` ＋自動 `reword` リベースを実行する。
+  - 対象コミットの Author が現在の `git config user.email`（未設定時は `user.name`）と不一致の場合は、モーダル上部にアンバー背景（`Color::from_rgb8(150, 75, 0)`）＋白文字の注意バッジを表示する。
+
+```
++-------------------------------------------------------+
+| Edit Message (e4f5g6h)                            [X] |
++-------------------------------------------------------+
+| [! Author (Other User <other@ex.com>) != current user]|
+| +---------------------------------------------------+ |
+| | feat: auth UI                                     | |
+| |                                                   | |
+| | - Added login dialog and askpass handler          | |
+| +---------------------------------------------------+ |
+|                                       [Save] [Cancel] |
++-------------------------------------------------------+
+```
+
+### 6.7. Stash Manager 画面 (Changes 画面 `[Stashes (N)]` より独立ウィンドウ起動)
+
+- **基本サイズ**: 初期 `780 x 520` px / 最小 `520 x 360` px（別プロセス独立ウィンドウとして起動し、終了時・フォーカス復帰時に Changes 画面を自動リフレッシュ）
+- **スクロール領域**: 上部共通ヘッダー（`[icon] Stash | <path>`、右端に `[Clear All] [Refresh]`）を固定し、中央を上下 2 ペイン（上: Stash 一覧 `45%` / 下: 変更ファイル一覧 `55%`）で個別 `scrollable` させる（独立ウィンドウのため `[Close]` ボタンおよび `[Diff]` ボタンは配置しない。`Apply` / `Pop` / `Create branch...` / `Drop` は Stash 行の右クリックメニューから実行する）。
+- **操作仕様**:
+  - 上ペイン: Full-Width 描画。`stash@{n}` バッジ、メッセージ（1 行クリップ表示）、右端に日時（`yyyy/MM/dd HH:mm:ss`）を表示。余白クリックで選択解除、右クリックメニューから `Apply` / `Pop` / `Create branch...` / `Drop` を実行可能。
+  - 下ペイン: 選択中 Stash の変更ファイル一覧を表示（リネームは `path_dst [← path_src]` 表記）。余白クリックで選択解除、ダブルクリック・右クリックメニュー（`Diff`）で差分ビューアを起動する（Submodule はツール設定に関わらず `--internal-submodule-diff` を起動）。
+
+```
++-------------------------------------------------------+
+| CrustGit - Stash Manager                    [_][ ][X] |
++-------------------------------------------------------+
+| [icon] Stash | <path>           [Clear All] [Refresh] |
+|                                                       |
+| stash@{0}  WIP: auth refactor     2026/11/18 15:10:00 |
+| stash@{1}  WIP on main            2026/11/17 11:45:12 |
+| (Top: Stash List - Right-click for Apply/Pop/Branch/Drop) |
++-------------------------------------------------------+
+|   M   src/auth.rs                                     |
+|   R   src/session_v2.rs  [← src/session.rs]           |
+| (Bottom: Changed Files - Double-click / Right-click Diff) |
++-------------------------------------------------------+
+```
+
+---
+
+## 7. 内蔵簡易 Diff ビュー / 簡易 Merge ビュー / Submodule Diff 専用画面
+
+### 7.1. 内蔵簡易 Diff ビュー (`--internal-diff` / 別プロセス独立ウィンドウ / Unified 1 ペイン型)
+
+- **基本サイズ**: 初期 `900 x 720` px / 最小 `640 x 480` px
+- **起動方式**: `crustgit.exe --internal-diff ...` の独立別プロセス（複数ファイル同時比較・最大化対応）。
+- **レイアウト・ヘッダー**:
+  - 上部ヘッダー1行目に `[icon] Diff | <path>`（アイコンは `nf-cod-git_compare` `\u{eafd}`）と、右詰めで変更箇所（ハンク）ジャンプ用の `Changes: M / N` バッジおよび `[▲ Prev]` `[Next ▼]` ボタンを配置する。
+  - 2行目に比較元（`Left`）・比較先（`Right`）それぞれの `[リビジョンラベル | エンコード | 改行コード]` バッジを並べて配置する（通常文字色で描画）。
+  - 片側が `EMPTY_TREE_HASH` または 0 バイト（新規・削除）の場合は `-` 表示で比較対象外とし誤警告を抑止する。
+  - 両側実体ありで `.gitattributes` の `working-tree-encoding` 考慮後に差異がある場合はアンバー帯（`Color::from_rgb8(150, 75, 0)`＋白文字）、`Mixed` 改行検知時は差異有無に関わらずクリムゾン帯（`Color::from_rgb8(150, 40, 40)`＋白文字）で強調する。
+- **ガード・スクロール**:
+  - バイナリはスキップ案内を表示。5MB 超または 1 行 10,000 文字超はスキップして外部ツール誘導。
+  - **1 ペイン統合表示（Unified Diff）**: 各行を `[旧行番号(5桁) | 新行番号(5桁) | +/- マーカー | コード本文]` の 1 行構成（行番号が存在しない側は `-` を右寄せ表示、折り返しなし `Wrapping::None`）とし、単一の仮想スクロール（`scrollable::Direction::Both`、子要素は `Length::Shrink` で水平 `Fill` 伝播を回避）で縦横スクロール描画する。Submodule は 7.3 項へルーティング。
+
+#### Diff / Submodule Diff 高コントラスト配色表
+
+| 行種別 | 背景 (`Color::from_rgb8`) | 文字 (`Color::from_rgb8`) |
+|---|---|---|
+| 追加行 (`+` / To) | `Color::from_rgb8(218, 245, 224)` | `Color::from_rgb8(10, 95, 30)` |
+| 削除行 (`-` / From) | `Color::from_rgb8(252, 224, 224)` | `Color::from_rgb8(140, 20, 20)` |
+
+```
++---------------------------------------------------------------+
+| CrustGit - Diff (src/main.rs)                       [_][ ][X] |
++---------------------------------------------------------------+
+| [icon] Diff | src/main.rs  Changes: 1 / 2  [▲ Prev] [Next ▼]  |
+| Left:  Index (:0) | SJIS | CRLF |Right: Working | UTF-8 |LF   |
++---------------------------------------------------------------+
+|    1     1   fn main() {                                      |
+|    2     - -     let x = 1;                                   |
+|    -     2 +     let x = 2;                                   |
+|    3     3       println!("{}", x);                           |
+|    -     4 +     println!("done");                            |
+| (Single VirtualList with Direction::Both / Wrapping::None)    |
++---------------------------------------------------------------+
+|                                                       [Close] |
++---------------------------------------------------------------+
+```
+
+### 7.2. 内蔵簡易 Merge ビュー (`--internal-merge` / 別プロセス独立ウィンドウ / 1 ペイン・インライン型 3 マージ)
+
+- **基本サイズ**: 初期 `900 x 720` px / 最小 `640 x 480` px
+- **起動方式**: `crustgit.exe --internal-merge <WorkingDirectory> <Path>` の独立別プロセス。
+- **ガード仕様**:
+  - 5MB 超はパースをスキップして外部ツール誘導。
+  - 閉じマーカー（`>>>>>>>`）欠落などの破損コンフリクト検知時はクリムゾン警告バッジ表示＋保存非活性。
+- **スクロール領域**:
+  - 上部ナビゲーションバー（`[icon] Merge | <path>`（アイコンは `nf-oct-git_merge` `\u{f419}`）、`[エンコード | 改行コード]` バッジ、`Unresolved: M / N`, `[▲ Prev]`, `[Next ▼]`, 条件付き `[Reload with Base (zdiff3)]`）と下部 `[Save & Stage]` `[Cancel]` を固定し、中央チャンク一覧を双方向 `scrollable`（`scrollable::Direction::Both`）で描画する。`Mixed` 改行検知時はエンコードバッジをクリムゾン帯（`Color::from_rgb8(150, 40, 40)`＋白文字）で強調する。
+  - 1 ペイン構成のためコード行は折り返しなし（`Wrapping::None`）とし、`scrollable` 内のコンテナ幅に `Length::Fill` を使わず `Length::Shrink` とすることで横スクロールとインデント維持を両立する。
+- **挙動仕様**:
+  - 生バイト列ベースでコンフリクトマーカー（行途中連結 `>>>>>>>` 含む）を分割し、`Normal` / `Ours` / `Base` / `Theirs` 各セクションごとに独立デコードして文字コード混在による文字化けを防ぐ。
+  - 未解決 0 件 かつ `is_lossy == false` かつ パース破損なしの場合のみ `[Save & Stage]` を有効化し、元のエンコード・BOM・改行コードを維持して保存＋`git add` 後に閉じる。
+  - `[Reload with Base (zdiff3)]` 押下時、解決済み・編集済みブロックがある場合は破棄確認ダイアログを表示する。
+
+```
++-------------------------------------------------------+
+| CrustGit - Merge (src/config.rs)            [_][ ][X] |
++-------------------------------------------------------+
+| [UTF-8 (BOM) | CRLF]  Unresolved: 1 / 2  [◀Prev][Next▶]|
++-------------------------------------------------------+
+|  10 | pub struct Config {                             |
+| +---------------------------------------------------+ |
+| | Conflict #1: [Ours] [Theirs] [Both] [Manual Edit] | |
+| | <<<<<<< HEAD (Ours)                               | |
+| |     pub timeout: u64,                             | |
+| | =======                                           | |
+| |     pub timeout_ms: u64,                          | |
+| | >>>>>>> feature/login (Theirs)                    | |
+| +---------------------------------------------------+ |
+|  18 | }                                               |
++-------------------------------------------------------+
+|                           [Save & Stage]     [Cancel] |
++-------------------------------------------------------+
+```
+
+### 7.3. Submodule Diff 専用画面 (`--internal-submodule-diff` / 別プロセス独立ウィンドウ)
+
+- **基本サイズ**: 初期 `560 x 320` px / 最小 `460 x 280` px
+- **起動方式**: Diff ツール設定に関わらず、Submodule（`160000`）の Diff 起動時に独立ウィンドウで起動する。
+- **表示・操作仕様**:
+  - ポインタ変更あり時: `From`（赤帯）と `To`（緑帯）の全幅フレームで「1行目: フルハッシュ / 2行目: 日時 (`yyyy/MM/dd HH:mm:ss`)＋更新ユーザー / 3行目: コミット 1 行目」の 3 行構成を描画する（配色は 7.1 項の表に準拠）。
+  - ポインタ変更なし時: `Commit: <full_hash> (No pointer change)` の下に日時＋更新ユーザー、コミット 1 行目を表示する。
+  - `Working` 比較時に内部が Dirty な場合は状態バッジ（NerdFont `WARNING` アイコン付き、例: `Modified: 2 / Untracked: 1`）のみ表示し、個別ファイル一覧は出さない。
+  - 下部フッターに `[Submodule Changes]`、`[Submodule Logs]`、`[Close]` を配置する（未初期化時は起動ボタン非活性）。
+
+```
++-------------------------------------------------------+
+| CrustGit - Submodule Diff (libs/core)       [_][ ][X] |
++-------------------------------------------------------+
+| Submodule: libs/core                                  |
++-------------------------------------------------------+
+| From (Index :0):                                      |
+| [赤帯] - a1b2c3d4e5f60000000000000000000000000000     |
+| [赤帯]   2026/12/01 10:15:30  Alice                   |
+| [赤帯]   feat: initial api client                     |
+|                                                       |
+| To (Working):                                         |
+| [緑帯] + e4f5g6h7i8j90000000000000000000000000000     |
+| [緑帯]   2026/12/07 14:30:05  Bob                     |
+| [緑帯]   fix: timeout handling                        |
+|                                                       |
+| Working Tree:  [! Modified: 2 / Untracked: 1]         |
++-------------------------------------------------------+
+| [Submodule Changes] [Submodule Logs]          [Close] |
++-------------------------------------------------------+
+```
+
+---
+
+## 8. Submodules 画面 (専用 UI)
+
+- **基本サイズ**: 初期 `760 x 460` px / 最小 `560 x 360` px
+- **3 層パネル構成**:
+  1. **上部固定 (`Length::Shrink`)**: 対象リポジトリパス、`[x] --recursive` チェックボックス（既定: ON）、`[↻]`（Refresh）ボタン。
+  2. **中央可変 (`Length::Fill`)**: 仮想スクロールテーブルによるサブモジュール一覧（単一・複数選択可、余白クリックで選択解除）。0 件時は「サブモジュールはありません」を表示。
+     - カラム: `Status`（`Synced` / `Uninitialized (-)` / `Modified (+)` / `Conflict (U)`） / `Path` / `Commit`（短縮ハッシュ、ホバー `tooltip` でコミット詳細表示） / `Branch`（`.gitmodules` の追従ブランチ、未設定時は `-`）
+     - 右クリックメニュー / ダブルクリック: `Open Changes`（ダブルクリック可・単一選択時）、`Open Logs`（単一選択時）。未初期化時は非活性。
+  3. **下部固定 (`Length::Shrink`)**: 選択件数表示と `[Init]` / `[Update]` ボタン（選択 0 件時は非活性）。
+
+```
++---------------------------------------------------------------+
+| CrustGit - Submodules                               [_][ ][X] |
++---------------------------------------------------------------+
+| [icon] Submodules | <path>                                    |
+| ------------------------------------------------------------- |
+| [x] --recursive (入れ子のサブモジュールも対象にする)     [↻] |
++---------------------------------------------------------------+
+| Status            | Path          | Commit  | Branch          |
+|-------------------+---------------+---------+-----------------|
+| Synced            | libs/core     | a1b2c3d | main            |
+| Uninitialized (-) | libs/ui       | e4f5g6h | -               |
+| Modified (+)      | vendor/sdk    | 9i8h7g6 | release/v2      |
++---------------------------------------------------------------+
+| 1 selected                        [Init]  [Update]  [Close]   |
++---------------------------------------------------------------+
+```
+
+## 8.2. Sparse Checkout 画面 (専用 UI)
+
+- **基本サイズ**: 初期 `760 x 560` px / 最小 `560 x 400` px
+- **3 層パネル構成**:
+  1. **上部固定 (`Length::Shrink`)**: 対象リポジトリパス、現在の状態バッジ（`Enabled (Cone)` / `Enabled (Non-cone)` / `Disabled`）、モード切替ラジオボタン（`Cone (フォルダ単位)` / `Non-cone (フォルダ＋ファイル)`）、`Filter:` 検索ボックス、`[↻]`（Refresh）ボタン。カスタムパターン（`*` / `?` / `!`）検知時は警告バナーを表示する。
+  2. **中央可変 (`Length::Fill`)**: 折りたたみ可能なフォルダ・ファイルツリー（`scrollable` / 仮想リスト）。`Cone` モード時はフォルダのみチェックボックスを表示し、ファイルは読み取り専用表示とする。`Non-cone` モード時はフォルダ・ファイル双方にチェックボックスを表示する。
+  3. **下部固定 (`Length::Shrink`)**: 選択件数表示と `[Disable]` / `[Apply]` / `[Close]` ボタン。
+
+```
++---------------------------------------------------------------+
+| CrustGit - Sparse Checkout                          [_][ ][X] |
++---------------------------------------------------------------+
+| [icon] Sparse Checkout | <path>                               |
+| ------------------------------------------------------------- |
+| Status: [Enabled (Cone)]                                 [↻] |
+| Mode: (o) Cone (Folders only)  ( ) Non-cone (Folders & Files) |
+| Filter: [                                                   ] |
+| [!] Custom patterns detected; applying will overwrite them.   |
++---------------------------------------------------------------+
+| v [x] src/                                                    |
+|     v [x] core/                                               |
+|         main.rs                                               |
+|         lib.rs                                                |
+|     > [ ] ui/                                                 |
+| > [ ] docs/                                                   |
+| > [ ] tests/                                                  |
+| (scrollable)                                                  |
++---------------------------------------------------------------+
+| 2 paths selected            [Disable]   [Apply]     [Close]   |
++---------------------------------------------------------------+
+```
+
+---
+
+## 9. UI 表示文言定義（多言語対応 / i18n）
+
+- **DLL 側（エクスプローラー右クリックメニュー）**: 英語固定とする（DLL との設定共有なし）。
+- **EXE 側**: `Settings` の `Language` 設定（`Lang::En` / `Lang::Ja`、初回起動時は OS 言語自動判定）に応じて切り替える。
+- **文言定義の正本（Single Source of Truth）**: 個別の表示文言（英語 / 日本語）の一覧は本仕様書には重複記載せず、[`crates/crustgit/src/i18n.rs`](../crates/crustgit/src/i18n.rs)（`Lang`、`TextKey`、`tr()`、および `tr_*()` 系ヘルパー関数）を唯一の正として管理する。

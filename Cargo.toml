@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/common",
+    "crates/crustgit",
+    "crates/crustgit-shell",
+]

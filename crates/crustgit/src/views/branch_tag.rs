@@ -1,0 +1,2674 @@
+//! Branch / Tag 管理画面 UI モジュール（iced 0.14）。
+//!
+//! ローカルブランチ、リモート追跡ブランチ、タグをタブ切り替え＋仮想スクロールリストで表示し、
+//! 検索フィルター、右クリックコンテキストメニューからの各種操作（Switch, Create, Pull, Push,
+//! Merge, Log, Rename, Delete 等）を UI 上で提供します。
+
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::thread;
+
+use iced::futures::channel::oneshot;
+use iced::widget::{
+    button, checkbox, column, container, mouse_area, row, rule, scrollable, space, stack, text,
+    text_input, tooltip, Column, Space,
+};
+use iced::{Alignment, Background, Border, Color, Element, Length, Point, Size, Task};
+
+use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
+use crate::git_runner::{new_git_command, resolve_git_dir};
+use crate::i18n::{
+    tr, tr_behind_warning, tr_delete_branch_confirm, tr_force_delete_branch_confirm,
+    tr_use_upstream_latest, Lang, TextKey,
+};
+use crate::logger;
+use crate::settings::AppSettings;
+use crate::views::{badge_container, filter_ascii_ref, icon_menu_button};
+
+/// Branch / Tag 画面のデフォルトウィンドウ幅（`docs/ui.md` 0.1節準拠）。
+const DEFAULT_WINDOW_WIDTH: f32 = 900.0;
+/// Branch / Tag 画面のデフォルトウィンドウ高さ（`docs/ui.md` 0.1節準拠）。
+const DEFAULT_WINDOW_HEIGHT: f32 = 650.0;
+/// Branch / Tag 画面の最小ウィンドウ幅（`docs/ui.md` 0.1節準拠）。
+const MIN_WINDOW_WIDTH: f32 = 640.0;
+/// Branch / Tag 画面の最小ウィンドウ高さ（`docs/ui.md` 0.1節準拠）。
+const MIN_WINDOW_HEIGHT: f32 = 450.0;
+
+/// リスト行の固定高さ（px、`docs/ui.md` 0.3 / 0.6節準拠）。
+const ROW_HEIGHT: f32 = 22.0;
+
+/// Branch / Tag ウィンドウを起動します。
+pub fn run_branch_tag_view(working_dir: PathBuf) {
+    let win = iced::window::Settings {
+        size: Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+        position: iced::window::Position::Centered,
+        min_size: Some(Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
+        ..Default::default()
+    };
+
+    // iced アプリケーションの構築と実行（状態初期化 / update / view / subscription / フォント / テーマ）
+    let (app_fonts, default_font) = load_app_fonts_with_default();
+    let _ = iced::application(
+        move || BranchTagView::new(working_dir.clone()),
+        BranchTagView::update,
+        BranchTagView::view,
+    )
+    .subscription(BranchTagView::subscription)
+    .title("CrustGit - Branch / Tag")
+    .settings(iced::Settings {
+        fonts: app_fonts,
+        default_font,
+        ..Default::default()
+    })
+    .window(win)
+    .theme({
+        let t = crate::theme::current_resolved_theme().iced_theme();
+        move |_: &BranchTagView| t.clone()
+    })
+    .run();
+}
+
+/// 単一の参照（ローカルブランチ/リモートブランチ/タグ）エントリ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefItem {
+    pub name: String,
+    pub short_hash: String,
+    pub date: String,
+    pub is_current: bool,
+    pub upstream: Option<String>,
+    pub is_gone: bool,
+    pub ahead: u32,
+    pub behind: u32,
+    pub is_unpushed_tag: bool,
+    pub annotation: Option<String>,
+}
+
+/// 取得した参照一覧のスナップショット。
+#[derive(Debug, Clone, Default)]
+pub struct BranchTagSnapshot {
+    pub local: Vec<RefItem>,
+    pub remote: Vec<RefItem>,
+    pub tags: Vec<RefItem>,
+    pub repo_warning: Option<&'static str>,
+    pub detached_head_label: Option<String>,
+    pub init_default_branch: Option<String>,
+    pub default_remote: Option<String>,
+    pub protected_remote_branches: HashSet<String>,
+}
+
+/// アクティブタブ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveTab {
+    Branches,
+    Tags,
+}
+
+/// 参照一覧のセクション種別（選択状態・メニュー識別用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RefSection {
+    Local,
+    Remote,
+    Tag,
+}
+
+/// 右クリックコンテキストメニュー状態。
+#[derive(Debug, Clone)]
+struct ContextMenuState {
+    position: Point,
+    section: RefSection,
+    item_name: String,
+}
+
+/// 仮想スクロール用のフラット化行アイテム。
+#[derive(Debug, Clone, Copy)]
+enum FlatRow {
+    SectionHeader(RefSection),
+    Item(RefSection, usize),
+}
+
+/// 新規ブランチ作成用ダイアログ状態。
+#[derive(Debug, Clone)]
+struct CreateBranchDialogState {
+    name: String,
+    base_ref: String,
+    switch_after_create: bool,
+    behind_upstream: Option<(String, u32)>,
+    use_upstream: bool,
+    force_no_track: bool,
+}
+
+/// ブランチリネーム用ダイアログ状態。
+#[derive(Debug, Clone)]
+struct RenameDialogState {
+    old_name: String,
+    new_name: String,
+}
+
+/// 削除確認モーダル状態。
+#[derive(Debug, Clone)]
+enum DeleteConfirmKind {
+    LocalBranchSafe(String),
+    LocalBranchForce(String),
+    Tag {
+        name: String,
+        can_delete_remote: bool,
+        remote_name: Option<String>,
+        delete_remote: bool,
+    },
+}
+
+/// UI メッセージ。
+#[derive(Debug, Clone)]
+enum Message {
+    Refresh,
+    SnapshotLoaded {
+        request_id: u64,
+        result: Result<BranchTagSnapshot, String>,
+    },
+    RemoteTagsLoaded {
+        request_id: u64,
+        remote_tags: HashSet<String>,
+    },
+    ActionFinished(Result<(), String>),
+    DeleteBranchAttemptFinished {
+        branch: String,
+        result: Result<(), String>,
+    },
+    DispatchExited,
+    SearchChanged(String),
+    ClearSearch,
+    SwitchTab(ActiveTab),
+    ToggleLocal,
+    ToggleRemote,
+    RowClicked(RefSection, String),
+    RowRightClicked(RefSection, String),
+    ClearSelection,
+    CloseContextMenu,
+    CursorMoved(Point),
+    ListScrolled(scrollable::Viewport),
+    WindowResized(Size),
+    WindowFocused,
+    // ヘッダー操作
+    FetchRepo,
+    OpenChanges,
+    // ローカルブランチ操作
+    SwitchLocal(String),
+    FastForwardPull(String),
+    OpenPullDialog,
+    OpenPushDialog,
+    OpenMerge(String),
+    OpenLog(String),
+    OpenCreateBranch {
+        base_ref: String,
+        behind_upstream: Option<(String, u32)>,
+        force_no_track: bool,
+    },
+    OpenRenameBranch(String),
+    RequestDeleteLocalBranch(String),
+    // リモートブランチ操作
+    SwitchRemote(String),
+    CreateLocalBranch(String, String),
+    DeleteRemoteBranch(String),
+    // タグ操作
+    SwitchTag(String),
+    PushTag(String),
+    RequestDeleteTag(String, bool),
+    // Create Branch モーダル
+    CreateBranchNameChanged(String),
+    CreateBranchSwitchToggled(bool),
+    CreateBranchUseUpstreamToggled(bool),
+    ConfirmCreateBranch,
+    CancelCreateBranch,
+    // Rename モーダル
+    RenameNewNameChanged(String),
+    ConfirmRenameBranch,
+    CancelRenameBranch,
+    // Delete モーダル
+    DeleteTagRemoteToggled(bool),
+    ConfirmDelete,
+    CancelDelete,
+    // Error モーダル
+    CopyError,
+    DismissError,
+    // クリップボードコピー
+    CopyName(String),
+    NoOp,
+}
+
+/// Branch / Tag ビュー構造体。
+pub struct BranchTagView {
+    working_dir: PathBuf,
+    lang: Lang,
+    window_size: Size,
+    search_query: String,
+    active_tab: ActiveTab,
+    snapshot: BranchTagSnapshot,
+    loading: bool,
+    local_open: bool,
+    remote_open: bool,
+    request_id: u64,
+    rename_dialog: Option<RenameDialogState>,
+    create_dialog: Option<CreateBranchDialogState>,
+    delete_dialog: Option<DeleteConfirmKind>,
+    error_dialog: Option<String>,
+    selected_ref: Option<(RefSection, String)>,
+    context_menu: Option<ContextMenuState>,
+    cursor_position: Point,
+    list_scroll_offset: f32,
+    list_viewport_height: f32,
+    filtered_local: Vec<usize>,
+    filtered_remote: Vec<usize>,
+    filtered_tags: Vec<usize>,
+    cached_rows: Vec<FlatRow>,
+}
+
+impl BranchTagView {
+    /// `BranchTagView` の初期状態を生成し、初回データ取得タスクを返します。
+    fn new(working_dir: PathBuf) -> (Self, Task<Message>) {
+        // 設定から言語を読み込む
+        let settings = AppSettings::load();
+        let mut view = Self {
+            working_dir,
+            lang: settings.language,
+            window_size: Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            search_query: String::new(),
+            active_tab: ActiveTab::Branches,
+            snapshot: BranchTagSnapshot::default(),
+            loading: false,
+            local_open: true,
+            remote_open: true,
+            request_id: 0,
+            rename_dialog: None,
+            create_dialog: None,
+            delete_dialog: None,
+            error_dialog: None,
+            selected_ref: None,
+            context_menu: None,
+            cursor_position: Point::ORIGIN,
+            list_scroll_offset: 0.0,
+            list_viewport_height: 500.0,
+            filtered_local: Vec::new(),
+            filtered_remote: Vec::new(),
+            filtered_tags: Vec::new(),
+            cached_rows: Vec::new(),
+        };
+        // 初回スナップショット取得
+        let task = view.trigger_refresh();
+        (view, task)
+    }
+
+    /// 現在の `search_query` に基づいてローカル・リモート・タグのフィルタ済みインデックス配列を再構築します。
+    fn rebuild_filtered_indices(&mut self) {
+        let query = self.search_query.trim().to_lowercase();
+        let filter_indices = |items: &[RefItem]| -> Vec<usize> {
+            if query.is_empty() {
+                (0..items.len()).collect()
+            } else {
+                items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| item.name.to_lowercase().contains(&query))
+                    .map(|(idx, _)| idx)
+                    .collect()
+            }
+        };
+        self.filtered_local = filter_indices(&self.snapshot.local);
+        self.filtered_remote = filter_indices(&self.snapshot.remote);
+        self.filtered_tags = filter_indices(&self.snapshot.tags);
+        self.rebuild_cached_rows();
+    }
+
+    /// 現在のタブ・セクション開閉状態・フィルタ済みインデックスから `cached_rows` を再構築します。
+    fn rebuild_cached_rows(&mut self) {
+        self.cached_rows.clear();
+        match self.active_tab {
+            ActiveTab::Branches => {
+                self.cached_rows
+                    .push(FlatRow::SectionHeader(RefSection::Local));
+                if self.local_open {
+                    for &idx in &self.filtered_local {
+                        self.cached_rows.push(FlatRow::Item(RefSection::Local, idx));
+                    }
+                }
+                self.cached_rows
+                    .push(FlatRow::SectionHeader(RefSection::Remote));
+                if self.remote_open {
+                    for &idx in &self.filtered_remote {
+                        self.cached_rows
+                            .push(FlatRow::Item(RefSection::Remote, idx));
+                    }
+                }
+            }
+            ActiveTab::Tags => {
+                for &idx in &self.filtered_tags {
+                    self.cached_rows.push(FlatRow::Item(RefSection::Tag, idx));
+                }
+            }
+        }
+    }
+
+    /// マウス移動・ウィンドウ移動/リサイズ/クローズ/フォーカス等のグローバルイベントを購読します。
+    fn subscription(&self) -> iced::Subscription<Message> {
+        iced::event::listen_with(|event, _status, _id| match event {
+            iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                Some(Message::CursorMoved(position))
+            }
+            iced::Event::Window(iced::window::Event::Resized(size)) => {
+                Some(Message::WindowResized(size))
+            }
+            iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
+            _ => None,
+        })
+    }
+
+    /// バックグラウンドスレッドで `load_branch_tag_snapshot` を実行し、最新の一覧を非同期取得します。
+    ///
+    /// `request_id` をインクリメントすることで、古いリクエストの遅延レスポンスを無視できるようにします。
+    fn trigger_refresh(&mut self) -> Task<Message> {
+        self.request_id += 1;
+        let req_id = self.request_id;
+        self.loading = true;
+        let dir = self.working_dir.clone();
+
+        Task::perform(
+            async move {
+                let (tx, rx) = oneshot::channel();
+                thread::spawn(move || {
+                    let res = load_branch_tag_snapshot(&dir);
+                    let _ = tx.send(res);
+                });
+                rx.await
+                    .unwrap_or_else(|_| Err("Worker thread panicked".to_string()))
+            },
+            move |result| Message::SnapshotLoaded {
+                request_id: req_id,
+                result,
+            },
+        )
+    }
+
+    /// リモート上のタグ一覧を非同期取得し、ローカルにのみ存在する未プッシュタグを判定します。
+    fn trigger_remote_tags(&self, req_id: u64, remote: String) -> Task<Message> {
+        let dir = self.working_dir.clone();
+        Task::perform(
+            async move {
+                let (tx, rx) = oneshot::channel();
+                thread::spawn(move || {
+                    let tags = fetch_remote_tags(&dir, &remote).unwrap_or_default();
+                    let _ = tx.send(tags);
+                });
+                rx.await.unwrap_or_default()
+            },
+            move |remote_tags| Message::RemoteTagsLoaded {
+                request_id: req_id,
+                remote_tags,
+            },
+        )
+    }
+
+    /// 対話入力不要な軽量 Git コマンド（`branch`, `tag -d`, `fetch` 等）をバックグラウンドで実行します。
+    fn run_light_action(&mut self, args: Vec<String>) -> Task<Message> {
+        self.loading = true;
+        let dir = self.working_dir.clone();
+        Task::perform(
+            async move {
+                let (tx, rx) = oneshot::channel();
+                thread::spawn(move || {
+                    let cmd_str = format!("git {}", args.join(" "));
+                    logger::log_line("BRANCH_TAG_ACT", &format!("cwd={:?} cmd={cmd_str}", dir));
+                    let mut cmd = new_git_command(&dir, false);
+                    cmd.args(&args).stdin(Stdio::null());
+                    let result = match cmd.output() {
+                        Ok(out) if out.status.success() => Ok(()),
+                        Ok(out) => {
+                            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                            let msg = if err.is_empty() {
+                                format!(
+                                    "`{cmd_str}` failed (exit code {})",
+                                    out.status.code().unwrap_or(-1)
+                                )
+                            } else {
+                                err
+                            };
+                            logger::log_line("ERROR", &msg);
+                            Err(msg)
+                        }
+                        Err(e) => {
+                            let msg = format!("Failed to execute `{cmd_str}`: {e}");
+                            logger::log_line("ERROR", &msg);
+                            Err(msg)
+                        }
+                    };
+                    let _ = tx.send(result);
+                });
+                rx.await
+                    .unwrap_or_else(|_| Err("Worker thread panicked".to_string()))
+            },
+            Message::ActionFinished,
+        )
+    }
+
+    /// `git branch -d <branch>` による安全なブランチ削除を試行します。
+    ///
+    /// 未マージ（`not fully merged`）で失敗した場合は、`update` 側で強制削除確認モーダル（`-D`）へ遷移し、
+    /// それ以外のエラーは通常のエラーダイアログを表示します。
+    fn run_delete_branch_safe(&mut self, branch: String) -> Task<Message> {
+        self.loading = true;
+        let dir = self.working_dir.clone();
+        Task::perform(
+            async move {
+                let (tx, rx) = oneshot::channel();
+                let branch_c = branch.clone();
+                thread::spawn(move || {
+                    let mut cmd = new_git_command(&dir, false);
+                    cmd.args(["branch", "-d", &branch_c]).stdin(Stdio::null());
+                    let result = match cmd.output() {
+                        Ok(out) if out.status.success() => Ok(()),
+                        Ok(out) => {
+                            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                            Err(if err.is_empty() {
+                                format!(
+                                    "git branch -d {} failed (exit code {})",
+                                    branch_c,
+                                    out.status.code().unwrap_or(-1)
+                                )
+                            } else {
+                                err
+                            })
+                        }
+                        Err(e) => Err(format!("Failed to execute git branch -d: {e}")),
+                    };
+                    let _ = tx.send(result);
+                });
+                let result = rx
+                    .await
+                    .unwrap_or_else(|_| Err("Worker thread panicked".to_string()));
+                (branch, result)
+            },
+            |(branch, result)| Message::DeleteBranchAttemptFinished { branch, result },
+        )
+    }
+
+    /// リモートタグ（`git push <remote> --delete refs/tags/<tag>`）を削除した後にローカルタグ（`git tag -d <tag>`）を削除します。
+    fn run_delete_tag_with_remote(&mut self, remote: String, tag: String) -> Task<Message> {
+        self.loading = true;
+        let dir = self.working_dir.clone();
+        Task::perform(
+            async move {
+                let (tx, rx) = oneshot::channel();
+                thread::spawn(move || {
+                    let tag_ref = format!("refs/tags/{tag}");
+                    let push_args = ["push", &remote, "--delete", &tag_ref];
+                    let push_cmd_str = format!("git {}", push_args.join(" "));
+                    logger::log_line(
+                        "BRANCH_TAG_ACT",
+                        &format!("cwd={:?} cmd={push_cmd_str}", dir),
+                    );
+                    let mut push_cmd = new_git_command(&dir, false);
+                    push_cmd.args(push_args).stdin(Stdio::null());
+                    let result = match push_cmd.output() {
+                        Ok(out) if out.status.success() => {
+                            let del_args = ["tag", "-d", &tag];
+                            let del_cmd_str = format!("git {}", del_args.join(" "));
+                            let mut del_cmd = new_git_command(&dir, false);
+                            del_cmd.args(del_args).stdin(Stdio::null());
+                            match del_cmd.output() {
+                                Ok(del_out) if del_out.status.success() => Ok(()),
+                                Ok(del_out) => {
+                                    let msg = format_git_failure_message(
+                                        &del_cmd_str,
+                                        &del_out.stdout,
+                                        &del_out.stderr,
+                                        del_out.status.code(),
+                                    );
+                                    logger::log_line("ERROR", &msg);
+                                    Err(msg)
+                                }
+                                Err(e) => {
+                                    let msg = format!("Failed to execute `{del_cmd_str}`: {e}");
+                                    logger::log_line("ERROR", &msg);
+                                    Err(msg)
+                                }
+                            }
+                        }
+                        Ok(out) => {
+                            let msg = format_git_failure_message(
+                                &push_cmd_str,
+                                &out.stdout,
+                                &out.stderr,
+                                out.status.code(),
+                            );
+                            logger::log_line("ERROR", &msg);
+                            Err(msg)
+                        }
+                        Err(e) => {
+                            let msg = format!("Failed to execute `{push_cmd_str}`: {e}");
+                            logger::log_line("ERROR", &msg);
+                            Err(msg)
+                        }
+                    };
+                    let _ = tx.send(result);
+                });
+                rx.await
+                    .unwrap_or_else(|_| Err("Worker thread panicked".to_string()))
+            },
+            Message::ActionFinished,
+        )
+    }
+
+    /// 現在の実行バイナリ自身を別サブコマンド（`fetch`, `switch`, `pull`, `push`, `merge`, `logs` 等）として
+    /// 子プロセス起動し、終了を待機した後に画面をリフレッシュします。
+    fn dispatch_console(&mut self, args: Vec<String>) -> Task<Message> {
+        self.loading = true;
+        Task::perform(
+            async move {
+                let (tx, rx) = oneshot::channel();
+                thread::spawn(move || {
+                    match std::env::current_exe() {
+                        Ok(exe) => {
+                            let mut cmd = std::process::Command::new(&exe);
+                            cmd.args(&args);
+                            match cmd.spawn() {
+                                Ok(mut child) => {
+                                    let _ = child.wait();
+                                }
+                                Err(e) => {
+                                    logger::log_line(
+                                        "ERROR",
+                                        &format!(
+                                            "Failed to spawn `{}` with args {:?}: {e}",
+                                            exe.display(),
+                                            args
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            logger::log_line(
+                                "ERROR",
+                                &format!(
+                                    "Failed to resolve current executable for args {:?}: {e}",
+                                    args
+                                ),
+                            );
+                        }
+                    }
+                    let _ = tx.send(());
+                });
+                let _ = rx.await;
+            },
+            |_| Message::DispatchExited,
+        )
+    }
+
+    /// UI イベント・非同期タスク完了結果を受け取り、状態更新と次の非同期タスク発行を行います。
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            // --- データ取得・更新系 ---
+            Message::Refresh => {
+                self.context_menu = None;
+                return self.trigger_refresh();
+            }
+            Message::SnapshotLoaded { request_id, result } => {
+                if request_id == self.request_id {
+                    self.loading = false;
+                    match result {
+                        Ok(snap) => {
+                            let has_tags = !snap.tags.is_empty();
+                            let default_remote = snap.default_remote.clone();
+                            self.snapshot = snap;
+                            self.rebuild_filtered_indices();
+                            if has_tags {
+                                if let Some(remote) = default_remote {
+                                    return self.trigger_remote_tags(request_id, remote);
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            self.error_dialog = Some(e);
+                        }
+                    }
+                }
+            }
+            Message::RemoteTagsLoaded {
+                request_id,
+                remote_tags,
+            } => {
+                if request_id == self.request_id {
+                    for tag in &mut self.snapshot.tags {
+                        tag.is_unpushed_tag = !remote_tags.contains(&tag.name);
+                    }
+                }
+            }
+            Message::ActionFinished(res) => {
+                self.loading = false;
+                if let Err(e) = res {
+                    self.error_dialog = Some(e);
+                }
+                return self.trigger_refresh();
+            }
+            Message::DeleteBranchAttemptFinished { branch, result } => {
+                self.loading = false;
+                match result {
+                    Ok(()) => return self.trigger_refresh(),
+                    Err(err) if is_not_fully_merged_error(&err) => {
+                        self.delete_dialog = Some(DeleteConfirmKind::LocalBranchForce(branch));
+                    }
+                    Err(err) => {
+                        self.error_dialog = Some(err);
+                    }
+                }
+            }
+            Message::DispatchExited => {
+                self.loading = false;
+                return self.trigger_refresh();
+            }
+            Message::SearchChanged(q) => {
+                self.search_query = q;
+                self.context_menu = None;
+                self.rebuild_filtered_indices();
+            }
+            Message::ClearSearch => {
+                self.search_query.clear();
+                self.context_menu = None;
+                self.rebuild_filtered_indices();
+            }
+            Message::SwitchTab(tab) => {
+                self.active_tab = tab;
+                self.context_menu = None;
+                self.list_scroll_offset = 0.0;
+                self.rebuild_cached_rows();
+            }
+            Message::ToggleLocal => {
+                self.local_open = !self.local_open;
+                self.context_menu = None;
+                self.rebuild_cached_rows();
+            }
+            Message::ToggleRemote => {
+                self.remote_open = !self.remote_open;
+                self.context_menu = None;
+                self.rebuild_cached_rows();
+            }
+            Message::RowClicked(sec, name) => {
+                self.selected_ref = Some((sec, name));
+                self.context_menu = None;
+            }
+            Message::RowRightClicked(sec, name) => {
+                self.selected_ref = Some((sec, name.clone()));
+                self.context_menu = Some(ContextMenuState {
+                    position: self.cursor_position,
+                    section: sec,
+                    item_name: name,
+                });
+            }
+            Message::ClearSelection => {
+                self.selected_ref = None;
+                self.context_menu = None;
+            }
+            Message::CloseContextMenu => {
+                self.context_menu = None;
+            }
+            Message::CursorMoved(pos) => {
+                self.cursor_position = pos;
+            }
+            Message::ListScrolled(vp) => {
+                self.list_scroll_offset = vp.absolute_offset().y;
+                self.list_viewport_height = vp.bounds().height;
+            }
+            Message::WindowResized(size) => {
+                self.window_size = size;
+            }
+            Message::WindowFocused => {
+                if !self.loading {
+                    return self.trigger_refresh();
+                }
+            }
+            Message::FetchRepo => {
+                self.context_menu = None;
+                return self.dispatch_console(vec![
+                    "fetch".to_string(),
+                    self.working_dir.to_string_lossy().to_string(),
+                    "--exec".to_string(),
+                ]);
+            }
+            Message::OpenChanges => {
+                self.context_menu = None;
+                return self.dispatch_console(vec![
+                    "changes".to_string(),
+                    self.working_dir.to_string_lossy().to_string(),
+                ]);
+            }
+            Message::SwitchLocal(name) => {
+                self.context_menu = None;
+                return self.dispatch_console(vec![
+                    "switch".to_string(),
+                    self.working_dir.to_string_lossy().to_string(),
+                    "--target".to_string(),
+                    name,
+                    "--exec".to_string(),
+                ]);
+            }
+            Message::FastForwardPull(name) => {
+                self.context_menu = None;
+                if let Some(item) = self.snapshot.local.iter().find(|b| b.name == name) {
+                    if let Some(up) = &item.upstream {
+                        if let Some((remote, remote_branch)) = up.split_once('/') {
+                            return self.run_light_action(vec![
+                                "fetch".to_string(),
+                                remote.to_string(),
+                                format!("{remote_branch}:{name}"),
+                            ]);
+                        }
+                    }
+                }
+            }
+            Message::OpenPullDialog => {
+                self.context_menu = None;
+                return self.dispatch_console(vec![
+                    "pull".to_string(),
+                    self.working_dir.to_string_lossy().to_string(),
+                ]);
+            }
+            Message::OpenPushDialog => {
+                self.context_menu = None;
+                return self.dispatch_console(vec![
+                    "push".to_string(),
+                    self.working_dir.to_string_lossy().to_string(),
+                ]);
+            }
+            Message::OpenMerge(target) => {
+                self.context_menu = None;
+                return self.dispatch_console(vec![
+                    "merge".to_string(),
+                    self.working_dir.to_string_lossy().to_string(),
+                    "--target".to_string(),
+                    target,
+                ]);
+            }
+            Message::OpenLog(target) => {
+                self.context_menu = None;
+                return self.dispatch_console(vec![
+                    "logs".to_string(),
+                    self.working_dir.to_string_lossy().to_string(),
+                    "--target".to_string(),
+                    target,
+                ]);
+            }
+            Message::OpenCreateBranch {
+                base_ref,
+                behind_upstream,
+                force_no_track,
+            } => {
+                self.context_menu = None;
+                let use_upstream = behind_upstream.is_some();
+                self.create_dialog = Some(CreateBranchDialogState {
+                    name: String::new(),
+                    base_ref,
+                    switch_after_create: true,
+                    behind_upstream,
+                    use_upstream,
+                    force_no_track,
+                });
+            }
+            Message::OpenRenameBranch(old_name) => {
+                self.context_menu = None;
+                self.rename_dialog = Some(RenameDialogState {
+                    new_name: old_name.clone(),
+                    old_name,
+                });
+            }
+            Message::RequestDeleteLocalBranch(branch) => {
+                self.context_menu = None;
+                self.delete_dialog = Some(DeleteConfirmKind::LocalBranchSafe(branch));
+            }
+            Message::SwitchRemote(name) => {
+                self.context_menu = None;
+                return self.dispatch_console(vec![
+                    "switch".to_string(),
+                    self.working_dir.to_string_lossy().to_string(),
+                    "--target".to_string(),
+                    format!("remotes/{name}"),
+                    "--exec".to_string(),
+                ]);
+            }
+            Message::CreateLocalBranch(local_short, remote_ref) => {
+                self.context_menu = None;
+                return self.run_light_action(vec!["branch".to_string(), local_short, remote_ref]);
+            }
+            Message::DeleteRemoteBranch(name) => {
+                self.context_menu = None;
+                return self.dispatch_console(vec![
+                    "delete-remote-branch".to_string(),
+                    self.working_dir.to_string_lossy().to_string(),
+                    "--target".to_string(),
+                    name,
+                ]);
+            }
+            Message::SwitchTag(name) => {
+                self.context_menu = None;
+                return self.dispatch_console(vec![
+                    "switch".to_string(),
+                    self.working_dir.to_string_lossy().to_string(),
+                    "--target".to_string(),
+                    format!("tags/{name}"),
+                    "--exec".to_string(),
+                ]);
+            }
+            Message::PushTag(name) => {
+                self.context_menu = None;
+                return self.dispatch_console(vec![
+                    "push".to_string(),
+                    self.working_dir.to_string_lossy().to_string(),
+                    "--target".to_string(),
+                    name,
+                    "--exec".to_string(),
+                ]);
+            }
+            Message::RequestDeleteTag(name, is_unpushed) => {
+                self.context_menu = None;
+                let remote_name = self.snapshot.default_remote.clone();
+                let can_delete_remote = !is_unpushed && remote_name.is_some();
+                self.delete_dialog = Some(DeleteConfirmKind::Tag {
+                    name,
+                    can_delete_remote,
+                    remote_name,
+                    delete_remote: false,
+                });
+            }
+            Message::CreateBranchNameChanged(v) => {
+                if let Some(d) = &mut self.create_dialog {
+                    d.name = filter_ascii_ref(&v);
+                }
+            }
+            Message::CreateBranchSwitchToggled(v) => {
+                if let Some(d) = &mut self.create_dialog {
+                    d.switch_after_create = v;
+                }
+            }
+            Message::CreateBranchUseUpstreamToggled(v) => {
+                if let Some(d) = &mut self.create_dialog {
+                    d.use_upstream = v;
+                }
+            }
+            Message::ConfirmCreateBranch => {
+                let valid = self
+                    .create_dialog
+                    .as_ref()
+                    .is_some_and(|d| !d.name.trim().is_empty());
+                if valid {
+                    if let Some(d) = self.create_dialog.take() {
+                        let name = d.name.trim().to_string();
+                        let actual_base = if d.use_upstream {
+                            d.behind_upstream
+                                .as_ref()
+                                .map(|(up, _)| up.clone())
+                                .unwrap_or(d.base_ref)
+                        } else {
+                            d.base_ref
+                        };
+                        let mut args = if d.switch_after_create {
+                            vec!["switch".to_string(), "-c".to_string(), name]
+                        } else {
+                            vec!["branch".to_string(), name]
+                        };
+                        if d.force_no_track || (d.use_upstream && d.behind_upstream.is_some()) {
+                            args.push("--no-track".to_string());
+                        }
+                        args.push(actual_base);
+                        return self.run_light_action(args);
+                    }
+                }
+            }
+            Message::CancelCreateBranch => {
+                self.create_dialog = None;
+            }
+            Message::RenameNewNameChanged(v) => {
+                if let Some(d) = &mut self.rename_dialog {
+                    d.new_name = filter_ascii_ref(&v);
+                }
+            }
+            Message::ConfirmRenameBranch => {
+                let valid = self.rename_dialog.as_ref().is_some_and(|d| {
+                    let new_name = d.new_name.trim();
+                    !new_name.is_empty() && new_name != d.old_name
+                });
+                if valid {
+                    if let Some(d) = self.rename_dialog.take() {
+                        let new_name = d.new_name.trim().to_string();
+                        return self.run_light_action(vec![
+                            "branch".to_string(),
+                            "-m".to_string(),
+                            d.old_name,
+                            new_name,
+                        ]);
+                    }
+                }
+            }
+            Message::CancelRenameBranch => {
+                self.rename_dialog = None;
+            }
+            Message::DeleteTagRemoteToggled(v) => {
+                if let Some(DeleteConfirmKind::Tag { delete_remote, .. }) = &mut self.delete_dialog
+                {
+                    *delete_remote = v;
+                }
+            }
+            Message::ConfirmDelete => {
+                if let Some(kind) = self.delete_dialog.take() {
+                    match kind {
+                        DeleteConfirmKind::LocalBranchSafe(branch) => {
+                            return self.run_delete_branch_safe(branch);
+                        }
+                        DeleteConfirmKind::LocalBranchForce(branch) => {
+                            return self.run_light_action(vec![
+                                "branch".to_string(),
+                                "-D".to_string(),
+                                branch,
+                            ]);
+                        }
+                        DeleteConfirmKind::Tag {
+                            name,
+                            can_delete_remote,
+                            remote_name,
+                            delete_remote,
+                        } => {
+                            if can_delete_remote && delete_remote {
+                                if let Some(remote) = remote_name {
+                                    return self.run_delete_tag_with_remote(remote, name);
+                                }
+                            }
+                            return self.run_light_action(vec![
+                                "tag".to_string(),
+                                "-d".to_string(),
+                                name,
+                            ]);
+                        }
+                    }
+                }
+            }
+            Message::CancelDelete => {
+                self.delete_dialog = None;
+            }
+            Message::CopyError => {
+                if let Some(err) = &self.error_dialog {
+                    return iced::clipboard::write(err.clone());
+                }
+            }
+            Message::DismissError => {
+                self.error_dialog = None;
+            }
+            Message::CopyName(name) => {
+                self.context_menu = None;
+                return iced::clipboard::write(name);
+            }
+            Message::NoOp => {}
+        }
+        Task::none()
+    }
+
+    /// 画面全体の UI ツリーを構築します。
+    ///
+    /// ベース層（ヘッダー・仮想スクロールリスト・フッター）の上に、
+    /// 右クリックコンテキストメニューや各種モーダルダイアログを `stack` で重ねて描画します。
+    fn view(&self) -> Element<'_, Message> {
+        let locked = self.snapshot.repo_warning.is_some();
+        let local_count = self.filtered_local.len();
+        let remote_count = self.filtered_remote.len();
+        let tag_count = self.filtered_tags.len();
+
+        // 1. 上部固定ヘッダー（タイトル、検索バー、Fetch/Refresh、状態バナー、タブバー）
+        let header = self.view_header(local_count + remote_count, tag_count, locked);
+
+        // 2. 中央可変リスト（仮想スクロールによるブランチ/タグ一覧）
+        let central = self.view_list();
+
+        // 3. 下部固定フッター（ローディング表示または現在の表示件数）
+        let status_text = if self.loading {
+            text("Loading...")
+                .size(12)
+                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary))
+        } else {
+            text(match self.active_tab {
+                ActiveTab::Branches => format!("Local: {local_count} / Remote: {remote_count}"),
+                ActiveTab::Tags => format!("Tags: {tag_count}"),
+            })
+            .size(12)
+            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted))
+        };
+
+        let footer = row![status_text]
+            .spacing(8)
+            .align_y(Alignment::Center);
+
+        // ベースパネル（背景色・パディング付き）を mouse_area で包み、カーソル座標を追跡
+        let main_content = mouse_area(
+            container(
+                column![header, central, footer]
+                    .spacing(10)
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            )
+            .padding(12)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|theme| container::Style {
+                background: Some(Background::Color(crate::theme::ColorKey::SurfacePanelBg.from_iced(theme))),
+                ..Default::default()
+            }),
+        )
+        .on_move(Message::CursorMoved);
+
+        // オーバーレイレイヤーの積み上げ（ベース -> コンテキストメニュー -> モーダル）
+        let mut layers: Vec<Element<'_, Message>> = vec![main_content.into()];
+
+        if let Some(menu) = &self.context_menu {
+            layers.push(self.view_context_menu(menu, locked));
+        }
+
+        if let Some(d) = &self.create_dialog {
+            layers.push(self.view_create_modal(d));
+        } else if let Some(d) = &self.rename_dialog {
+            layers.push(self.view_rename_modal(d));
+        } else if let Some(d) = &self.delete_dialog {
+            layers.push(self.view_delete_modal(d));
+        } else if let Some(err) = &self.error_dialog {
+            layers.push(self.view_error_modal(err));
+        }
+
+        stack(layers).width(Length::Fill).height(Length::Fill).into()
+    }
+
+    /// 画面上部のヘッダー領域を構築します。
+    ///
+    /// - タイトル行（ブランチアイコン + "Branch / Tag" + リポジトリパス）
+    /// - 検索・アクション行（フィルタ入力欄、Clearボタン、Fetchボタン、Refreshボタン）
+    /// - 状態警告バナー（マージ/リベース中等のロック警告、または Detached HEAD 警告）
+    /// - タブバー（Branches / Tags 切り替え）
+    fn view_header(
+        &self,
+        branches_count: usize,
+        tags_count: usize,
+        locked: bool,
+    ) -> Element<'_, Message> {
+        // タイトル行
+        let path_str = self.working_dir.to_string_lossy().to_string();
+        let title_row = row![
+            text(icons::GIT_BRANCH.to_string())
+                .font(ICON_FONT)
+                .size(16)
+                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderIcon)),
+            text("Branch / Tag").size(16),
+            text("|").size(14).color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderSeparator)),
+            text(path_str)
+                .size(14)
+                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderPath)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
+        let fetch_btn = {
+            let b = button(
+                row![
+                    text(icons::CLOUD_DOWNLOAD.to_string())
+                        .font(ICON_FONT)
+                        .size(12),
+                    text("Fetch").size(12),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            )
+            .padding([3, 8]);
+            if locked || self.loading {
+                b
+            } else {
+                b.on_press(Message::FetchRepo)
+            }
+        };
+
+        let refresh_btn = {
+            let b = button(text(icons::REFRESH.to_string()).font(ICON_FONT).size(13))
+                .padding([3, 8]);
+            if self.loading {
+                b
+            } else {
+                b.on_press(Message::Refresh)
+            }
+        };
+
+        let mut search_row = row![
+            text_input("Filter branches / tags...", &self.search_query)
+                .on_input(Message::SearchChanged)
+                .width(Length::Fill)
+                .size(13),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+
+        if !self.search_query.is_empty() {
+            search_row = search_row.push(
+                button(text(tr(self.lang, TextKey::ClearButton)).size(12))
+                    .padding([3, 8])
+                    .on_press(Message::ClearSearch),
+            );
+        }
+        search_row = search_row.push(fetch_btn).push(refresh_btn);
+
+        let mut col = column![title_row, search_row].spacing(8).width(Length::Fill);
+
+        if let Some(warn) = self.snapshot.repo_warning {
+            let banner = row![
+                badge_container(
+                    row![
+                        text(icons::WARNING.to_string()).font(ICON_FONT).size(12),
+                        text(warn).size(12),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                    crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+                ),
+                button(text("Open Changes").size(12))
+                    .padding([3, 8])
+                    .on_press(Message::OpenChanges),
+                text(tr(self.lang, TextKey::SpecialStatusLocked))
+                    .size(12)
+                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            col = col.push(banner);
+        } else if let Some(detached) = &self.snapshot.detached_head_label {
+            let banner = row![
+                badge_container(
+                    row![
+                        text(icons::WARNING.to_string()).font(ICON_FONT).size(12),
+                        text(format!("Detached HEAD ({detached})")).size(12),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                    crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+                ),
+                button(text("Create branch here...").size(12))
+                    .padding([3, 8])
+                    .on_press(Message::OpenCreateBranch {
+                        base_ref: "HEAD".to_string(),
+                        behind_upstream: None,
+                        force_no_track: false,
+                    }),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            col = col.push(banner);
+        }
+
+        let branches_tab = tab_button(
+            icons::GIT_BRANCH,
+            format!("Branches ({branches_count})"),
+            self.active_tab == ActiveTab::Branches,
+            Message::SwitchTab(ActiveTab::Branches),
+        );
+        let tags_tab = tab_button(
+            icons::TAG,
+            format!("Tags ({tags_count})"),
+            self.active_tab == ActiveTab::Tags,
+            Message::SwitchTab(ActiveTab::Tags),
+        );
+
+        let tab_bar = row![branches_tab, tags_tab, space::horizontal()]
+            .spacing(6)
+            .align_y(Alignment::Center);
+        col = col.push(tab_bar);
+
+        col.into()
+    }
+
+    /// 中央の仮想スクロールリストを構築します。
+    ///
+    /// キャッシュ済みの `cached_rows` を直接スライス参照し、
+    /// スクロール位置とビューポート高さから可視範囲（前後バッファ含む）のみをウィジェット化して
+    /// 上下を `Space` で埋めることで大量のブランチ/タグでも高速に描画します。
+    fn view_list(&self) -> Element<'_, Message> {
+        let total = self.cached_rows.len();
+        if total == 0 {
+            return mouse_area(
+                container(
+                    text(tr(self.lang, TextKey::NoMatchingItems))
+                        .size(13)
+                        .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
+                )
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
+            )
+            .on_press(Message::ClearSelection)
+            .into();
+        }
+
+        let vp_h = self.list_viewport_height.max(100.0);
+        let first_idx = ((self.list_scroll_offset / ROW_HEIGHT).floor() as isize - 2)
+            .max(0) as usize;
+        let visible_count = (vp_h / ROW_HEIGHT).ceil() as usize + 4;
+        let last_idx = (first_idx + visible_count).min(total);
+
+        let top_spacer = first_idx as f32 * ROW_HEIGHT;
+        let bottom_spacer = (total - last_idx) as f32 * ROW_HEIGHT;
+
+        let mut content = Column::new().width(Length::Fill);
+        if top_spacer > 0.0 {
+            content = content.push(Space::new().height(top_spacer));
+        }
+
+        for row_item in &self.cached_rows[first_idx..last_idx] {
+            match row_item {
+                FlatRow::SectionHeader(section) => {
+                    let (title, open, msg) = match section {
+                        RefSection::Local => (
+                            format!("Local Branches ({})", self.filtered_local.len()),
+                            self.local_open,
+                            Message::ToggleLocal,
+                        ),
+                        RefSection::Remote => (
+                            format!("Remote Branches ({})", self.filtered_remote.len()),
+                            self.remote_open,
+                            Message::ToggleRemote,
+                        ),
+                        RefSection::Tag => continue,
+                    };
+                    content = content.push(section_header(&title, open, msg));
+                }
+                FlatRow::Item(section, idx) => match section {
+                    RefSection::Local => {
+                        content = content.push(self.view_local_row(&self.snapshot.local[*idx]));
+                    }
+                    RefSection::Remote => {
+                        content = content.push(self.view_remote_row(&self.snapshot.remote[*idx]));
+                    }
+                    RefSection::Tag => {
+                        content = content.push(self.view_tag_row(&self.snapshot.tags[*idx]));
+                    }
+                },
+            }
+        }
+
+        if bottom_spacer > 0.0 {
+            content = content.push(Space::new().height(bottom_spacer));
+        }
+
+        let scroll = scrollable(
+            mouse_area(
+                container(content)
+                    .padding(iced::Padding {
+                        top: 0.0,
+                        right: 14.0,
+                        bottom: 0.0,
+                        left: 0.0,
+                    })
+                    .width(Length::Fill),
+            )
+            .on_press(Message::ClearSelection),
+        )
+        .on_scroll(Message::ListScrolled)
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+        container(scroll)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+
+    /// ローカルブランチ行の UI を構築します。
+    ///
+    /// 左側: チェックアイコン（現在ブランチのみ） / ブランチ名 / `remote deleted` バッジ /
+    ///       アップストリームツールチップ付き地球アイコン / ahead・behind バッジ
+    /// 右側: コミット短縮ハッシュと日時（`row_meta`）
+    fn view_local_row<'a>(&'a self, item: &'a RefItem) -> Element<'a, Message> {
+        let is_selected =
+            matches!(&self.selected_ref, Some((RefSection::Local, name)) if name == &item.name);
+
+        let icon_el: Element<'a, Message> = if item.is_current {
+            container(
+                text(icons::CHECK.to_string())
+                    .font(ICON_FONT)
+                    .size(12)
+                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BranchCurrent)),
+            )
+            .width(18.0)
+            .center_x(18.0)
+            .into()
+        } else {
+            Space::new().width(18.0).into()
+        };
+
+        let name_text = text(middle_ellipsis(&item.name, 52))
+            .size(13)
+            .wrapping(text::Wrapping::None)
+            .color(if item.is_current {
+                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BranchCurrent)
+            } else {
+                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextPrimary)
+            });
+
+        let mut left = row![icon_el, name_text]
+            .spacing(6)
+            .align_y(Alignment::Center);
+
+        if item.is_gone {
+            left = left.push(badge_container(
+                text("remote deleted").size(11),
+                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+            ));
+        } else if let Some(up) = &item.upstream {
+            let globe = tooltip(
+                text(icons::GLOBE.to_string())
+                    .font(ICON_FONT)
+                    .size(12)
+                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitRenamed)),
+                container(text(up.as_str()).size(12))
+                    .padding([3, 7])
+                    .style(|theme| container::Style {
+                        background: Some(Background::Color(crate::theme::ColorKey::TooltipBg.from_iced(theme))),
+                        border: Border {
+                            color: crate::theme::ColorKey::TooltipBorder.from_iced(theme),
+                            width: 1.0,
+                            radius: 4.0.into(),
+                        },
+                        ..Default::default()
+                    }),
+                tooltip::Position::FollowCursor,
+            );
+            left = left.push(globe);
+            if item.ahead > 0 || item.behind > 0 {
+                let mut s = String::new();
+                if item.ahead > 0 {
+                    s.push_str(&format!("↑ {}", item.ahead));
+                }
+                if item.behind > 0 {
+                    if !s.is_empty() {
+                        s.push(' ');
+                    }
+                    s.push_str(&format!("↓ {}", item.behind));
+                }
+                left = left.push(badge_container(
+                    text(s).size(11),
+                    crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeInfoBg),
+                ));
+            }
+        }
+
+        ref_row_container(
+            row![left, space::horizontal(), row_meta(item)]
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
+            is_selected,
+            RefSection::Local,
+            item.name.clone(),
+        )
+    }
+
+    /// リモート追跡ブランチ行の UI を構築します。
+    ///
+    /// 左側: 地球アイコン / リモートブランチ名
+    /// 右側: コミット短縮ハッシュと日時（`row_meta`）
+    fn view_remote_row<'a>(&'a self, item: &'a RefItem) -> Element<'a, Message> {
+        let is_selected =
+            matches!(&self.selected_ref, Some((RefSection::Remote, name)) if name == &item.name);
+
+        let left = row![
+            container(
+                text(icons::GLOBE.to_string())
+                    .font(ICON_FONT)
+                    .size(12)
+                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitRenamed)),
+            )
+            .width(18.0)
+            .center_x(18.0),
+            text(middle_ellipsis(&item.name, 56))
+                .size(13)
+                .wrapping(text::Wrapping::None)
+                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextPrimary)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+
+        ref_row_container(
+            row![left, space::horizontal(), row_meta(item)]
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
+            is_selected,
+            RefSection::Remote,
+            item.name.clone(),
+        )
+    }
+
+    /// タグ行の UI を構築します。
+    ///
+    /// 左側: タグアイコン / タグ名 / 注釈付きタグの場合は `i` アイコン（ホバーでツールチップ表示） / 未プッシュタグの場合は `local only` バッジ
+    /// 右側: コミット短縮ハッシュと日時（`row_meta`）
+    fn view_tag_row<'a>(&'a self, item: &'a RefItem) -> Element<'a, Message> {
+        let is_selected =
+            matches!(&self.selected_ref, Some((RefSection::Tag, name)) if name == &item.name);
+
+        let mut left = row![
+            container(
+                text(icons::TAG.to_string())
+                    .font(ICON_FONT)
+                    .size(12)
+                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
+            )
+            .width(18.0)
+            .center_x(18.0),
+            text(middle_ellipsis(&item.name, 52))
+                .size(13)
+                .wrapping(text::Wrapping::None)
+                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextPrimary)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+
+        if let Some(ann) = &item.annotation {
+            let info_tip = container(tooltip(
+                text(icons::INFO.to_string())
+                    .font(ICON_FONT)
+                    .size(13)
+                    .color(crate::theme::color(
+                        crate::theme::current_resolved_theme(),
+                        crate::theme::ColorKey::TextMuted,
+                    )),
+                container(text(ann.as_str()).size(12))
+                    .padding([5, 8])
+                    .max_width(480)
+                    .style(|theme| container::Style {
+                        background: Some(Background::Color(crate::theme::ColorKey::TooltipBg.from_iced(theme))),
+                        border: Border {
+                            color: crate::theme::ColorKey::TooltipBorder.from_iced(theme),
+                            width: 1.0,
+                            radius: 4.0.into(),
+                        },
+                        ..Default::default()
+                    }),
+                tooltip::Position::FollowCursor,
+            ))
+            .padding(iced::Padding {
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 6.0,
+            });
+            left = left.push(info_tip);
+        }
+
+        if item.is_unpushed_tag {
+            left = left.push(badge_container(
+                text("local only").size(11),
+                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeNeutralBg),
+            ));
+        }
+
+        let row_content: Element<'a, Message> = row![left, space::horizontal(), row_meta(item)]
+            .align_y(Alignment::Center)
+            .width(Length::Fill)
+            .into();
+
+        ref_row_container(
+            row_content,
+            is_selected,
+            RefSection::Tag,
+            item.name.clone(),
+        )
+    }
+
+    /// 右クリックコンテキストメニューのオーバーレイ UI を構築します。
+    ///
+    /// `menu.section`（Local / Remote / Tag）に応じて利用可能な操作項目を動的に組み立て、
+    /// ウィンドウ端からはみ出さないように座標をクランプして配置します。
+    /// メニュー外クリックで閉じるための透明 `mouse_area` で画面全体を覆います。
+    fn view_context_menu<'a>(
+        &'a self,
+        menu: &'a ContextMenuState,
+        locked: bool,
+    ) -> Element<'a, Message> {
+        let mut items = Column::new().spacing(2).width(260.0);
+
+        if locked {
+            items = items
+                .push(
+                    container(
+                        text(tr(self.lang, TextKey::SpecialStatusLocked))
+                            .size(12)
+                            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
+                    )
+                    .padding([4, 8]),
+                )
+                .push(rule::horizontal(1));
+        }
+
+        let current_branch = self
+            .snapshot
+            .local
+            .iter()
+            .find(|b| b.is_current)
+            .map(|b| b.name.as_str());
+
+        match menu.section {
+            RefSection::Local => {
+                if let Some(item) = self
+                    .snapshot
+                    .local
+                    .iter()
+                    .find(|b| b.name == menu.item_name)
+                {
+                    let can_switch = !item.is_current && !locked;
+                    items = items.push(menu_item(
+                        icons::SWAP_HORIZONTAL,
+                        "Switch",
+                        can_switch.then(|| Message::SwitchLocal(item.name.clone())),
+                    ));
+
+                    let behind_upstream = if item.behind >= 1 {
+                        item.upstream.as_ref().map(|u| (u.clone(), item.behind))
+                    } else {
+                        None
+                    };
+                    items = items.push(menu_item(
+                        icons::GIT_BRANCH,
+                        "Create new branch...",
+                        (!locked).then(|| Message::OpenCreateBranch {
+                            base_ref: item.name.clone(),
+                            behind_upstream,
+                            force_no_track: false,
+                        }),
+                    ));
+
+                    let can_pull = item.is_current && item.upstream.is_some() && !locked;
+                    items = items.push(menu_item(
+                        icons::DOWNLOAD,
+                        "Pull...",
+                        can_pull.then_some(Message::OpenPullDialog),
+                    ));
+
+                    let can_ff = !item.is_current
+                        && item.upstream.is_some()
+                        && item.ahead == 0
+                        && item.behind >= 1
+                        && !locked;
+                    items = items.push(menu_item(
+                        icons::DOWNLOAD,
+                        tr(self.lang, TextKey::FastForwardPull),
+                        can_ff.then(|| Message::FastForwardPull(item.name.clone())),
+                    ));
+
+                    let can_push = item.is_current && !locked;
+                    items = items.push(menu_item(
+                        icons::CLOUD_UPLOAD,
+                        "Push...",
+                        can_push.then_some(Message::OpenPushDialog),
+                    ));
+
+                    let merge_label = merge_into_label(current_branch);
+                    let can_merge = !item.is_current && current_branch.is_some() && !locked;
+                    items = items.push(menu_item(
+                        icons::MERGE,
+                        merge_label,
+                        can_merge.then(|| Message::OpenMerge(item.name.clone())),
+                    ));
+
+                    items = items.push(menu_item(
+                        icons::LOG,
+                        "Log",
+                        (!locked).then(|| Message::OpenLog(item.name.clone())),
+                    ));
+
+                    items = items.push(rule::horizontal(1));
+
+                    let can_rename = item.name != "main"
+                        && item.name != "master"
+                        && item.upstream.is_none()
+                        && !locked;
+                    items = items.push(menu_item(
+                        icons::PENCIL,
+                        "Rename",
+                        can_rename.then(|| Message::OpenRenameBranch(item.name.clone())),
+                    ));
+
+                    let can_delete = !item.is_current && !locked;
+                    items = items.push(menu_item(
+                        icons::TRASH,
+                        "Delete",
+                        can_delete.then(|| Message::RequestDeleteLocalBranch(item.name.clone())),
+                    ));
+                }
+            }
+            RefSection::Remote => {
+                if let Some(item) = self
+                    .snapshot
+                    .remote
+                    .iter()
+                    .find(|b| b.name == menu.item_name)
+                {
+                    let local_short = item
+                        .name
+                        .split_once('/')
+                        .map(|(_, b)| b)
+                        .unwrap_or(&item.name);
+                    let already_tracked_or_exists = self.snapshot.local.iter().any(|b| {
+                        b.upstream.as_deref() == Some(item.name.as_str()) || b.name == local_short
+                    });
+
+                    let can_track = !already_tracked_or_exists && !locked;
+                    items = items.push(menu_item(
+                        icons::SWAP_HORIZONTAL,
+                        "Switch (Create local track)",
+                        can_track.then(|| Message::SwitchRemote(item.name.clone())),
+                    ));
+                    items = items.push(menu_item(
+                        icons::GIT_BRANCH,
+                        tr(self.lang, TextKey::CreateLocalBranchNoSwitch),
+                        can_track.then(|| {
+                            Message::CreateLocalBranch(local_short.to_string(), item.name.clone())
+                        }),
+                    ));
+                    items = items.push(menu_item(
+                        icons::GIT_BRANCH,
+                        "Create new branch...",
+                        (!locked).then(|| Message::OpenCreateBranch {
+                            base_ref: item.name.clone(),
+                            behind_upstream: None,
+                            force_no_track: true,
+                        }),
+                    ));
+
+                    let merge_label = merge_into_label(current_branch);
+                    items = items.push(menu_item(
+                        icons::MERGE,
+                        merge_label,
+                        (current_branch.is_some() && !locked)
+                            .then(|| Message::OpenMerge(item.name.clone())),
+                    ));
+
+                    items = items.push(menu_item(
+                        icons::LOG,
+                        "Log",
+                        (!locked).then(|| Message::OpenLog(item.name.clone())),
+                    ));
+
+                    items = items.push(rule::horizontal(1));
+
+                    let branch_part = item
+                        .name
+                        .split_once('/')
+                        .map(|(_, b)| b)
+                        .unwrap_or(&item.name);
+                    let is_init_default = self
+                        .snapshot
+                        .init_default_branch
+                        .as_deref()
+                        .is_some_and(|d| d == branch_part);
+                    let is_protected = self.snapshot.protected_remote_branches.contains(&item.name);
+                    let can_delete_remote = !item.name.ends_with("/HEAD")
+                        && branch_part != "main"
+                        && branch_part != "master"
+                        && !is_init_default
+                        && !is_protected
+                        && !locked;
+                    items = items.push(menu_item(
+                        icons::TRASH,
+                        "Delete",
+                        can_delete_remote.then(|| Message::DeleteRemoteBranch(item.name.clone())),
+                    ));
+                }
+            }
+            RefSection::Tag => {
+                if let Some(item) = self
+                    .snapshot
+                    .tags
+                    .iter()
+                    .find(|t| t.name == menu.item_name)
+                {
+                    items = items.push(menu_item(
+                        icons::GIT_BRANCH,
+                        "Create new branch...",
+                        (!locked).then(|| Message::OpenCreateBranch {
+                            base_ref: item.name.clone(),
+                            behind_upstream: None,
+                            force_no_track: false,
+                        }),
+                    ));
+                    items = items.push(menu_item(
+                        icons::SWAP_HORIZONTAL,
+                        tr(self.lang, TextKey::SwitchDetachedPreview),
+                        (!locked).then(|| Message::SwitchTag(item.name.clone())),
+                    ));
+                    items = items.push(menu_item(
+                        icons::CLOUD_UPLOAD,
+                        "Push to remote",
+                        (item.is_unpushed_tag && !locked)
+                            .then(|| Message::PushTag(item.name.clone())),
+                    ));
+                    items = items.push(menu_item(
+                        icons::CONTENT_COPY,
+                        "Copy Name",
+                        Some(Message::CopyName(item.name.clone())),
+                    ));
+                    items = items.push(rule::horizontal(1));
+                    items = items.push(menu_item(
+                        icons::TRASH,
+                        "Delete",
+                        (!locked)
+                            .then(|| Message::RequestDeleteTag(item.name.clone(), item.is_unpushed_tag)),
+                    ));
+                }
+            }
+        }
+
+        let card = container(items)
+            .padding(4)
+            .style(|theme| container::Style {
+                background: Some(Background::Color(crate::theme::ColorKey::MenuBg.from_iced(theme))),
+                border: Border {
+                    color: crate::theme::ColorKey::TooltipBorder.from_iced(theme),
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..Default::default()
+            });
+
+        let menu_height_est = match menu.section {
+            RefSection::Local => 320.0,
+            RefSection::Remote => 230.0,
+            RefSection::Tag => 170.0,
+        } + if locked { 35.0 } else { 0.0 };
+        let x = menu
+            .position
+            .x
+            .min((self.window_size.width - 280.0).max(8.0))
+            .max(8.0);
+        let y = menu
+            .position
+            .y
+            .min((self.window_size.height - menu_height_est).max(8.0))
+            .max(8.0);
+
+        let positioned = column![
+            Space::new().height(y),
+            row![Space::new().width(x), card],
+        ];
+
+        mouse_area(
+            container(positioned)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .on_press(Message::CloseContextMenu)
+        .on_right_press(Message::CloseContextMenu)
+        .into()
+    }
+
+    /// 新規ブランチ作成モーダルダイアログの UI を構築します。
+    ///
+    /// ベース参照名、アップストリーム遅延警告（該当時）、ブランチ名入力欄、
+    /// 作成後すぐ切り替えるかのチェックボックス、Create / Cancel ボタンを配置します。
+    fn view_create_modal<'a>(&'a self, d: &'a CreateBranchDialogState) -> Element<'a, Message> {
+        let can_ok = !d.name.trim().is_empty();
+        let ok_btn = button(text(tr(self.lang, TextKey::CreateButton)).size(13)).padding([6, 14]);
+        let ok_btn = if can_ok {
+            ok_btn.on_press(Message::ConfirmCreateBranch)
+        } else {
+            ok_btn
+        };
+
+        let mut col = column![
+            text("Create New Branch").size(16),
+            text(format!("Base: {}", d.base_ref))
+                .size(12)
+                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary)),
+        ]
+        .spacing(10)
+        .width(440);
+
+        if let Some((upstream, behind)) = &d.behind_upstream {
+            col = col.push(badge_container(
+                row![
+                    text(icons::WARNING.to_string()).font(ICON_FONT).size(12),
+                    text(tr_behind_warning(self.lang, &d.base_ref, *behind)).size(12),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+            ));
+            col = col.push(
+                checkbox(d.use_upstream)
+                    .label(tr_use_upstream_latest(self.lang, upstream))
+                    .on_toggle(Message::CreateBranchUseUpstreamToggled)
+                    .size(15)
+                    .text_size(13),
+            );
+        }
+
+        col = col.push(
+            text_input("New branch name", &d.name)
+                .on_input(Message::CreateBranchNameChanged)
+                .on_submit(Message::ConfirmCreateBranch)
+                .size(13),
+        );
+        col = col.push(
+            checkbox(d.switch_after_create)
+                .label(tr(self.lang, TextKey::SwitchAfterCreate))
+                .on_toggle(Message::CreateBranchSwitchToggled)
+                .size(15)
+                .text_size(13),
+        );
+        col = col.push(
+            row![
+                space::horizontal(),
+                ok_btn,
+                button(text(tr(self.lang, TextKey::CancelButton)).size(13))
+                    .padding([6, 14])
+                    .on_press(Message::CancelCreateBranch),
+            ]
+            .spacing(8),
+        );
+
+        modal_backdrop(col)
+    }
+
+    /// ブランチリネームモーダルダイアログの UI を構築します。
+    fn view_rename_modal<'a>(&'a self, d: &'a RenameDialogState) -> Element<'a, Message> {
+        let can_ok = !d.new_name.trim().is_empty() && d.new_name.trim() != d.old_name;
+        let ok_btn = button(text(tr(self.lang, TextKey::RenameButton)).size(13)).padding([6, 14]);
+        let ok_btn = if can_ok {
+            ok_btn.on_press(Message::ConfirmRenameBranch)
+        } else {
+            ok_btn
+        };
+
+        modal_backdrop(
+            column![
+                text(tr(self.lang, TextKey::RenameBranchTitle)).size(16),
+                text(format!("From: {}", d.old_name))
+                    .size(12)
+                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary)),
+                text_input("New branch name", &d.new_name)
+                    .on_input(Message::RenameNewNameChanged)
+                    .on_submit(Message::ConfirmRenameBranch)
+                    .size(13),
+                row![
+                    space::horizontal(),
+                    ok_btn,
+                    button(text(tr(self.lang, TextKey::CancelButton)).size(13))
+                        .padding([6, 14])
+                        .on_press(Message::CancelRenameBranch),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12)
+            .width(420),
+        )
+    }
+
+    /// ブランチ / タグ削除確認モーダルダイアログの UI を構築します。
+    ///
+    /// 通常削除（`-d`）、強制削除（`-D`）、タグ削除（リモート同時削除チェック付き）の
+    /// 3パターンを切り替えて表示します。
+    fn view_delete_modal<'a>(&'a self, d: &'a DeleteConfirmKind) -> Element<'a, Message> {
+        let mut col = Column::new().spacing(12).width(440);
+        match d {
+            DeleteConfirmKind::LocalBranchSafe(branch) => {
+                col = col.push(text(tr(self.lang, TextKey::DeleteBranchTitle)).size(16));
+                col = col.push(text(tr_delete_branch_confirm(self.lang, branch)).size(13));
+                col = col.push(
+                    row![
+                        space::horizontal(),
+                        button(text(tr(self.lang, TextKey::DeleteButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(Message::ConfirmDelete),
+                        button(text(tr(self.lang, TextKey::CancelButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(Message::CancelDelete),
+                    ]
+                    .spacing(8),
+                );
+            }
+            DeleteConfirmKind::LocalBranchForce(branch) => {
+                col = col.push(
+                    text(tr(self.lang, TextKey::ForceDeleteBranchTitle))
+                        .size(16)
+                        .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextError)),
+                );
+                col = col.push(text(tr_force_delete_branch_confirm(self.lang, branch)).size(13));
+                col = col.push(
+                    row![
+                        space::horizontal(),
+                        button(text(tr(self.lang, TextKey::ForceDeleteButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(Message::ConfirmDelete),
+                        button(text(tr(self.lang, TextKey::CancelButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(Message::CancelDelete),
+                    ]
+                    .spacing(8),
+                );
+            }
+            DeleteConfirmKind::Tag {
+                name,
+                can_delete_remote,
+                remote_name,
+                delete_remote,
+            } => {
+                col = col.push(text(tr(self.lang, TextKey::DeleteTagTitle)).size(16));
+                col = col.push(text(format!("Delete tag `{name}`?")).size(13));
+                if *can_delete_remote {
+                    let r_label = remote_name.as_deref().unwrap_or("origin");
+                    col = col.push(
+                        checkbox(*delete_remote)
+                            .label(format!("Also delete from remote `{r_label}`"))
+                            .on_toggle(Message::DeleteTagRemoteToggled)
+                            .size(14),
+                    );
+                }
+                col = col.push(
+                    row![
+                        space::horizontal(),
+                        button(text(tr(self.lang, TextKey::DeleteButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(Message::ConfirmDelete),
+                        button(text(tr(self.lang, TextKey::CancelButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(Message::CancelDelete),
+                    ]
+                    .spacing(8),
+                );
+            }
+        }
+        modal_backdrop(col)
+    }
+
+    /// エラーメッセージ表示用モーダルダイアログの UI を構築します（Copy / OK ボタン付き）。
+    fn view_error_modal<'a>(&'a self, err: &'a str) -> Element<'a, Message> {
+        modal_backdrop(
+            column![
+                text("Error")
+                    .size(16)
+                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextError)),
+                scrollable(text(err).size(13)).height(Length::Shrink),
+                row![
+                    space::horizontal(),
+                    crate::views::copy_icon_button(
+                        tr(self.lang, TextKey::CopyButton),
+                        Message::CopyError,
+                    ),
+                    button(text("OK").size(13))
+                        .padding([6, 16])
+                        .on_press(Message::DismissError),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(12)
+            .width(460),
+        )
+    }
+}
+
+/// タブバー用の切り替えボタンを構築します（アクティブ状態に応じて背景色・枠線を変更）。
+fn tab_button<'a>(
+    icon: char,
+    label: String,
+    active: bool,
+    on_press: Message,
+) -> Element<'a, Message> {
+    button(
+        row![
+            text(icon.to_string()).font(ICON_FONT).size(13),
+            text(label).size(13),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .padding([5, 14])
+    .style(move |theme, status| {
+        let bg = if active {
+            crate::theme::ColorKey::TabActiveBg.from_iced(theme)
+        } else {
+            match status {
+                button::Status::Hovered => crate::theme::ColorKey::TabHoverBg.from_iced(theme),
+                _ => crate::theme::ColorKey::TabInactiveBg.from_iced(theme),
+            }
+        };
+        let border_color = if active {
+            crate::theme::ColorKey::TabActiveBorder.from_iced(theme)
+        } else {
+            crate::theme::ColorKey::TabInactiveBorder.from_iced(theme)
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: if active {
+                crate::theme::ColorKey::TextPrimary.from_iced(theme)
+            } else {
+                crate::theme::ColorKey::TextSecondary.from_iced(theme)
+            },
+            border: Border {
+                radius: 4.0.into(),
+                width: 1.0,
+                color: border_color,
+            },
+            ..Default::default()
+        }
+    })
+    .on_press(on_press)
+    .into()
+}
+
+/// コンテキストメニューの1項目を構築します。`on_press` が `None` の場合は無効状態（グレーアウト）で描画します。
+fn menu_item<'a>(
+    icon: char,
+    label: impl Into<String>,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
+    if let Some(msg) = on_press {
+        icon_menu_button(icon, label, msg)
+    } else {
+        let icon_box = container(
+            text(icon.to_string())
+                .font(ICON_FONT)
+                .size(13)
+                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextDisabled)),
+        )
+        .width(22.0)
+        .center_x(22.0);
+        let label_text = text(label.into())
+            .size(13)
+            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextDisabled));
+
+        container(
+            row![icon_box, label_text]
+                .spacing(4)
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding([4, 8])
+        .into()
+    }
+}
+
+/// 折りたたみ可能なセクションヘッダー行（Local Branches / Remote Branches）を構築します。
+fn section_header<'a>(title: &str, open: bool, on_toggle: Message) -> Element<'a, Message> {
+    let icon = if open {
+        icons::CARET_DOWN
+    } else {
+        icons::CARET_RIGHT
+    };
+    button(
+        row![
+            text(icon.to_string()).font(ICON_FONT).size(11),
+            text(title.to_string()).size(13),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .height(ROW_HEIGHT)
+    .padding([2, 6])
+    .style(|theme, status| {
+        let bg = match status {
+            button::Status::Hovered => crate::theme::ColorKey::FlatButtonHoverBg.from_iced(theme),
+            _ => crate::theme::ColorKey::FlatButtonBg.from_iced(theme),
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: crate::theme::ColorKey::TextPrimary.from_iced(theme),
+            border: Border {
+                radius: 2.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    })
+    .on_press(on_toggle)
+    .into()
+}
+
+/// 各行の右端に配置するメタ情報（短縮コミットハッシュ + コミット日時）を構築します。
+fn row_meta<'a>(item: &'a RefItem) -> Element<'a, Message> {
+    row![
+        text(&item.short_hash)
+            .font(crate::fonts::MONO_FONT)
+            .size(12)
+            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary)),
+        text(&item.date)
+            .size(12)
+            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// コンテキストメニューの「Merge into '<current>'」ラベルを生成します（長いブランチ名は中央省略）。
+fn merge_into_label(current_branch: Option<&str>) -> String {
+    match current_branch {
+        Some(cb) => format!("Merge into '{}'", middle_ellipsis(cb, 22)),
+        None => "Merge into current".to_string(),
+    }
+}
+
+/// 参照行の共通コンテナを構築します。選択状態の背景色と左クリック/右クリックイベントを付与します。
+fn ref_row_container<'a>(
+    content: impl Into<Element<'a, Message>>,
+    selected: bool,
+    section: RefSection,
+    name: String,
+) -> Element<'a, Message> {
+    let bg = if selected {
+        crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::RowSelectedBg)
+    } else {
+        Color::TRANSPARENT
+    };
+    let box_el = container(content)
+        .width(Length::Fill)
+        .height(ROW_HEIGHT)
+        .padding([2, 6])
+        .align_y(Alignment::Center)
+        .style(move |_theme| container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border {
+                radius: 2.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    mouse_area(box_el)
+        .on_press(Message::RowClicked(section, name.clone()))
+        .on_right_press(Message::RowRightClicked(section, name))
+        .into()
+}
+
+/// モーダルダイアログ用の共通背景オーバーレイ（半透明バックドロップ＋中央カード）を構築します。
+///
+/// 背後のリストへのクリック・スクロール・マウス移動をすべて `Message::NoOp` で吸収します。
+fn modal_backdrop<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    let card = container(content)
+        .padding(18)
+        .style(|theme| container::Style {
+            background: Some(Background::Color(crate::theme::ColorKey::SurfaceCardBg.from_iced(theme))),
+            border: Border {
+                radius: 8.0.into(),
+                width: 1.0,
+                color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
+            },
+            ..Default::default()
+        });
+
+    mouse_area(
+        container(card)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .style(|theme| container::Style {
+                background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
+                ..Default::default()
+            }),
+    )
+    .on_press(Message::NoOp)
+    .on_right_press(Message::NoOp)
+    .on_middle_press(Message::NoOp)
+    .on_scroll(|_| Message::NoOp)
+    .on_move(|_| Message::NoOp)
+    .into()
+}
+
+/// デフォルトリモート名を取得します（`origin` 優先、なければ先頭リモート）。
+fn default_remote_name(working_dir: &Path) -> Option<String> {
+    let mut cmd = new_git_command(working_dir, false);
+    cmd.arg("remote");
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let remotes: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    if remotes.iter().any(|r| r == "origin") {
+        Some("origin".to_string())
+    } else {
+        remotes.into_iter().next()
+    }
+}
+
+/// リモートリポジトリ上のタグ一覧を取得します（未プッシュタグ判定用）。
+fn fetch_remote_tags(working_dir: &Path, remote: &str) -> Option<HashSet<String>> {
+    let mut cmd = new_git_command(working_dir, false);
+    cmd.args(["ls-remote", "--tags", remote])
+        .stdin(Stdio::null());
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut set = HashSet::new();
+    for line in text.lines() {
+        if let Some((_, r)) = line.split_once('\t') {
+            if let Some(tag) = r.strip_prefix("refs/tags/") {
+                let tag_name = tag.strip_suffix("^{}").unwrap_or(tag);
+                set.insert(tag_name.to_string());
+            }
+        }
+    }
+    Some(set)
+}
+
+/// `git for-each-ref` 等を実行して参照一覧スナップショットを構築します。
+pub fn load_branch_tag_snapshot(working_dir: &Path) -> Result<BranchTagSnapshot, String> {
+    let mut cmd = new_git_command(working_dir, false);
+    cmd.args([
+        "for-each-ref",
+        "--sort=-creatordate",
+        "--format=%(HEAD)%1f%(refname)%1f%(if)%(*objectname)%(then)%(*objectname:short)%(else)%(objectname:short)%(end)%1f%(if)%(*committerdate)%(then)%(*committerdate:format-local:%Y/%m/%d %H:%M:%S)%(else)%(committerdate:format-local:%Y/%m/%d %H:%M:%S)%(end)%1f%(upstream:short)%1f%(upstream:track)%1f%(symref:short)%1f%(objecttype)%1f%(taggername)%1f%(taggerdate:format-local:%Y/%m/%d %H:%M:%S)%1f%(contents)%1e",
+        "refs/heads",
+        "refs/remotes",
+        "refs/tags",
+    ]);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Failed to execute git for-each-ref: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            "git for-each-ref failed".to_string()
+        } else {
+            err
+        });
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut snap = parse_for_each_ref(&stdout);
+    snap.repo_warning = detect_repo_warning(working_dir);
+    snap.detached_head_label = detect_detached_head(working_dir, &snap);
+    snap.init_default_branch = read_init_default_branch(working_dir);
+    snap.default_remote = default_remote_name(working_dir);
+    Ok(snap)
+}
+
+/// `.git` ディレクトリ内の状態ファイルを確認し、マージ/リベース等の進行中ステータスを検出します。
+fn detect_repo_warning(working_dir: &Path) -> Option<&'static str> {
+    let git_dir = resolve_git_dir(working_dir)?;
+    if git_dir.join("MERGE_HEAD").exists() {
+        Some("MERGING")
+    } else if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
+        Some("REBASING")
+    } else if git_dir.join("CHERRY_PICK_HEAD").exists() {
+        Some("CHERRY-PICKING")
+    } else if git_dir.join("REVERT_HEAD").exists() {
+        Some("REVERTING")
+    } else {
+        None
+    }
+}
+
+/// どのローカルブランチもカレントでない場合（Detached HEAD）に `HEAD` の短縮ハッシュを返します。
+fn detect_detached_head(working_dir: &Path, snap: &BranchTagSnapshot) -> Option<String> {
+    if snap.local.iter().any(|b| b.is_current) {
+        return None;
+    }
+    let mut cmd = new_git_command(working_dir, false);
+    cmd.args(["rev-parse", "--short", "HEAD"]);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let hash = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if hash.is_empty() {
+        None
+    } else {
+        Some(hash)
+    }
+}
+
+/// `git config --get init.defaultBranch` からデフォルトブランチ名を取得します。
+fn read_init_default_branch(working_dir: &Path) -> Option<String> {
+    let mut cmd = new_git_command(working_dir, false);
+    cmd.args(["config", "--get", "init.defaultBranch"]);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let val = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if val.is_empty() {
+        None
+    } else {
+        Some(val)
+    }
+}
+
+/// `git for-each-ref` 出力をパースして `BranchTagSnapshot` を構築します。
+pub fn parse_for_each_ref(output: &str) -> BranchTagSnapshot {
+    let mut snap = BranchTagSnapshot::default();
+    let records: Box<dyn Iterator<Item = &str>> = if output.contains('\x1e') {
+        Box::new(output.split('\x1e'))
+    } else {
+        Box::new(output.lines())
+    };
+    for line in records {
+        let line = line.trim_matches(|c| c == '\r' || c == '\n');
+        if line.trim().is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('\x1f').collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        let is_current = parts[0].trim() == "*";
+        let full_ref = parts[1].trim();
+        let short_hash = parts[2].trim().to_string();
+        let date = parts[3].trim().to_string();
+        let upstream_raw = parts.get(4).map(|s| s.trim()).unwrap_or("");
+        let track_raw = parts.get(5).map(|s| s.trim()).unwrap_or("");
+
+        let is_gone = track_raw.contains("[gone]");
+        let upstream = if upstream_raw.is_empty() || is_gone {
+            None
+        } else {
+            Some(upstream_raw.to_string())
+        };
+        let (ahead, behind) = parse_track_counts(track_raw);
+
+        if let Some(name) = full_ref.strip_prefix("refs/heads/") {
+            snap.local.push(RefItem {
+                name: name.to_string(),
+                short_hash,
+                date,
+                is_current,
+                upstream,
+                is_gone,
+                ahead,
+                behind,
+                is_unpushed_tag: false,
+                annotation: None,
+            });
+        } else if let Some(name) = full_ref.strip_prefix("refs/remotes/") {
+            if name.ends_with("/HEAD") {
+                if let Some(symref) = parts.get(6).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    snap.protected_remote_branches.insert(symref.to_string());
+                }
+                continue;
+            }
+            snap.remote.push(RefItem {
+                name: name.to_string(),
+                short_hash,
+                date,
+                is_current: false,
+                upstream: None,
+                is_gone: false,
+                ahead: 0,
+                behind: 0,
+                is_unpushed_tag: false,
+                annotation: None,
+            });
+        } else if let Some(name) = full_ref.strip_prefix("refs/tags/") {
+            let obj_type = parts.get(7).map(|s| s.trim()).unwrap_or("");
+            let annotation = if obj_type == "tag" {
+                let tagger = parts.get(8).map(|s| s.trim()).unwrap_or("");
+                let tagger_date = parts.get(9).map(|s| s.trim()).unwrap_or("");
+                let contents = parts.get(10).map(|s| s.trim()).unwrap_or("");
+                format_tag_annotation(tagger, tagger_date, contents)
+            } else {
+                None
+            };
+            snap.tags.push(RefItem {
+                name: name.to_string(),
+                short_hash,
+                date,
+                is_current: false,
+                upstream: None,
+                is_gone: false,
+                ahead: 0,
+                behind: 0,
+                is_unpushed_tag: false,
+                annotation,
+            });
+        }
+    }
+    snap
+}
+
+/// 注釈付きタグのタガー名・日時・メッセージ本文をツールチップ表示用に整形します（最大12行）。
+fn format_tag_annotation(tagger: &str, tagger_date: &str, contents: &str) -> Option<String> {
+    let mut lines = Vec::new();
+    if !tagger.is_empty() || !tagger_date.is_empty() {
+        let header = match (tagger.is_empty(), tagger_date.is_empty()) {
+            (false, false) => format!("Tagger: {tagger} ({tagger_date})"),
+            (false, true) => format!("Tagger: {tagger}"),
+            (true, false) => format!("Date: {tagger_date}"),
+            (true, true) => String::new(),
+        };
+        if !header.is_empty() {
+            lines.push(header);
+        }
+    }
+    let body = contents.trim();
+    if !body.is_empty() {
+        if !lines.is_empty() {
+            lines.push(String::new());
+        }
+        for line in body.lines().take(12) {
+            lines.push(line.to_string());
+        }
+        if body.lines().count() > 12 {
+            lines.push("...".to_string());
+        }
+    }
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join("\n"))
+    }
+}
+
+/// `%(upstream:track)` 文字列から `(ahead, behind)` を抽出します。
+pub fn parse_track_counts(track: &str) -> (u32, u32) {
+    let mut ahead = 0;
+    let mut behind = 0;
+    let inner = track.trim().trim_start_matches('[').trim_end_matches(']');
+    for part in inner.split(',') {
+        let p = part.trim();
+        if let Some(rest) = p.strip_prefix("ahead ") {
+            if let Ok(n) = rest.trim().parse::<u32>() {
+                ahead = n;
+            }
+        } else if let Some(rest) = p.strip_prefix("behind ") {
+            if let Ok(n) = rest.trim().parse::<u32>() {
+                behind = n;
+            }
+        }
+    }
+    (ahead, behind)
+}
+
+/// `git branch -d` のエラー出力が未マージによる失敗かどうかを判定します（大文字・小文字非区別）。
+fn is_not_fully_merged_error(err: &str) -> bool {
+    err.to_ascii_lowercase().contains("not fully merged")
+}
+
+/// 失敗した Git コマンド出力からエラーメッセージを構築します。
+///
+/// `stderr` が空の場合は `stdout` へ、さらに空の場合は終了コード付きのメッセージへフォールバックします。
+fn format_git_failure_message(
+    cmd_str: &str,
+    stdout: &[u8],
+    stderr: &[u8],
+    exit_code: Option<i32>,
+) -> String {
+    let stderr_str = String::from_utf8_lossy(stderr).trim().to_string();
+    if !stderr_str.is_empty() {
+        return stderr_str;
+    }
+    let stdout_str = String::from_utf8_lossy(stdout).trim().to_string();
+    if !stdout_str.is_empty() {
+        return stdout_str;
+    }
+    format!(
+        "`{cmd_str}` failed (exit code {})",
+        exit_code.unwrap_or(-1)
+    )
+}
+
+/// 指定文字数を超える文字列を中央省略（`head...tail`）形式に整形します。
+fn middle_ellipsis(s: &str, max_chars: usize) -> Cow<'_, str> {
+    if max_chars < 5 || s.chars().count() <= max_chars {
+        return Cow::Borrowed(s);
+    }
+    let chars: Vec<char> = s.chars().collect();
+    let keep = (max_chars - 3) / 2;
+    let head: String = chars[..keep].iter().collect();
+    let tail: String = chars[chars.len() - keep..].iter().collect();
+    Cow::Owned(format!("{head}...{tail}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_test_view() -> BranchTagView {
+        BranchTagView {
+            working_dir: PathBuf::from("."),
+            lang: Lang::En,
+            window_size: Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            search_query: String::new(),
+            active_tab: ActiveTab::Branches,
+            snapshot: BranchTagSnapshot::default(),
+            loading: true,
+            local_open: true,
+            remote_open: true,
+            request_id: 0,
+            rename_dialog: None,
+            create_dialog: None,
+            delete_dialog: None,
+            error_dialog: None,
+            selected_ref: None,
+            context_menu: None,
+            cursor_position: Point::ORIGIN,
+            list_scroll_offset: 0.0,
+            list_viewport_height: 500.0,
+            filtered_local: Vec::new(),
+            filtered_remote: Vec::new(),
+            filtered_tags: Vec::new(),
+            cached_rows: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn test_is_not_fully_merged_error() {
+        assert!(is_not_fully_merged_error(
+            "error: the branch 'feature/foo' is not fully merged.\nIf you are sure you want to delete it, run 'git branch -D feature/foo'."
+        ));
+        assert!(is_not_fully_merged_error(
+            "ERROR: Branch 'dev' is NOT FULLY MERGED."
+        ));
+        assert!(!is_not_fully_merged_error(
+            "error: cannot delete branch 'feature/foo' used by worktree at '/tmp/wt'"
+        ));
+        assert!(!is_not_fully_merged_error(
+            "fatal: Unable to create '.git/index.lock': File exists."
+        ));
+    }
+
+    #[test]
+    fn test_delete_branch_attempt_finished_error_routing() {
+        let mut view = make_test_view();
+        let _ = view.update(Message::DeleteBranchAttemptFinished {
+            branch: "feature/unmerged".to_string(),
+            result: Err("error: The branch 'feature/unmerged' is Not Fully Merged.".to_string()),
+        });
+        assert!(!view.loading);
+        assert!(matches!(
+            view.delete_dialog,
+            Some(DeleteConfirmKind::LocalBranchForce(ref b)) if b == "feature/unmerged"
+        ));
+        assert!(view.error_dialog.is_none());
+
+        let mut view2 = make_test_view();
+        let worktree_err = "error: cannot delete branch 'main' used by worktree at '/tmp/wt'";
+        let _ = view2.update(Message::DeleteBranchAttemptFinished {
+            branch: "main".to_string(),
+            result: Err(worktree_err.to_string()),
+        });
+        assert!(!view2.loading);
+        assert!(view2.delete_dialog.is_none());
+        assert_eq!(view2.error_dialog.as_deref(), Some(worktree_err));
+    }
+
+    #[test]
+    fn test_format_git_failure_message() {
+        assert_eq!(
+            format_git_failure_message("git push origin --delete refs/tags/v1.0", b"out", b"  err msg \n", Some(1)),
+            "err msg"
+        );
+        assert_eq!(
+            format_git_failure_message("git push origin --delete refs/tags/v1.0", b"  stdout fallback \n", b"   ", Some(1)),
+            "stdout fallback"
+        );
+        assert_eq!(
+            format_git_failure_message("git tag -d v1.0", b"", b"", Some(128)),
+            "`git tag -d v1.0` failed (exit code 128)"
+        );
+        assert_eq!(
+            format_git_failure_message("git tag -d v1.0", b"", b"", None),
+            "`git tag -d v1.0` failed (exit code -1)"
+        );
+    }
+
+    #[test]
+    fn test_parse_track_counts() {
+        assert_eq!(parse_track_counts("[ahead 3]"), (3, 0));
+        assert_eq!(parse_track_counts("[behind 2]"), (0, 2));
+        assert_eq!(parse_track_counts("[ahead 1, behind 4]"), (1, 4));
+        assert_eq!(parse_track_counts("[gone]"), (0, 0));
+        assert_eq!(parse_track_counts(""), (0, 0));
+    }
+
+    #[test]
+    fn test_parse_for_each_ref() {
+        let sample = concat!(
+            "*\x1frefs/heads/main\x1fa1b2c3d\x1f2026/11/18 14:30:12\x1forigin/main\x1f[ahead 2, behind 1]\x1f\n",
+            " \x1frefs/remotes/origin/HEAD\x1fa1b2c3d\x1f2026/11/18 14:30:12\x1f\x1f\x1forigin/main\n",
+            " \x1frefs/remotes/origin/main\x1fa1b2c3d\x1f2026/11/18 14:30:12\x1f\x1f\x1f\n",
+            " \x1frefs/tags/v1.0.0\x1fe4f5g6h\x1f2026/11/17 09:15:40\x1f\x1f\x1f\n",
+        );
+        let snap = parse_for_each_ref(sample);
+        assert_eq!(snap.local.len(), 1);
+        assert!(snap.local[0].is_current);
+        assert_eq!(snap.local[0].ahead, 2);
+        assert_eq!(snap.local[0].behind, 1);
+        assert_eq!(snap.remote.len(), 1);
+        assert_eq!(snap.remote[0].name, "origin/main");
+        assert!(snap.protected_remote_branches.contains("origin/main"));
+        assert_eq!(snap.tags.len(), 1);
+        assert_eq!(snap.tags[0].name, "v1.0.0");
+        assert!(snap.tags[0].annotation.is_none());
+    }
+
+    #[test]
+    fn test_parse_for_each_ref_annotated_tag_with_rs() {
+        let sample = concat!(
+            " \x1frefs/tags/v2.0.0\x1fdeadbee\x1f2026/12/01 10:00:00\x1f\x1f\x1f\x1ftag\x1fAlice\x1f2026/12/01 10:05:00\x1fRelease v2.0.0\n\nSecond line\x1e",
+            " \x1frefs/tags/light\x1fcafebabe\x1f2026/11/30 09:00:00\x1f\x1f\x1f\x1fcommit\x1f\x1f\x1f\x1e",
+        );
+        let snap = parse_for_each_ref(sample);
+        assert_eq!(snap.tags.len(), 2);
+        assert_eq!(snap.tags[0].name, "v2.0.0");
+        assert_eq!(snap.tags[0].short_hash, "deadbee");
+        assert_eq!(snap.tags[0].date, "2026/12/01 10:00:00");
+        let ann = snap.tags[0].annotation.as_deref().unwrap();
+        assert!(ann.contains("Tagger: Alice (2026/12/01 10:05:00)"));
+        assert!(ann.contains("Release v2.0.0"));
+        assert!(ann.contains("Second line"));
+        assert!(snap.tags[1].annotation.is_none());
+    }
+}

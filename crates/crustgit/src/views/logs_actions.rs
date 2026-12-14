@@ -1,0 +1,1870 @@
+//! Logs 画面用履歴改変・ファイル復元アクションおよび確認・編集モーダルモジュール。
+//!
+//! `Revert`, `Reset`, `Create Tag`, `Delete Tag`, `Edit Message`, `Cherry-pick`,
+//! `Restore to this commit` の UI モーダル状態管理と非同期 Git 実行を担当します。
+
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use iced::widget::{
+    button, checkbox, column, container, mouse_area, radio, row, scrollable, space, text,
+    text_editor, text_input, Column,
+};
+use iced::{Alignment, Background, Border, Element, Length, Task};
+
+use crate::git_runner::{
+    format_git_command_error, new_git_command, resolve_default_remote, resolve_git_dir,
+};
+use crate::i18n::{tr, Lang, TextKey};
+use crate::views::filter_ascii_ref;
+use crate::views::logs_data::CommitEntry;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// `git reset` のモード。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetMode {
+    /// `--soft`: HEAD のみ移動し、インデックスと作業ツリーは維持する。
+    Soft,
+    /// `--mixed`: HEAD とインデックスを移動し、作業ツリーは維持する（デフォルト）。
+    Mixed,
+    /// `--hard`: HEAD・インデックス・作業ツリーをすべて指定コミットの状態に戻す。
+    Hard,
+}
+
+impl ResetMode {
+    /// `git reset` コマンドに渡すオプションフラグ文字列を返します。
+    fn as_flag(self) -> &'static str {
+        match self {
+            ResetMode::Soft => "--soft",
+            ResetMode::Mixed => "--mixed",
+            ResetMode::Hard => "--hard",
+        }
+    }
+
+    /// UI 上のボタン等に表示する短いラベル文字列を返します。
+    fn label(self) -> &'static str {
+        match self {
+            ResetMode::Soft => "Soft",
+            ResetMode::Mixed => "Mixed",
+            ResetMode::Hard => "Hard",
+        }
+    }
+}
+
+/// アクション完了時の親画面への通知。
+#[derive(Debug, Clone)]
+pub enum LogsActionOutcome {
+    /// コミット一覧・ヘッダーの再取得が必要。
+    RefreshNeeded,
+    /// ブランチ切り替え後に Target を新ブランチへ変更して再取得が必要。
+    SwitchBranchAndRefresh(String),
+    /// コミット一覧・ヘッダーの再取得とエラーメッセージ表示の両方が必要。
+    RefreshWithError(String),
+    /// エラーメッセージの表示が必要。
+    Error(String),
+}
+
+/// `LogsActionController` が扱うメッセージ（UI イベントおよび非同期処理完了通知）。
+#[derive(Debug, Clone)]
+pub enum LogsActionMessage {
+    /// モーダルを閉じる（キャンセルボタン押下など）。
+    CloseModal,
+    /// Revert 実行を確定する。
+    ConfirmRevert,
+    /// Reset モーダルのラジオボタンでモードが変更された。
+    ResetModeChanged(ResetMode),
+    /// Reset 実行を確定する。
+    ConfirmReset,
+    /// Create Tag モーダルのタグ名入力が変更された。
+    TagNameChanged(String),
+    /// Create Tag モーダルのアノテーション入力が変更された。
+    TagAnnotationChanged(String),
+    /// Create Tag モーダルの「リモートへ Push する」チェックボックスが切り替えられた。
+    TagPushToggled(bool),
+    /// Create Tag 実行を確定する。
+    ConfirmCreateTag,
+    /// 単一タグ削除モーダルで削除を確定する。
+    ConfirmDeleteTagSingle,
+    /// 複数タグ削除モーダルでラジオボタンにより削除対象タグが選択された。
+    DeleteTagSelected(usize),
+    /// 複数タグ削除モーダルで削除を確定する。
+    ConfirmDeleteTagSelect,
+    /// Edit Message モーダルのテキストエディタ操作イベント。
+    EditMessageAction(text_editor::Action),
+    /// Edit Message 実行を確定する。
+    ConfirmEditMessage,
+    /// Cherry-pick 実行を確定する。
+    ConfirmCherryPick,
+    /// Restore Files 実行を確定する。
+    ConfirmRestoreFiles,
+    /// Create Branch モーダルのブランチ名入力が変更された。
+    CreateBranchNameChanged(String),
+    /// Create Branch モーダルの「作成後に切り替える」チェックボックスが切り替えられた。
+    CreateBranchSwitchToggled(bool),
+    /// Create Branch 実行を確定する。
+    ConfirmCreateBranch,
+    /// 非同期 Git コマンドの実行が完了した。
+    ActionCompleted(LogsActionOutcome),
+    /// モーダル背景（バックドロップ）上の操作を吸収し、背後の画面への貫通を防ぐための無操作メッセージ。
+    Noop,
+}
+
+/// 実行中のモーダルダイアログ状態。
+#[derive(Debug)]
+enum LogsActionModal {
+    /// コミット打ち消し（Revert）確認モーダル。
+    Revert {
+        /// 新しい順（降順）に並べた対象コミットのフルハッシュ一覧。
+        commits_newest_first: Vec<String>,
+        /// 選択コミットにマージコミットが含まれるか（`-m 1` 付与判定用）。
+        has_merge: bool,
+        /// 確認ダイアログ表示用の短縮ハッシュ一覧（カンマ区切り）。
+        short_list: String,
+        /// 現在のブランチ名。
+        current_branch: String,
+    },
+    /// ブランチ先端移動（Reset）確認・モード選択モーダル。
+    Reset {
+        /// 移動先コミットのフルハッシュ。
+        full_hash: String,
+        /// 移動先コミットの短縮ハッシュ。
+        short_hash: String,
+        /// 現在のブランチ名。
+        current_branch: String,
+        /// 選択中のリセットモード（Soft / Mixed / Hard）。
+        mode: ResetMode,
+        /// 対象コミットがリモートへ Push 済みか（警告表示用）。
+        is_pushed: bool,
+    },
+    /// タグ作成モーダル。
+    CreateTag {
+        /// タグを付与する対象コミットのフルハッシュ。
+        full_hash: String,
+        /// 表示用の短縮ハッシュ。
+        short_hash: String,
+        /// 入力中のタグ名。
+        tag_name: String,
+        /// 入力中の注釈メッセージ（空の場合は軽量タグ）。
+        annotation: String,
+        /// 作成後にリモートへ Push するか。
+        push_to_remote: bool,
+        /// デフォルトのリモート名（存在する場合のみチェックボックスを表示）。
+        remote_name: Option<String>,
+    },
+    /// 単一タグ削除確認モーダル。
+    DeleteTagSingle {
+        tag_name: String,
+    },
+    /// 複数タグから削除対象を選択するモーダル。
+    DeleteTagSelect {
+        tags: Vec<String>,
+        selected_idx: usize,
+    },
+    /// コミットメッセージ編集モーダル。
+    EditMessage {
+        /// 対象コミットのフルハッシュ。
+        full_hash: String,
+        /// 表示用の短縮ハッシュ。
+        short_hash: String,
+        /// 複数行テキストエディタの状態。
+        message: text_editor::Content,
+        /// リモートへ Push 済みか（Force Push 警告表示用）。
+        is_pushed: bool,
+        /// ローカルの `user.name` / `user.email` と異なる作成者名（警告表示用）。
+        other_author: Option<String>,
+    },
+    /// コミット取り込み（Cherry-pick）確認モーダル。
+    CherryPick {
+        /// 古い順（昇順・時系列順）に並べた対象コミットのフルハッシュ一覧。
+        commits_oldest_first: Vec<String>,
+        /// 現在のブランチ名。
+        current_branch: String,
+    },
+    /// 指定コミット時点のファイル復元（Restore）確認モーダル。
+    RestoreFiles {
+        /// 復元元となる最新側コミットのフルハッシュ。
+        newest_full_hash: String,
+        /// 表示用の短縮ハッシュ。
+        newest_short_hash: String,
+        /// 復元対象のファイルパス一覧。
+        paths: Vec<String>,
+    },
+    /// 新規ブランチ作成モーダル。
+    CreateBranch {
+        /// 分岐元となるリビジョン（フルハッシュ）。
+        base_rev: String,
+        /// 表示用の短縮ハッシュ。
+        short_hash: String,
+        /// 入力中の新規ブランチ名。
+        branch_name: String,
+        /// 作成後にそのブランチへチェックアウトするか。
+        switch_after_create: bool,
+    },
+}
+
+/// `Revert` 用にコミットを新しい順（降順）に並べ替えます。
+///
+/// `selected_oldest_to_newest` は古い順（昇順）で渡されるため、逆順にして返します。
+pub fn order_commits_for_revert(selected_oldest_to_newest: &[&CommitEntry]) -> Vec<String> {
+    selected_oldest_to_newest
+        .iter()
+        .rev()
+        .map(|c| c.full_hash.clone())
+        .collect()
+}
+
+/// `Cherry-pick` 用にコミットを古い順（昇順・時系列順）に並べ替えます。
+pub fn order_commits_for_cherry_pick(selected_oldest_to_newest: &[&CommitEntry]) -> Vec<String> {
+    selected_oldest_to_newest
+        .iter()
+        .map(|c| c.full_hash.clone())
+        .collect()
+}
+
+/// 実行バイナリパスを Git for Windows (`sh.exe`) 向けに `/` 区切り＋シングルクォート囲みへ正規化します。
+pub fn normalize_exe_for_git_sh(exe: &Path) -> String {
+    let forward = exe.to_string_lossy().replace('\\', "/");
+    let escaped = forward.replace('\'', "'\\''");
+    format!("'{escaped}'")
+}
+
+/// 指定コミットがリモート追跡ブランチへ Push 済みかを判定します。
+fn is_pushed_to_remote(working_dir: &Path, full_hash: &str) -> bool {
+    new_git_command(working_dir, false)
+        .args(["branch", "-r", "--contains", full_hash])
+        .output()
+        .map(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty())
+        .unwrap_or(false)
+}
+
+/// 指定コミットが `descendant` の祖先かどうかを判定します。
+fn is_ancestor_of(working_dir: &Path, ancestor: &str, descendant: &str) -> bool {
+    new_git_command(working_dir, false)
+        .args(["merge-base", "--is-ancestor", ancestor, descendant])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// 指定コミットが現在の `HEAD` の祖先かどうかを判定します。
+pub fn is_ancestor_of_head(working_dir: &Path, full_hash: &str) -> bool {
+    is_ancestor_of(working_dir, full_hash, "HEAD")
+}
+
+/// `ancestor` が `descendant` の第 1 親履歴（本線）上にあるかを判定します。
+///
+/// 呼び出し元で `ancestor` が `descendant` の祖先（かつ `ancestor != descendant`）であることを
+/// 確認した上で呼び出してください。
+fn is_first_parent_ancestor(working_dir: &Path, ancestor: &str, descendant: &str) -> bool {
+    let range = format!("{ancestor}..{descendant}");
+    let rev_list_out = match new_git_command(working_dir, false)
+        .args(["rev-list", "--first-parent", "--format=%P", &range])
+        .output()
+    {
+        Ok(o) if o.status.success() => o,
+        _ => return false,
+    };
+    let stdout = String::from_utf8_lossy(&rev_list_out.stdout);
+    let Some(last_parents_line) = stdout.lines().last() else {
+        return false;
+    };
+    let first_parent = last_parents_line.split_whitespace().next().unwrap_or("");
+    first_parent == ancestor
+}
+
+/// 現在の `HEAD` のフルハッシュを取得します。
+fn resolve_head_hash(working_dir: &Path) -> Option<String> {
+    let head_out = new_git_command(working_dir, false)
+        .args(["rev-parse", "--verify", "HEAD"])
+        .output()
+        .ok()?;
+    if !head_out.status.success() {
+        return None;
+    }
+    let hash = String::from_utf8_lossy(&head_out.stdout).trim().to_string();
+    (!hash.is_empty()).then_some(hash)
+}
+
+/// 指定コミットが現在の `HEAD` と第 1 親履歴（本線）上で直線的に繋がっているかを判定します。
+///
+/// 以下のいずれかを満たす場合に `true` を返します：
+/// - `full_hash` が現在の `HEAD` 自身である
+/// - `full_hash` が `HEAD` の第 1 親履歴上の祖先である（過去方向への Reset）
+/// - `HEAD` が `full_hash` の第 1 親履歴上の祖先である（分岐していない前方コミットへの Reset）
+#[cfg(test)]
+pub fn is_on_head_first_parent(working_dir: &Path, full_hash: &str) -> bool {
+    let Some(head_hash) = resolve_head_hash(working_dir) else {
+        return false;
+    };
+    if head_hash == full_hash {
+        return true;
+    }
+
+    // 1. 過去方向: full_hash が HEAD の第 1 親祖先か
+    if is_ancestor_of(working_dir, full_hash, &head_hash) {
+        return is_first_parent_ancestor(working_dir, full_hash, &head_hash);
+    }
+
+    // 2. 未来方向: HEAD が full_hash の第 1 親祖先か（歴史が分岐していない前方コミット）
+    if is_ancestor_of(working_dir, &head_hash, full_hash) {
+        return is_first_parent_ancestor(working_dir, &head_hash, full_hash);
+    }
+
+    false
+}
+
+/// 指定されたコミットハッシュ列に対する祖先・第1親本線判定を計算します（バックグラウンド実行用）。
+pub fn compute_ancestor_cache(working_dir: &Path, key: &[String]) -> (bool, bool) {
+    if key.is_empty() {
+        return (false, false);
+    }
+    if key.len() == 1 {
+        let single_hash = &key[0];
+        let Some(head_hash) = resolve_head_hash(working_dir) else {
+            return (false, false);
+        };
+        if head_hash == *single_hash {
+            return (true, true);
+        }
+        if is_ancestor_of(working_dir, single_hash, &head_hash) {
+            let on_first_parent = is_first_parent_ancestor(working_dir, single_hash, &head_hash);
+            return (true, on_first_parent);
+        }
+        let on_forward_first_parent = is_ancestor_of(working_dir, &head_hash, single_hash)
+            && is_first_parent_ancestor(working_dir, &head_hash, single_hash);
+        return (false, on_forward_first_parent);
+    }
+
+    let all_ancestors = key.iter().all(|h| is_ancestor_of_head(working_dir, h));
+    (all_ancestors, false)
+}
+
+/// `crustgit.exe changes <working_dir>` を別プロセスで起動します。
+fn spawn_changes_window(working_dir: &Path) {
+    match std::env::current_exe() {
+        Ok(exe) => {
+            if let Err(e) = std::process::Command::new(exe)
+                .arg("changes")
+                .arg(working_dir)
+                .spawn()
+            {
+                crate::logger::log_line(
+                    "ERROR",
+                    &format!(
+                        "Failed to launch Changes window for {}: {e}",
+                        working_dir.display()
+                    ),
+                );
+            }
+        }
+        Err(e) => {
+            crate::logger::log_line(
+                "ERROR",
+                &format!("Failed to resolve current executable path for Changes window: {e}"),
+            );
+        }
+    }
+}
+
+/// Logs 画面の履歴改変・復元アクションおよびモーダル状態を管理するコントローラ。
+pub struct LogsActionController {
+    modal: Option<LogsActionModal>,
+    is_busy: bool,
+    /// 祖先判定キャッシュ用の選択コミットハッシュ一覧。
+    cached_ancestor_key: Vec<String>,
+    /// 選択コミットすべてが `HEAD` の祖先かどうか。
+    cached_all_ancestors: bool,
+    /// 単一選択時の第 1 親本線判定キャッシュ。
+    cached_single_on_first_parent: bool,
+}
+
+impl Default for LogsActionController {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LogsActionController {
+    /// 新しい `LogsActionController` を生成します。
+    pub fn new() -> Self {
+        Self {
+            modal: None,
+            is_busy: false,
+            cached_ancestor_key: Vec::new(),
+            cached_all_ancestors: false,
+            cached_single_on_first_parent: false,
+        }
+    }
+
+    /// 祖先・本線判定キャッシュをクリアします。
+    pub fn invalidate_cache(&mut self) {
+        self.cached_ancestor_key.clear();
+        self.cached_all_ancestors = false;
+        self.cached_single_on_first_parent = false;
+    }
+
+    /// 非同期 Git コマンドが実行中かどうかを返します。
+    pub fn is_busy(&self) -> bool {
+        self.is_busy
+    }
+
+    /// 現在いずれかのモーダルダイアログが開いているかを返します。
+    #[allow(dead_code)]
+    pub fn has_open_modal(&self) -> bool {
+        self.modal.is_some()
+    }
+
+    /// キャッシュ済みの対象コミットハッシュ列を返します。
+    pub fn cached_ancestor_key(&self) -> &[String] {
+        &self.cached_ancestor_key
+    }
+
+    /// キャッシュ済みの「選択コミットすべてが `HEAD` の祖先か」判定を返します。
+    pub fn cached_all_ancestors(&self) -> bool {
+        self.cached_all_ancestors
+    }
+
+    /// キャッシュ済みの「単一選択コミットが `HEAD` の第 1 親本線上にあるか」判定を返します。
+    pub fn cached_single_on_first_parent(&self) -> bool {
+        self.cached_single_on_first_parent
+    }
+
+    /// 非同期で計算された祖先・第1親本線判定キャッシュを適用します。
+    pub fn apply_ancestor_cache(
+        &mut self,
+        key: Vec<String>,
+        all_ancestors: bool,
+        single_on_first_parent: bool,
+    ) {
+        self.cached_ancestor_key = key;
+        self.cached_all_ancestors = all_ancestors;
+        self.cached_single_on_first_parent = single_on_first_parent;
+    }
+
+    /// Revert 確認モーダルを開きます。
+    pub fn open_revert(&mut self, selected: &[&CommitEntry], current_branch: &str) {
+        let commits_newest_first = order_commits_for_revert(selected);
+        let has_merge = selected.iter().any(|c| c.is_merge());
+        let short_list = selected
+            .iter()
+            .rev()
+            .map(|c| c.short_hash.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.modal = Some(LogsActionModal::Revert {
+            commits_newest_first,
+            has_merge,
+            short_list,
+            current_branch: current_branch.to_string(),
+        });
+    }
+
+    /// Reset 確認・モード選択モーダルを開きます。
+    pub fn open_reset(&mut self, working_dir: &Path, entry: &CommitEntry, current_branch: &str) {
+        // 過去方向（HEAD の祖先）へ戻す場合のみ履歴改変となり得るため Push 済み警告を判定する。
+        // 分岐していない前方（HEAD の子孫）への Reset は履歴を巻き戻さないため改変警告は不要。
+        let is_pushed = is_ancestor_of_head(working_dir, &entry.full_hash)
+            && is_pushed_to_remote(working_dir, &entry.full_hash);
+        self.modal = Some(LogsActionModal::Reset {
+            full_hash: entry.full_hash.clone(),
+            short_hash: entry.short_hash.clone(),
+            current_branch: current_branch.to_string(),
+            mode: ResetMode::Mixed,
+            is_pushed,
+        });
+    }
+
+    /// Cherry-pick 確認モーダルを開きます。
+    pub fn open_cherry_pick(&mut self, selected: &[&CommitEntry], current_branch: &str) {
+        let commits_oldest_first = order_commits_for_cherry_pick(selected);
+        self.modal = Some(LogsActionModal::CherryPick {
+            commits_oldest_first,
+            current_branch: current_branch.to_string(),
+        });
+    }
+
+    /// 新規ブランチ作成モーダルを開きます。
+    pub fn open_create_branch(&mut self, base_rev: &str, short_hash: &str) {
+        self.modal = Some(LogsActionModal::CreateBranch {
+            base_rev: base_rev.to_string(),
+            short_hash: short_hash.to_string(),
+            branch_name: String::new(),
+            switch_after_create: true,
+        });
+    }
+
+    /// コミットメッセージ編集モーダルを開きます。
+    pub fn open_edit_message(&mut self, working_dir: &Path, entry: &CommitEntry) {
+        let is_pushed = is_pushed_to_remote(working_dir, &entry.full_hash);
+        // 件名と本文を空行で結合してエディタの初期テキストを構築する
+        let full_msg = if entry.body.trim().is_empty() {
+            entry.subject.clone()
+        } else {
+            format!("{}\n\n{}", entry.subject, entry.body.trim_end())
+        };
+        let other_author = check_other_author(working_dir, entry);
+        self.modal = Some(LogsActionModal::EditMessage {
+            full_hash: entry.full_hash.clone(),
+            short_hash: entry.short_hash.clone(),
+            message: text_editor::Content::with_text(&full_msg),
+            is_pushed,
+            other_author,
+        });
+    }
+
+    /// タグ作成モーダルを開きます。
+    pub fn open_create_tag(&mut self, working_dir: &Path, entry: &CommitEntry) {
+        let remote_name = resolve_default_remote(working_dir);
+        self.modal = Some(LogsActionModal::CreateTag {
+            full_hash: entry.full_hash.clone(),
+            short_hash: entry.short_hash.clone(),
+            tag_name: String::new(),
+            annotation: String::new(),
+            push_to_remote: false,
+            remote_name,
+        });
+    }
+
+    /// タグ削除モーダルを開きます（1件なら直接確認、複数なら選択モーダル）。
+    pub fn open_delete_tag(&mut self, tags: Vec<String>) {
+        if tags.len() == 1 {
+            self.modal = Some(LogsActionModal::DeleteTagSingle {
+                tag_name: tags[0].clone(),
+            });
+        } else if tags.len() > 1 {
+            self.modal = Some(LogsActionModal::DeleteTagSelect {
+                tags,
+                selected_idx: 0,
+            });
+        }
+    }
+
+    /// 指定コミットからのファイル復元確認モーダルを開きます。
+    pub fn open_restore_files(&mut self, newest: &CommitEntry, paths: Vec<String>) {
+        if paths.is_empty() {
+            return;
+        }
+        self.modal = Some(LogsActionModal::RestoreFiles {
+            newest_full_hash: newest.full_hash.clone(),
+            newest_short_hash: newest.short_hash.clone(),
+            paths,
+        });
+    }
+    /// モーダル内の UI イベントおよび非同期アクション完了通知を処理します。
+    ///
+    /// 戻り値: `(実行すべき非同期タスク, 親画面へ通知する完了結果)`
+    pub fn update(
+        &mut self,
+        msg: LogsActionMessage,
+        working_dir: &Path,
+        lang: Lang,
+    ) -> (Task<LogsActionMessage>, Option<LogsActionOutcome>) {
+        match msg {
+            // バックドロップ上のマウスイベント吸収用（何もしない）
+            LogsActionMessage::Noop => (Task::none(), None),
+            // キャンセルまたはモーダル閉じる要求：モーダル状態を破棄
+            LogsActionMessage::CloseModal => {
+                self.modal = None;
+                (Task::none(), None)
+            }
+            // 非同期 Git コマンド完了：ビジー状態を解除し、結果を親画面へ委譲
+            LogsActionMessage::ActionCompleted(outcome) => {
+                self.is_busy = false;
+                (Task::none(), Some(outcome))
+            }
+            // --- Revert モーダル ---
+            LogsActionMessage::ConfirmRevert => {
+                if let Some(LogsActionModal::Revert {
+                    commits_newest_first,
+                    has_merge,
+                    ..
+                }) = self.modal.take()
+                {
+                    return (
+                        self.spawn_revert(working_dir, commits_newest_first, has_merge),
+                        None,
+                    );
+                }
+                (Task::none(), None)
+            }
+            // --- Reset モーダル ---
+            LogsActionMessage::ResetModeChanged(mode) => {
+                if let Some(LogsActionModal::Reset { mode: m, .. }) = &mut self.modal {
+                    *m = mode;
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::ConfirmReset => {
+                if let Some(LogsActionModal::Reset {
+                    full_hash, mode, ..
+                }) = self.modal.take()
+                {
+                    return (self.spawn_reset(working_dir, full_hash, mode), None);
+                }
+                (Task::none(), None)
+            }
+            // --- Create Tag モーダル ---
+            LogsActionMessage::TagNameChanged(s) => {
+                if let Some(LogsActionModal::CreateTag { tag_name, .. }) = &mut self.modal {
+                    // Git の参照名として不正な文字を除外する
+                    *tag_name = filter_ascii_ref(&s);
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::TagAnnotationChanged(s) => {
+                if let Some(LogsActionModal::CreateTag { annotation, .. }) = &mut self.modal {
+                    *annotation = s;
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::TagPushToggled(v) => {
+                if let Some(LogsActionModal::CreateTag { push_to_remote, .. }) = &mut self.modal {
+                    *push_to_remote = v;
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::ConfirmCreateTag => {
+                if let Some(LogsActionModal::CreateTag {
+                    full_hash,
+                    tag_name,
+                    annotation,
+                    push_to_remote,
+                    remote_name,
+                    ..
+                }) = self.modal.take()
+                {
+                    let name = tag_name.trim().to_string();
+                    if !name.is_empty() {
+                        return (
+                            self.spawn_create_tag(
+                                working_dir,
+                                full_hash,
+                                name,
+                                annotation.trim().to_string(),
+                                push_to_remote,
+                                remote_name,
+                            ),
+                            None,
+                        );
+                    }
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::ConfirmDeleteTagSingle => {
+                if let Some(LogsActionModal::DeleteTagSingle { tag_name }) = self.modal.take() {
+                    return (self.spawn_delete_tag(working_dir, tag_name), None);
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::DeleteTagSelected(idx) => {
+                if let Some(LogsActionModal::DeleteTagSelect { selected_idx, .. }) = &mut self.modal
+                {
+                    *selected_idx = idx;
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::ConfirmDeleteTagSelect => {
+                if let Some(LogsActionModal::DeleteTagSelect { tags, selected_idx }) =
+                    self.modal.take()
+                {
+                    if let Some(tag_name) = tags.get(selected_idx).cloned() {
+                        return (self.spawn_delete_tag(working_dir, tag_name), None);
+                    }
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::EditMessageAction(action) => {
+                if let Some(LogsActionModal::EditMessage { message, .. }) = &mut self.modal {
+                    message.perform(action);
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::ConfirmEditMessage => {
+                if let Some(LogsActionModal::EditMessage {
+                    full_hash, message, ..
+                }) = self.modal.take()
+                {
+                    let trimmed = message.text().trim().to_string();
+                    if !trimmed.is_empty() {
+                        return (
+                            self.spawn_edit_message(working_dir, full_hash, trimmed, lang),
+                            None,
+                        );
+                    }
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::ConfirmCherryPick => {
+                if let Some(LogsActionModal::CherryPick {
+                    commits_oldest_first,
+                    ..
+                }) = self.modal.take()
+                {
+                    return (
+                        self.spawn_cherry_pick(working_dir, commits_oldest_first),
+                        None,
+                    );
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::ConfirmRestoreFiles => {
+                if let Some(LogsActionModal::RestoreFiles {
+                    newest_full_hash,
+                    paths,
+                    ..
+                }) = self.modal.take()
+                {
+                    return (
+                        self.spawn_restore_files(working_dir, newest_full_hash, paths),
+                        None,
+                    );
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::CreateBranchNameChanged(s) => {
+                if let Some(LogsActionModal::CreateBranch { branch_name, .. }) = &mut self.modal {
+                    *branch_name = filter_ascii_ref(&s);
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::CreateBranchSwitchToggled(v) => {
+                if let Some(LogsActionModal::CreateBranch {
+                    switch_after_create,
+                    ..
+                }) = &mut self.modal
+                {
+                    *switch_after_create = v;
+                }
+                (Task::none(), None)
+            }
+            LogsActionMessage::ConfirmCreateBranch => {
+                if let Some(LogsActionModal::CreateBranch {
+                    base_rev,
+                    branch_name,
+                    switch_after_create,
+                    ..
+                }) = self.modal.take()
+                {
+                    let name = branch_name.trim().to_string();
+                    if !name.is_empty() {
+                        return (
+                            self.spawn_create_branch(
+                                working_dir,
+                                base_rev,
+                                name,
+                                switch_after_create,
+                                lang,
+                            ),
+                            None,
+                        );
+                    }
+                }
+                (Task::none(), None)
+            }
+        }
+    }
+
+    /// `git revert` を非同期実行します。コンフリクト停止時は Changes 画面を起動します。
+    fn spawn_revert(
+        &mut self,
+        working_dir: &Path,
+        commits_newest_first: Vec<String>,
+        has_merge: bool,
+    ) -> Task<LogsActionMessage> {
+        self.is_busy = true;
+        let wd = working_dir.to_path_buf();
+        Task::perform(
+            async move {
+                for hash in &commits_newest_first {
+                    let mut cmd = new_git_command(&wd, false);
+                    cmd.args(["revert", "--no-edit"]);
+                    // マージコミット単一選択時は第 1 親を本線として指定
+                    if has_merge {
+                        cmd.args(["-m", "1"]);
+                    }
+                    cmd.arg(hash);
+                    match cmd.output() {
+                        Ok(o) if o.status.success() => {}
+                        Ok(o) => {
+                            if resolve_git_dir(&wd).is_some_and(|d| d.join("REVERT_HEAD").exists())
+                            {
+                                spawn_changes_window(&wd);
+                                return LogsActionOutcome::RefreshNeeded;
+                            }
+                            let err = format_git_command_error(&o, "git revert");
+                            return LogsActionOutcome::RefreshWithError(err);
+                        }
+                        Err(e) => return LogsActionOutcome::RefreshWithError(e.to_string()),
+                    }
+                }
+                LogsActionOutcome::RefreshNeeded
+            },
+            LogsActionMessage::ActionCompleted,
+        )
+    }
+
+    /// `git reset` を非同期実行します。
+    fn spawn_reset(
+        &mut self,
+        working_dir: &Path,
+        full_hash: String,
+        mode: ResetMode,
+    ) -> Task<LogsActionMessage> {
+        self.is_busy = true;
+        let wd = working_dir.to_path_buf();
+        Task::perform(
+            async move {
+                let out = new_git_command(&wd, false)
+                    .args(["reset", mode.as_flag(), &full_hash])
+                    .output();
+                match out {
+                    Ok(o) if o.status.success() => {
+                        if matches!(mode, ResetMode::Soft | ResetMode::Mixed) {
+                            spawn_changes_window(&wd);
+                        }
+                        LogsActionOutcome::RefreshNeeded
+                    }
+                    Ok(o) => LogsActionOutcome::Error(format_git_command_error(&o, "git reset")),
+                    Err(e) => LogsActionOutcome::Error(e.to_string()),
+                }
+            },
+            LogsActionMessage::ActionCompleted,
+        )
+    }
+
+    /// `git cherry-pick -x` を非同期実行します。コンフリクト停止時は Changes 画面を起動します。
+    fn spawn_cherry_pick(
+        &mut self,
+        working_dir: &Path,
+        commits_oldest_first: Vec<String>,
+    ) -> Task<LogsActionMessage> {
+        self.is_busy = true;
+        let wd = working_dir.to_path_buf();
+        Task::perform(
+            async move {
+                let mut cmd = new_git_command(&wd, false);
+                cmd.args(["cherry-pick", "-x"]);
+                cmd.args(&commits_oldest_first);
+                match cmd.output() {
+                    Ok(o) if o.status.success() => LogsActionOutcome::RefreshNeeded,
+                    Ok(o) => {
+                        if resolve_git_dir(&wd)
+                            .is_some_and(|d| d.join("CHERRY_PICK_HEAD").exists())
+                        {
+                            spawn_changes_window(&wd);
+                            return LogsActionOutcome::RefreshNeeded;
+                        }
+                        let err = format_git_command_error(&o, "git cherry-pick");
+                        LogsActionOutcome::RefreshWithError(err)
+                    }
+                    Err(e) => LogsActionOutcome::Error(e.to_string()),
+                }
+            },
+            LogsActionMessage::ActionCompleted,
+        )
+    }
+
+    /// ブランチ作成（`git switch -c` または `git branch`）を非同期実行します。
+    fn spawn_create_branch(
+        &mut self,
+        working_dir: &Path,
+        base_rev: String,
+        branch_name: String,
+        switch_after_create: bool,
+        lang: Lang,
+    ) -> Task<LogsActionMessage> {
+        self.is_busy = true;
+        let wd = working_dir.to_path_buf();
+        Task::perform(
+            async move {
+                let mut cmd = new_git_command(&wd, false);
+                if switch_after_create {
+                    cmd.args(["switch", "-c", &branch_name, &base_rev]);
+                } else {
+                    cmd.args(["branch", &branch_name, &base_rev]);
+                }
+                match cmd.output() {
+                    Ok(o) if o.status.success() => {
+                        if switch_after_create {
+                            LogsActionOutcome::SwitchBranchAndRefresh(branch_name)
+                        } else {
+                            LogsActionOutcome::RefreshNeeded
+                        }
+                    }
+                    Ok(o) => {
+                        let err = format_git_command_error(
+                            &o,
+                            if switch_after_create {
+                                "git switch -c"
+                            } else {
+                                "git branch"
+                            },
+                        );
+                        let stderr = String::from_utf8_lossy(&o.stderr);
+                        let msg = if switch_after_create
+                            && stderr.contains("would be overwritten by")
+                        {
+                            format!(
+                                "{}\n\n{}",
+                                tr(lang, TextKey::SwitchOverwriteLocalChanges),
+                                err
+                            )
+                        } else {
+                            err
+                        };
+                        LogsActionOutcome::Error(msg)
+                    }
+                    Err(e) => LogsActionOutcome::Error(e.to_string()),
+                }
+            },
+            LogsActionMessage::ActionCompleted,
+        )
+    }
+
+    /// タグ作成（`git tag`）および必要に応じたリモート Push を非同期実行します。
+    fn spawn_create_tag(
+        &mut self,
+        working_dir: &Path,
+        full_hash: String,
+        tag_name: String,
+        annotation: String,
+        push_to_remote: bool,
+        remote_name: Option<String>,
+    ) -> Task<LogsActionMessage> {
+        self.is_busy = true;
+        let wd = working_dir.to_path_buf();
+        Task::perform(
+            async move {
+                let mut cmd = new_git_command(&wd, false);
+                cmd.arg("tag");
+                if !annotation.is_empty() {
+                    cmd.args(["-a", &tag_name, "-m", &annotation, &full_hash]);
+                } else {
+                    cmd.args([&tag_name, &full_hash]);
+                }
+                match cmd.output() {
+                    Ok(o) if o.status.success() => {
+                        if push_to_remote {
+                            if let Some(remote) = remote_name {
+                                let push_out = new_git_command(&wd, false)
+                                    .args(["push", &remote, &format!("refs/tags/{tag_name}")])
+                                    .output();
+                                match push_out {
+                                    Ok(po) if po.status.success() => {
+                                        LogsActionOutcome::RefreshNeeded
+                                    }
+                                    Ok(po) => LogsActionOutcome::RefreshWithError(
+                                        format_git_command_error(&po, "git push"),
+                                    ),
+                                    Err(e) => LogsActionOutcome::RefreshWithError(e.to_string()),
+                                }
+                            } else {
+                                LogsActionOutcome::RefreshNeeded
+                            }
+                        } else {
+                            LogsActionOutcome::RefreshNeeded
+                        }
+                    }
+                    Ok(o) => LogsActionOutcome::Error(format_git_command_error(&o, "git tag")),
+                    Err(e) => LogsActionOutcome::Error(e.to_string()),
+                }
+            },
+            LogsActionMessage::ActionCompleted,
+        )
+    }
+
+    /// ローカルタグ削除（`git tag -d`）を非同期実行します。
+    fn spawn_delete_tag(&mut self, working_dir: &Path, tag_name: String) -> Task<LogsActionMessage> {
+        self.is_busy = true;
+        let wd = working_dir.to_path_buf();
+        Task::perform(
+            async move {
+                let out = new_git_command(&wd, false)
+                    .args(["tag", "-d", &tag_name])
+                    .output();
+                match out {
+                    Ok(o) if o.status.success() => LogsActionOutcome::RefreshNeeded,
+                    Ok(o) => LogsActionOutcome::Error(format_git_command_error(&o, "git tag -d")),
+                    Err(e) => LogsActionOutcome::Error(e.to_string()),
+                }
+            },
+            LogsActionMessage::ActionCompleted,
+        )
+    }
+
+    /// 指定コミットから作業ツリーへファイルを復元（`git checkout <hash> -- <paths>`）し、Changes 画面を起動します。
+    fn spawn_restore_files(
+        &mut self,
+        working_dir: &Path,
+        newest_full_hash: String,
+        paths: Vec<String>,
+    ) -> Task<LogsActionMessage> {
+        self.is_busy = true;
+        let wd = working_dir.to_path_buf();
+        Task::perform(
+            async move {
+                let mut cmd = new_git_command(&wd, false);
+                cmd.args(["checkout", &newest_full_hash, "--"]);
+                cmd.args(&paths);
+                match cmd.output() {
+                    Ok(o) if o.status.success() => {
+                        spawn_changes_window(&wd);
+                        LogsActionOutcome::RefreshNeeded
+                    }
+                    Ok(o) => {
+                        LogsActionOutcome::Error(format_git_command_error(&o, "git checkout"))
+                    }
+                    Err(e) => LogsActionOutcome::Error(e.to_string()),
+                }
+            },
+            LogsActionMessage::ActionCompleted,
+        )
+    }
+
+    /// 一時ファイルへ新メッセージを書き出し、`run_edit_message_sync` を非同期実行します。
+    fn spawn_edit_message(
+        &mut self,
+        working_dir: &Path,
+        full_hash: String,
+        new_message: String,
+        lang: Lang,
+    ) -> Task<LogsActionMessage> {
+        self.is_busy = true;
+        let wd = working_dir.to_path_buf();
+        Task::perform(
+            async move {
+                let tmp_dir = std::env::temp_dir().join("crustgit");
+                if let Err(e) = std::fs::create_dir_all(&tmp_dir) {
+                    return LogsActionOutcome::Error(e.to_string());
+                }
+                let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+                let tmp_path = tmp_dir.join(format!("edit_msg_{}_{}.txt", std::process::id(), seq));
+                if let Err(e) = std::fs::write(&tmp_path, new_message.as_bytes()) {
+                    return LogsActionOutcome::Error(e.to_string());
+                }
+                let res = run_edit_message_sync(&wd, &full_hash, &tmp_path, lang);
+                let _ = std::fs::remove_file(&tmp_path);
+                match res {
+                    Ok(()) => LogsActionOutcome::RefreshNeeded,
+                    Err(err) => LogsActionOutcome::Error(err),
+                }
+            },
+            LogsActionMessage::ActionCompleted,
+        )
+    }
+
+    /// 現在開いているモーダルがあれば `iced::Element` として返します。
+    pub fn view_modal(&self, lang: Lang) -> Option<Element<'_, LogsActionMessage>> {
+        let modal = self.modal.as_ref()?;
+        let body: Element<'_, LogsActionMessage> = match modal {
+            // --- 1. Revert 確認モーダル ---
+            LogsActionModal::Revert {
+                has_merge,
+                short_list,
+                current_branch,
+                ..
+            } => {
+                let mut col = Column::new().spacing(10).width(440);
+                // タイトル・対象コミット説明
+                col = col.push(text(crate::i18n::tr(lang, crate::i18n::TextKey::RevertCommitsTitle)).size(16));
+                col = col.push(
+                    row![
+                        text(format!(
+                            "Create new revert commit(s) on '{current_branch}' for: "
+                        ))
+                        .size(13),
+                        text(short_list.as_str())
+                            .font(crate::fonts::MONO_FONT)
+                            .size(13),
+                    ]
+                    .align_y(Alignment::Center),
+                );
+                // マージコミットを含む場合の `-m 1` 注記
+                if *has_merge {
+                    col = col.push(
+                        text(crate::i18n::tr(lang, crate::i18n::TextKey::RevertMergeMainlineNote))
+                            .size(12)
+                            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
+                    );
+                }
+                // フッターボタン群（右寄せ: Revert 確定 / キャンセル）
+                col = col.push(
+                    row![
+                        space::horizontal(),
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::RevertButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::ConfirmRevert),
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::CloseModal),
+                    ]
+                    .spacing(8),
+                );
+                col.into()
+            }
+            // --- 2. Reset 確認・モード選択モーダル ---
+            LogsActionModal::Reset {
+                short_hash,
+                current_branch,
+                mode,
+                is_pushed,
+                ..
+            } => {
+                let mut col = Column::new().spacing(10).width(460);
+                // タイトル
+                col = col.push(
+                    row![
+                        text(format!("Reset '{current_branch}' to ")).size(16),
+                        text(short_hash.as_str())
+                            .font(crate::fonts::MONO_FONT)
+                            .size(16),
+                    ]
+                    .align_y(Alignment::Center),
+                );
+                // Push 済みコミットに対する警告
+                if *is_pushed {
+                    col = col.push(
+                        text(crate::i18n::tr(lang, crate::i18n::TextKey::RewriteHistoryWarning))
+                            .size(12)
+                            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
+                    );
+                }
+                // Hard モード選択時の破壊的変更警告
+                if *mode == ResetMode::Hard {
+                    col = col.push(
+                        text(crate::i18n::tr(lang, crate::i18n::TextKey::ResetHardWarning))
+                            .size(12)
+                            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextError)),
+                    );
+                }
+                // リセットモード選択ラジオボタン群（Soft / Mixed / Hard）
+                col = col.push(
+                    column![
+                        radio(
+                            crate::i18n::tr(lang, crate::i18n::TextKey::ResetSoftOption),
+                            ResetMode::Soft,
+                            Some(*mode),
+                            LogsActionMessage::ResetModeChanged,
+                        )
+                        .size(14),
+                        radio(
+                            crate::i18n::tr(lang, crate::i18n::TextKey::ResetMixedOption),
+                            ResetMode::Mixed,
+                            Some(*mode),
+                            LogsActionMessage::ResetModeChanged,
+                        )
+                        .size(14),
+                        radio(
+                            crate::i18n::tr(lang, crate::i18n::TextKey::ResetHardOption),
+                            ResetMode::Hard,
+                            Some(*mode),
+                            LogsActionMessage::ResetModeChanged,
+                        )
+                        .size(14),
+                    ]
+                    .spacing(6),
+                );
+                // フッターボタン群（右寄せ: Reset 確定 / キャンセル）
+                col = col.push(
+                    row![
+                        space::horizontal(),
+                        button(text(format!("Reset ({})", mode.label())).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::ConfirmReset),
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::CloseModal),
+                    ]
+                    .spacing(8),
+                );
+                col.into()
+            }
+            // --- 3. Cherry-pick 確認モーダル ---
+            LogsActionModal::CherryPick {
+                commits_oldest_first,
+                current_branch,
+            } => {
+                let mut col = Column::new().spacing(10).width(440);
+                // タイトル・適用件数説明
+                col = col.push(text(crate::i18n::tr(lang, crate::i18n::TextKey::CherryPickCommitsTitle)).size(16));
+                col = col.push(
+                    text(format!(
+                        "Apply {} commit(s) onto '{current_branch}'?",
+                        commits_oldest_first.len()
+                    ))
+                    .size(13),
+                );
+                // フッターボタン群（右寄せ: Cherry-pick 確定 / キャンセル）
+                col = col.push(
+                    row![
+                        space::horizontal(),
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CherryPickButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::ConfirmCherryPick),
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::CloseModal),
+                    ]
+                    .spacing(8),
+                );
+                col.into()
+            }
+            // --- 4. Restore Files 確認モーダル ---
+            LogsActionModal::RestoreFiles {
+                newest_short_hash,
+                paths,
+                ..
+            } => {
+                let mut col = Column::new().spacing(10).width(460);
+                // タイトル・復元対象件数説明
+                col = col.push(text(crate::i18n::tr(lang, crate::i18n::TextKey::RestoreFilesTitle)).size(16));
+                col = col.push(
+                    row![
+                        text(format!("Restore {} file(s) from commit ", paths.len())).size(13),
+                        text(newest_short_hash.as_str())
+                            .font(crate::fonts::MONO_FONT)
+                            .size(13),
+                        text(" into working tree?").size(13),
+                    ]
+                    .align_y(Alignment::Center),
+                );
+                // 復元対象ファイルパスのスクロール可能プレビュー（最大 10 件表示）
+                let mut list = Column::new().spacing(2);
+                for p in paths.iter().take(10) {
+                    list = list.push(text(format!("  {p}")).size(12));
+                }
+                if paths.len() > 10 {
+                    list = list.push(text(format!("  ... and {} more", paths.len() - 10)).size(12));
+                }
+                col = col.push(scrollable(list).height(Length::Fixed(100.0)));
+                // フッターボタン群（右寄せ: Restore 確定 / キャンセル）
+                col = col.push(
+                    row![
+                        space::horizontal(),
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::RestoreButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::ConfirmRestoreFiles),
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::CloseModal),
+                    ]
+                    .spacing(8),
+                );
+                col.into()
+            }
+            // --- 5. Create Tag モーダル ---
+            LogsActionModal::CreateTag {
+                short_hash,
+                tag_name,
+                annotation,
+                push_to_remote,
+                remote_name,
+                ..
+            } => {
+                let can_ok = !tag_name.trim().is_empty();
+                let mut col = Column::new().spacing(10).width(440);
+                // タイトル
+                col = col.push(
+                    row![
+                        text("Create Tag at ").size(16),
+                        text(short_hash.as_str())
+                            .font(crate::fonts::MONO_FONT)
+                            .size(16),
+                    ]
+                    .align_y(Alignment::Center),
+                );
+                // タグ名入力欄（on_input で ASCII 参照名フィルタリング）
+                col = col.push(
+                    text_input(
+                        crate::i18n::tr(lang, crate::i18n::TextKey::TagNamePlaceholder),
+                        tag_name,
+                    )
+                        .on_input(LogsActionMessage::TagNameChanged)
+                        .size(13)
+                        .padding(6),
+                );
+                // 注釈メッセージ入力欄（空なら軽量タグ）
+                col = col.push(
+                    text_input(
+                        crate::i18n::tr(lang, crate::i18n::TextKey::TagAnnotationPlaceholder),
+                        annotation,
+                    )
+                        .on_input(LogsActionMessage::TagAnnotationChanged)
+                        .size(13)
+                        .padding(6),
+                );
+                // リモートが存在する場合のみ Push チェックボックスを表示
+                if let Some(remote) = remote_name {
+                    col = col.push(
+                        checkbox(*push_to_remote)
+                            .label(crate::i18n::tr_push_tag_to_remote(lang, remote))
+                            .on_toggle(LogsActionMessage::TagPushToggled)
+                            .size(14),
+                    );
+                }
+                // 作成ボタン（タグ名が空の間は on_press を付けず無効化）
+                let mut ok_btn = button(
+                    text(crate::i18n::tr(lang, crate::i18n::TextKey::CreateButton)).size(13),
+                )
+                .padding([6, 14]);
+                if can_ok {
+                    ok_btn = ok_btn.on_press(LogsActionMessage::ConfirmCreateTag);
+                }
+                col = col.push(
+                    row![
+                        space::horizontal(),
+                        ok_btn,
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::CloseModal),
+                    ]
+                    .spacing(8),
+                );
+                col.into()
+            }
+            LogsActionModal::DeleteTagSingle { tag_name } => {
+                let mut col = Column::new().spacing(10).width(400);
+                col = col.push(text(crate::i18n::tr(lang, crate::i18n::TextKey::DeleteTagTitle)).size(16));
+                col = col.push(text(format!("Delete local tag '{tag_name}'?")).size(13));
+                col = col.push(
+                    row![
+                        space::horizontal(),
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::DeleteButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::ConfirmDeleteTagSingle),
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::CloseModal),
+                    ]
+                    .spacing(8),
+                );
+                col.into()
+            }
+            LogsActionModal::DeleteTagSelect { tags, selected_idx } => {
+                let mut col = Column::new().spacing(10).width(400);
+                col = col.push(text(crate::i18n::tr(lang, crate::i18n::TextKey::SelectTagToDeleteTitle)).size(16));
+                let mut list = Column::new().spacing(4);
+                for (i, t) in tags.iter().enumerate() {
+                    list = list.push(
+                        radio(
+                            t.as_str(),
+                            i,
+                            Some(*selected_idx),
+                            LogsActionMessage::DeleteTagSelected,
+                        )
+                        .size(14),
+                    );
+                }
+                col = col.push(scrollable(list).height(Length::Fixed(120.0)));
+                col = col.push(
+                    row![
+                        space::horizontal(),
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::DeleteButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::ConfirmDeleteTagSelect),
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::CloseModal),
+                    ]
+                    .spacing(8),
+                );
+                col.into()
+            }
+            LogsActionModal::EditMessage {
+                short_hash,
+                message,
+                is_pushed,
+                other_author,
+                ..
+            } => {
+                let can_ok = !message.text().trim().is_empty();
+                let mut col = Column::new().spacing(10).width(500);
+                col = col.push(
+                    row![
+                        text("Edit Commit Message (").size(16),
+                        text(short_hash.as_str())
+                            .font(crate::fonts::MONO_FONT)
+                            .size(16),
+                        text(")").size(16),
+                    ]
+                    .align_y(Alignment::Center),
+                );
+                if *is_pushed {
+                    col = col.push(
+                        text(crate::i18n::tr(lang, crate::i18n::TextKey::RewriteHistoryWarning))
+                            .size(12)
+                            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
+                    );
+                }
+                if let Some(author) = other_author {
+                    col = col.push(
+                        text(
+                            crate::i18n::tr(
+                                lang,
+                                crate::i18n::TextKey::EditMessageOtherAuthorWarning,
+                            )
+                            .replace("{author}", author),
+                        )
+                        .size(12)
+                        .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
+                    );
+                }
+                col = col.push(
+                    text_editor(message)
+                        .placeholder(crate::i18n::tr(
+                            lang,
+                            crate::i18n::TextKey::CommitMessagePlaceholder,
+                        ))
+                        .on_action(LogsActionMessage::EditMessageAction)
+                        .size(13)
+                        .padding(6)
+                        .height(Length::Fixed(96.0)),
+                );
+                let mut ok_btn = button(
+                    text(crate::i18n::tr(lang, crate::i18n::TextKey::SaveButton)).size(13),
+                )
+                .padding([6, 14]);
+                if can_ok {
+                    ok_btn = ok_btn.on_press(LogsActionMessage::ConfirmEditMessage);
+                }
+                col = col.push(
+                    row![
+                        space::horizontal(),
+                        ok_btn,
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::CloseModal),
+                    ]
+                    .spacing(8),
+                );
+                col.into()
+            }
+            LogsActionModal::CreateBranch {
+                short_hash,
+                branch_name,
+                switch_after_create,
+                ..
+            } => {
+                let can_ok = !branch_name.trim().is_empty();
+                let mut col = Column::new().spacing(10).width(440);
+                col = col.push(
+                    row![
+                        text("Create New Branch from ").size(16),
+                        text(short_hash.as_str())
+                            .font(crate::fonts::MONO_FONT)
+                            .size(16),
+                    ]
+                    .align_y(Alignment::Center),
+                );
+                col = col.push(
+                    text_input(
+                        crate::i18n::tr(lang, crate::i18n::TextKey::BranchNamePlaceholder),
+                        branch_name,
+                    )
+                        .on_input(LogsActionMessage::CreateBranchNameChanged)
+                        .size(13)
+                        .padding(6),
+                );
+                col = col.push(
+                    checkbox(*switch_after_create)
+                        .label(crate::i18n::tr(lang, crate::i18n::TextKey::SwitchAfterCreate))
+                        .on_toggle(LogsActionMessage::CreateBranchSwitchToggled)
+                        .size(14),
+                );
+                let mut ok_btn = button(
+                    text(crate::i18n::tr(lang, crate::i18n::TextKey::CreateButton)).size(13),
+                )
+                .padding([6, 14]);
+                if can_ok {
+                    ok_btn = ok_btn.on_press(LogsActionMessage::ConfirmCreateBranch);
+                }
+                col = col.push(
+                    row![
+                        space::horizontal(),
+                        ok_btn,
+                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(LogsActionMessage::CloseModal),
+                    ]
+                    .spacing(8),
+                );
+                col.into()
+            }
+        };
+
+        // モーダル本体をカード型のコンテナで包む（背景色・枠線・角丸を適用）
+        let card = container(body)
+            .padding(16)
+            .style(|theme| container::Style {
+                background: Some(Background::Color(crate::theme::ColorKey::SurfaceCardBg.from_iced(theme))),
+                border: Border {
+                    color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..Default::default()
+            });
+
+        // 画面全体を覆う半透明バックドロップとマウスイベント吸収レイヤー
+        // 各マウスイベントを Noop へ流すことで、背後のコミット一覧へのクリック・スクロール貫通を防ぐ
+        let backdrop = mouse_area(
+            container(card)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+                .style(|theme| container::Style {
+                    background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
+                    ..Default::default()
+                }),
+        )
+        .on_press(LogsActionMessage::Noop)
+        .on_right_press(LogsActionMessage::Noop)
+        .on_middle_press(LogsActionMessage::Noop)
+        .on_scroll(|_| LogsActionMessage::Noop)
+        .on_move(|_| LogsActionMessage::Noop);
+
+        Some(backdrop.into())
+    }
+}
+
+/// `Edit Message` の同期実行本体（`HEAD` なら `--amend`、過去コミットなら `rebase -i`）。
+fn run_edit_message_sync(
+    working_dir: &Path,
+    full_hash: &str,
+    tmp_msg_path: &Path,
+    lang: Lang,
+) -> Result<(), String> {
+    // 1. 現在の HEAD ハッシュを取得し、対象が HEAD 自身なら `commit --amend` で即座に更新する
+    let head_hash = new_git_command(working_dir, false)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+
+    if head_hash == full_hash {
+        let out = new_git_command(working_dir, false)
+            .args(["commit", "--amend", "--only", "-F"])
+            .arg(tmp_msg_path)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(format_git_command_error(&out, "git commit --amend"));
+        }
+        return Ok(());
+    }
+
+    // 過去コミット編集時は未コミット変更があると rebase -i が失敗するため事前ブロックする
+    let status_out = new_git_command(working_dir, false)
+        .args(["status", "--porcelain", "--untracked-files=no"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !String::from_utf8_lossy(&status_out.stdout).trim().is_empty() {
+        return Err(tr(lang, TextKey::EditMessageUncommittedBlocked).to_string());
+    }
+
+    // 対象範囲にマージコミットが含まれる場合は履歴破壊を防ぐためブロックする
+    let merges_out = new_git_command(working_dir, false)
+        .args(["rev-list", "--merges", &format!("{full_hash}..HEAD")])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !String::from_utf8_lossy(&merges_out.stdout).trim().is_empty() {
+        return Err(tr(lang, TextKey::EditMessageMergeCommitBlocked).to_string());
+    }
+
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe_quoted = normalize_exe_for_git_sh(&exe);
+
+    let has_parent = new_git_command(working_dir, false)
+        .args(["rev-parse", "--verify", &format!("{full_hash}^")])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    let mut cmd = new_git_command(working_dir, false);
+    cmd.env("CRUSTGIT_EDIT_MSG_FILE", tmp_msg_path);
+    cmd.env(
+        "GIT_SEQUENCE_EDITOR",
+        format!("{exe_quoted} --internal-reword-todo"),
+    );
+    cmd.env("GIT_EDITOR", format!("{exe_quoted} --internal-apply-msg"));
+    if has_parent {
+        cmd.args(["rebase", "-i", &format!("{full_hash}^")]);
+    } else {
+        cmd.args(["rebase", "-i", "--root"]);
+    }
+
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        // フック等で失敗し rebase-merge が残留した場合は自動でロールバックする
+        let has_rebase_merge = resolve_git_dir(working_dir)
+            .map(|d| d.join("rebase-merge").exists())
+            .unwrap_or(false);
+        if has_rebase_merge {
+            let _ = new_git_command(working_dir, false)
+                .args(["rebase", "--abort"])
+                .output();
+        }
+        return Err(format_git_command_error(&out, "git rebase -i"));
+    }
+
+    Ok(())
+}
+
+/// 対象コミットの作成者が現在の Git ユーザーと異なる場合、表示用の作成者名を返します。
+#[allow(dead_code)]
+fn check_other_author(working_dir: &Path, commit: &CommitEntry) -> Option<String> {
+    let git_email = new_git_command(working_dir, false)
+        .args(["config", "user.email"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    if !git_email.is_empty() && !commit.author_email.is_empty() {
+        if git_email.eq_ignore_ascii_case(&commit.author_email) {
+            return None;
+        }
+        return Some(format!("{} <{}>", commit.author_name, commit.author_email));
+    }
+
+    let git_name = new_git_command(working_dir, false)
+        .args(["config", "user.name"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    if !git_name.is_empty() && git_name != commit.author_name {
+        return Some(commit.author_name.clone());
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_commit(hash: &str) -> CommitEntry {
+        CommitEntry {
+            full_hash: hash.to_string(),
+            short_hash: hash.chars().take(7).collect(),
+            parents: Vec::new(),
+            refs: Vec::new(),
+            subject: String::new(),
+            body: String::new(),
+            author_name: String::new(),
+            author_email: String::new(),
+            date: String::new(),
+        }
+    }
+
+    #[test]
+    fn test_order_commits_for_revert_and_cherry_pick() {
+        let c1 = dummy_commit("1111111111111111111111111111111111111111");
+        let c2 = dummy_commit("2222222222222222222222222222222222222222");
+        let c3 = dummy_commit("3333333333333333333333333333333333333333");
+        let oldest_to_newest = vec![&c1, &c2, &c3];
+
+        assert_eq!(
+            order_commits_for_revert(&oldest_to_newest),
+            vec![
+                "3333333333333333333333333333333333333333",
+                "2222222222222222222222222222222222222222",
+                "1111111111111111111111111111111111111111",
+            ]
+        );
+        assert_eq!(
+            order_commits_for_cherry_pick(&oldest_to_newest),
+            vec![
+                "1111111111111111111111111111111111111111",
+                "2222222222222222222222222222222222222222",
+                "3333333333333333333333333333333333333333",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_normalize_exe_for_git_sh() {
+        let p = Path::new(r"C:\Program Files\CrustGit\crustgit.exe");
+        assert_eq!(
+            normalize_exe_for_git_sh(p),
+            "'C:/Program Files/CrustGit/crustgit.exe'"
+        );
+    }
+
+    #[test]
+    fn test_is_on_head_first_parent() {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("crustgit_test_first_parent_{seq}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let run = |args: &[&str]| -> String {
+            let out = new_git_command(&dir, false)
+                .args(args)
+                .output()
+                .expect("git command failed");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        run(&["init", "-b", "main"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["config", "user.email", "test@example.com"]);
+
+        // M1 (初回コミット)
+        std::fs::write(dir.join("a.txt"), "m1\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-m", "M1"]);
+        let m1 = run(&["rev-parse", "HEAD"]);
+
+        // ブランチ feature 作成 (F1 -> F2)
+        run(&["checkout", "-b", "feature"]);
+        std::fs::write(dir.join("b.txt"), "f1\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-m", "F1"]);
+        let f1 = run(&["rev-parse", "HEAD"]);
+
+        std::fs::write(dir.join("b.txt"), "f2\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-m", "F2"]);
+        let f2 = run(&["rev-parse", "HEAD"]);
+
+        // main に戻って M2 を作成し、feature を --no-ff でマージ
+        run(&["checkout", "main"]);
+        std::fs::write(dir.join("a.txt"), "m2\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-m", "M2"]);
+        let m2 = run(&["rev-parse", "HEAD"]);
+
+        run(&["merge", "--no-ff", "feature", "-m", "Merge feature"]);
+        let merge_head = run(&["rev-parse", "HEAD"]);
+
+        assert!(is_on_head_first_parent(&dir, &merge_head));
+        assert!(is_on_head_first_parent(&dir, &m2));
+        assert!(is_on_head_first_parent(&dir, &m1));
+        assert!(!is_on_head_first_parent(&dir, &f2));
+        assert!(!is_on_head_first_parent(&dir, &f1));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_is_on_head_first_parent_forward_and_diverged() {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("crustgit_test_first_parent_fwd_{seq}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let run = |args: &[&str]| -> String {
+            let out = new_git_command(&dir, false)
+                .args(args)
+                .output()
+                .expect("git command failed");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        run(&["init", "-b", "main"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["config", "user.email", "test@example.com"]);
+
+        // M0 -> feature(F1)
+        //    -> M1 -> M2 -> Merge(M2 + F1) の履歴を作成
+        std::fs::write(dir.join("a.txt"), "m0\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-m", "M0"]);
+        let m0 = run(&["rev-parse", "HEAD"]);
+
+        run(&["checkout", "-b", "feature"]);
+        std::fs::write(dir.join("b.txt"), "f1\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-m", "F1"]);
+        let f1 = run(&["rev-parse", "HEAD"]);
+
+        run(&["checkout", "main"]);
+        std::fs::write(dir.join("a.txt"), "m1\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-m", "M1"]);
+        let m1 = run(&["rev-parse", "HEAD"]);
+
+        std::fs::write(dir.join("a.txt"), "m2\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-m", "M2"]);
+        let m2 = run(&["rev-parse", "HEAD"]);
+
+        run(&["merge", "--no-ff", "feature", "-m", "Merge feature"]);
+        let merge_head = run(&["rev-parse", "HEAD"]);
+
+        // 別ブランチとして分岐するコミット D1 を M1 から作成
+        run(&["checkout", "-b", "diverged", &m1]);
+        std::fs::write(dir.join("c.txt"), "d1\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-m", "D1"]);
+        let d1 = run(&["rev-parse", "HEAD"]);
+
+        // main を M1 に Reset して、分岐していない前方コミットへの判定を確認する
+        run(&["checkout", "main"]);
+        run(&["reset", "--hard", &m1]);
+
+        // M1(HEAD) から見て本線上の前方コミット (M2, merge_head) は true
+        assert_eq!(compute_ancestor_cache(&dir, std::slice::from_ref(&m1)), (true, true));
+        assert_eq!(compute_ancestor_cache(&dir, std::slice::from_ref(&m2)), (false, true));
+        assert_eq!(
+            compute_ancestor_cache(&dir, std::slice::from_ref(&merge_head)),
+            (false, true)
+        );
+        assert!(is_on_head_first_parent(&dir, &m2));
+        assert!(is_on_head_first_parent(&dir, &merge_head));
+        assert!(is_on_head_first_parent(&dir, &m0));
+
+        // サイドブランチ上の F1（M0 から分岐し M1 の祖先でも子孫でもない）は false
+        assert_eq!(compute_ancestor_cache(&dir, std::slice::from_ref(&f1)), (false, false));
+        assert!(!is_on_head_first_parent(&dir, &f1));
+
+        // さらに main を分岐状態 (D1) へ進めた場合、M2 / merge_head へは分岐しているため false
+        run(&["reset", "--hard", &d1]);
+        assert_eq!(compute_ancestor_cache(&dir, std::slice::from_ref(&m2)), (false, false));
+        assert_eq!(
+            compute_ancestor_cache(&dir, std::slice::from_ref(&merge_head)),
+            (false, false)
+        );
+        assert!(!is_on_head_first_parent(&dir, &m2));
+        assert!(!is_on_head_first_parent(&dir, &merge_head));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_invalidate_cache() {
+        let mut ctrl = LogsActionController::new();
+        ctrl.cached_ancestor_key = vec!["abc123".to_string()];
+        ctrl.cached_all_ancestors = true;
+        ctrl.cached_single_on_first_parent = true;
+
+        ctrl.invalidate_cache();
+
+        assert!(ctrl.cached_ancestor_key.is_empty());
+        assert!(!ctrl.cached_all_ancestors);
+        assert!(!ctrl.cached_single_on_first_parent);
+
+        ctrl.apply_ancestor_cache(vec!["def456".to_string()], true, false);
+        assert_eq!(ctrl.cached_ancestor_key(), ["def456"]);
+        assert!(ctrl.cached_all_ancestors());
+        assert!(!ctrl.cached_single_on_first_parent());
+    }
+}
