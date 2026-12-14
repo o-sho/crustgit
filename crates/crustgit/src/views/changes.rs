@@ -121,6 +121,8 @@ pub enum ActiveModal {
     AbortConfirm(SpecialStatus),
     /// `index.lock` 削除の確認ダイアログ。
     RemoveIndexLockConfirm(PathBuf),
+    /// Amend 時に既存メッセージを上書きするかの確認ダイアログ。
+    AmendOverwriteConfirm(String),
     /// 過去のコミットメッセージ履歴選択モーダル。
     CommitHistory,
     /// Stash 作成モーダル。
@@ -213,10 +215,16 @@ pub enum Message {
     /// キーボード修飾キー状態更新（Ctrl / Shift 判定用）。
     #[allow(dead_code)]
     ModifiersChanged(Modifiers),
-    /// コミットメッセージ編集アクション。
-    CommitMessageAction(text_editor::Action),
+    /// コミットタイトル入力変更。
+    CommitTitleChanged(String),
+    /// コミットメッセージ（ボディ）編集アクション。
+    CommitBodyAction(text_editor::Action),
     /// Amend チェックボックス変更。
     ToggleAmend(bool),
+    /// Amend 上書き確認モーダルで Yes（上書き）を選択。
+    ConfirmAmendOverwrite,
+    /// Amend 上書き確認モーダルで No（既存メッセージ維持）を選択。
+    CancelAmendOverwrite,
     /// New Branch チェックボックス変更。
     ToggleNewBranch(bool),
     /// New Branch 名入力変更。
@@ -357,8 +365,9 @@ pub struct ChangesApp {
     last_click: Option<(ContextSection, String, std::time::Instant)>,
 
     // --- コミットメッセージ・スプリッター・オプション ---
-    commit_message: text_editor::Content,
-    commit_editor_height: f32,
+    commit_title: String,
+    commit_body: text_editor::Content,
+    footer_height: f32,
     dragging_editor_splitter: bool,
     drag_start_y: f32,
     drag_start_height: f32,
@@ -405,11 +414,12 @@ impl ChangesApp {
             modifiers: Modifiers::empty(),
             cursor_position: Point::ORIGIN,
             last_click: None,
-            commit_message: text_editor::Content::new(),
-            commit_editor_height: 96.0,
+            commit_title: String::new(),
+            commit_body: text_editor::Content::new(),
+            footer_height: 180.0,
             dragging_editor_splitter: false,
             drag_start_y: 0.0,
-            drag_start_height: 96.0,
+            drag_start_height: 180.0,
             preset_applied_for_special: false,
             pending_commit_message: None,
             amend: false,
@@ -487,6 +497,29 @@ impl ChangesApp {
         };
         list.iter().find(|f| f.path == path)
     }
+
+    /// コミットタイトル・ボディ双方が未入力（空白のみ含む）かどうかを返します。
+    fn is_commit_message_empty(&self) -> bool {
+        self.commit_title.trim().is_empty() && self.commit_body.text().trim().is_empty()
+    }
+
+    /// コミットメッセージ全文をタイトル・ボディに分割して入力欄へ反映します。
+    fn set_commit_message_fields(&mut self, msg: &str) {
+        self.clear_commit_message_fields();
+        let (title, body) = split_commit_message(msg);
+        self.commit_title = title;
+        self.commit_body = if body.is_empty() {
+            text_editor::Content::new()
+        } else {
+            text_editor::Content::with_text(&body)
+        };
+    }
+
+    /// コミットタイトル・ボディをクリアします。
+    fn clear_commit_message_fields(&mut self) {
+        self.commit_title.clear();
+        self.commit_body = text_editor::Content::new();
+    }
 }
 
 
@@ -508,11 +541,9 @@ impl ChangesApp {
                     Ok(snap) => {
                         // 特殊状態（Merge/Rebase 等）の初回読み込み時のみ、デフォルトコミットメッセージを自動入力
                         if snap.special_status.is_some() || snap.default_commit_message.is_some() {
-                            if !self.preset_applied_for_special
-                                && self.commit_message.text().trim().is_empty()
-                            {
+                            if !self.preset_applied_for_special && self.is_commit_message_empty() {
                                 if let Some(msg) = &snap.default_commit_message {
-                                    self.commit_message = text_editor::Content::with_text(msg);
+                                    self.set_commit_message_fields(msg);
                                 }
                                 self.preset_applied_for_special = true;
                             }
@@ -538,7 +569,7 @@ impl ChangesApp {
                         if let Some(msg) = self.pending_commit_message.take() {
                             self.settings.record_commit_message(&msg);
                             let _ = self.settings.save();
-                            self.commit_message = text_editor::Content::new();
+                            self.clear_commit_message_fields();
                             self.amend = false;
                             self.new_branch = false;
                             self.new_branch_name.clear();
@@ -739,33 +770,45 @@ impl ChangesApp {
                 self.cursor_position = pos;
                 if self.dragging_editor_splitter {
                     let delta = self.drag_start_y - pos.y;
-                    let max_h = (self.window_size.height - 260.0).max(160.0);
-                    self.commit_editor_height =
-                        (self.drag_start_height + delta).clamp(64.0, max_h);
+                    let max_h = (self.window_size.height - 180.0).max(200.0);
+                    self.footer_height = (self.drag_start_height + delta).clamp(128.0, max_h);
                 }
             }
             Message::EditorSplitterPressed => {
                 self.dragging_editor_splitter = true;
                 self.drag_start_y = self.cursor_position.y;
-                self.drag_start_height = self.commit_editor_height;
+                self.drag_start_height = self.footer_height;
             }
             Message::MouseReleased => {
                 self.dragging_editor_splitter = false;
             }
             Message::ModifiersChanged(m) => self.modifiers = m,
-            Message::CommitMessageAction(action) => {
-                self.commit_message.perform(action);
+            Message::CommitTitleChanged(title) => {
+                self.commit_title = title;
+            }
+            Message::CommitBodyAction(action) => {
+                self.commit_body.perform(action);
             }
             Message::ToggleAmend(v) => {
                 if self.snapshot.special_status.is_some() {
                     return Task::none();
                 }
                 self.amend = v;
-                if v && self.commit_message.text().trim().is_empty() {
-                    if let Some(msg) = load_last_commit_message(&self.working_dir) {
-                        self.commit_message = text_editor::Content::with_text(&msg);
+                if v && let Some(msg) = load_last_commit_message(&self.working_dir) {
+                    if self.is_commit_message_empty() {
+                        self.set_commit_message_fields(&msg);
+                    } else {
+                        self.active_modal = Some(ActiveModal::AmendOverwriteConfirm(msg));
                     }
                 }
+            }
+            Message::ConfirmAmendOverwrite => {
+                if let Some(ActiveModal::AmendOverwriteConfirm(msg)) = self.active_modal.take() {
+                    self.set_commit_message_fields(&msg);
+                }
+            }
+            Message::CancelAmendOverwrite => {
+                self.active_modal = None;
             }
             Message::ToggleNewBranch(v) => self.new_branch = v,
             Message::NewBranchNameChanged(v) => self.new_branch_name = filter_ascii_ref(&v),
@@ -775,13 +818,13 @@ impl ChangesApp {
                 }
                 let amend = self.amend && self.snapshot.special_status.is_none();
                 // 入力・競合・ステージ状態の事前バリデーション
-                let msg = self.commit_message.text().trim().to_string();
-                if msg.is_empty() {
+                if self.commit_title.trim().is_empty() {
                     self.active_modal = Some(ActiveModal::Error(
                         tr(self.lang(), TextKey::CommitMessageEmptyError).to_string(),
                     ));
                     return Task::none();
                 }
+                let msg = join_commit_message(&self.commit_title, &self.commit_body.text());
                 if !self.snapshot.unmerged.is_empty() {
                     self.active_modal = Some(ActiveModal::Error(
                         tr(self.lang(), TextKey::UnresolvedConflictsCommitError).to_string(),
@@ -874,7 +917,7 @@ impl ChangesApp {
                 if !self.snapshot.unmerged.is_empty() {
                     return Task::none();
                 }
-                let msg = self.commit_message.text().trim().to_string();
+                let msg = join_commit_message(&self.commit_title, &self.commit_body.text());
                 if !msg.is_empty() {
                     self.pending_commit_message = Some(msg.clone());
                 }
@@ -960,7 +1003,7 @@ impl ChangesApp {
             }
             Message::OpenCommitHistory => self.active_modal = Some(ActiveModal::CommitHistory),
             Message::SelectCommitHistory(msg) => {
-                self.commit_message = text_editor::Content::with_text(&msg);
+                self.set_commit_message_fields(&msg);
                 self.active_modal = None;
             }
             Message::CloseContextMenu => self.context_menu = None,
@@ -2027,14 +2070,23 @@ impl ChangesApp {
 
         col = col.push(splitter);
 
-        let editor_h = self.commit_editor_height;
+        // 1行目: コミットタイトル（単一行）
+        col = col.push(
+            text_input(
+                tr(lang, TextKey::CommitTitlePlaceholder),
+                &self.commit_title,
+            )
+            .on_input(Message::CommitTitleChanged)
+            .width(Length::Fill)
+            .size(13),
+        );
 
-        // 複数行対応のコミットメッセージ入力欄
+        // 複数行対応のコミットボディ入力欄（フッター内の残余高さを埋める Fill 要素）
         col = col.push(
             container(
-                crate::views::multiline_editor::scrollable_text_editor(&self.commit_message)
+                crate::views::multiline_editor::scrollable_text_editor(&self.commit_body)
                     .placeholder(tr(lang, TextKey::CommitMessagePlaceholder))
-                    .on_action(Message::CommitMessageAction)
+                    .on_action(Message::CommitBodyAction)
                     .size(13)
                     .style(|theme: &iced::Theme, status| {
                         let mut s = text_editor::default(theme, status);
@@ -2043,7 +2095,7 @@ impl ChangesApp {
                     }),
             )
             .width(Length::Fill)
-            .height(editor_h)
+            .height(Length::Fill)
             .padding(1)
             .style(|theme: &iced::Theme| {
                 let palette = theme.extended_palette();
@@ -2101,7 +2153,7 @@ impl ChangesApp {
             );
         }
 
-        let has_message = !self.commit_message.text().trim().is_empty();
+        let has_message = !self.commit_title.trim().is_empty();
         let can_commit = self.snapshot.unmerged.is_empty()
             && (!self.snapshot.staged.is_empty() || amend_checked)
             && has_message
@@ -2124,6 +2176,7 @@ impl ChangesApp {
 
         container(col)
             .width(Length::Fill)
+            .height(self.footer_height)
             .into()
     }
 }
@@ -2530,6 +2583,24 @@ impl ChangesApp {
                             .into(),
                         button(text(tr(self.lang(), TextKey::CancelButton)))
                             .on_press(Message::CloseModal)
+                            .into(),
+                    ],
+                    Message::NoOp,
+                );
+            }
+            ActiveModal::AmendOverwriteConfirm(_) => {
+                return crate::views::message_modal(
+                    crate::views::ModalSeverity::Warning,
+                    tr(self.lang(), TextKey::ConfirmAmendOverwriteTitle),
+                    text(tr(self.lang(), TextKey::ConfirmAmendOverwriteMessage)).size(13),
+                    440.0,
+                    None,
+                    vec![
+                        button(text(tr(self.lang(), TextKey::YesButton)))
+                            .on_press(Message::ConfirmAmendOverwrite)
+                            .into(),
+                        button(text(tr(self.lang(), TextKey::NoButton)))
+                            .on_press(Message::CancelAmendOverwrite)
                             .into(),
                     ],
                     Message::NoOp,
@@ -3203,6 +3274,43 @@ fn section_action_button_style(theme: &iced::Theme, status: button::Status) -> b
     }
 }
 
+/// コミットメッセージ全文を「1行目（タイトル）」と「ボディ」に分割します。
+///
+/// 2行目が空行（空白のみ含む）の場合はその1行をスキップして3行目以降をボディとし、
+/// 2行目が空でない場合は2行目以降をそのままボディとして保持します。
+fn split_commit_message(msg: &str) -> (String, String) {
+    let normalized = msg.replace("\r\n", "\n").replace('\r', "\n");
+    let Some((first, rest)) = normalized.split_once('\n') else {
+        return (normalized.trim_end().to_string(), String::new());
+    };
+    let title = first.trim_end().to_string();
+    let body = if let Some((second, after_second)) = rest.split_once('\n') {
+        if second.trim().is_empty() {
+            after_second.to_string()
+        } else {
+            rest.to_string()
+        }
+    } else if rest.trim().is_empty() {
+        String::new()
+    } else {
+        rest.to_string()
+    };
+    (title, body)
+}
+
+/// タイトルとボディを Git 標準形式（空行区切り）のコミットメッセージへ結合します。
+fn join_commit_message(title: &str, body: &str) -> String {
+    let t = title.trim();
+    let b = body.trim_end();
+    if b.trim().is_empty() {
+        t.to_string()
+    } else if t.is_empty() {
+        b.to_string()
+    } else {
+        format!("{t}\n\n{b}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3592,11 +3700,12 @@ mod tests {
             modifiers: Modifiers::empty(),
             cursor_position: Point::ORIGIN,
             last_click: None,
-            commit_message: text_editor::Content::new(),
-            commit_editor_height: 96.0,
+            commit_title: String::new(),
+            commit_body: text_editor::Content::new(),
+            footer_height: 180.0,
             dragging_editor_splitter: false,
             drag_start_y: 0.0,
-            drag_start_height: 96.0,
+            drag_start_height: 180.0,
             preset_applied_for_special: false,
             pending_commit_message: None,
             amend: false,
@@ -3693,11 +3802,12 @@ mod tests {
             modifiers: Modifiers::empty(),
             cursor_position: Point::ORIGIN,
             last_click: None,
-            commit_message: text_editor::Content::with_text("msg"),
-            commit_editor_height: 96.0,
+            commit_title: "msg".to_string(),
+            commit_body: text_editor::Content::new(),
+            footer_height: 180.0,
             dragging_editor_splitter: false,
             drag_start_y: 0.0,
-            drag_start_height: 96.0,
+            drag_start_height: 180.0,
             preset_applied_for_special: false,
             pending_commit_message: None,
             amend: true,
@@ -3733,6 +3843,107 @@ mod tests {
         let _ = app.update(Message::Commit { push_after: false });
         assert!(!app.busy);
         assert!(app.active_modal.is_none());
+    }
+
+    #[test]
+    fn test_split_and_join_commit_message() {
+        // 1. 単一行のみ
+        assert_eq!(
+            split_commit_message("fix: bug"),
+            ("fix: bug".to_string(), String::new())
+        );
+
+        // 2. 標準形式（2行目が空行、3行目以降がボディ）
+        let merge_msg = "Merge branch 'feature/login' into main\n\n# Conflicts:\n#\tsrc/config.rs";
+        assert_eq!(
+            split_commit_message(merge_msg),
+            (
+                "Merge branch 'feature/login' into main".to_string(),
+                "# Conflicts:\n#\tsrc/config.rs".to_string()
+            )
+        );
+
+        // 3. 2行目が空でない場合でも2行目を落とさずボディへ格納
+        let no_blank = "feat: title\nline 2\nline 3";
+        assert_eq!(
+            split_commit_message(no_blank),
+            ("feat: title".to_string(), "line 2\nline 3".to_string())
+        );
+
+        // 4. CRLF 正規化と末尾空行のみの場合
+        assert_eq!(
+            split_commit_message("title\r\n   \r\n"),
+            ("title".to_string(), String::new())
+        );
+
+        // 5. join_commit_message
+        assert_eq!(join_commit_message("  feat: a  ", "   \n"), "feat: a");
+        assert_eq!(
+            join_commit_message("feat: a", "body line 1\nbody line 2\n"),
+            "feat: a\n\nbody line 1\nbody line 2"
+        );
+    }
+
+    #[test]
+    fn test_amend_overwrite_confirm_modal_flow() {
+        let mut app = ChangesApp {
+            working_dir: PathBuf::from("."),
+            window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            snapshot: ChangesSnapshot::default(),
+            loading: false,
+            busy: false,
+            request_id: 1,
+            filter_text: String::new(),
+            show_ignored: false,
+            collapsed_unmerged: false,
+            collapsed_staged: false,
+            collapsed_unstaged: false,
+            collapsed_ignored: false,
+            scroll_offset_y: 0.0,
+            viewport_height: 600.0,
+            list_scroll_id: Id::unique(),
+            cached_rows: Vec::new(),
+            row_offsets: Vec::new(),
+            last_refresh_at: None,
+            selected_section: None,
+            selected_paths: HashSet::new(),
+            last_selected_path: None,
+            modifiers: Modifiers::empty(),
+            cursor_position: Point::ORIGIN,
+            last_click: None,
+            commit_title: "existing title".to_string(),
+            commit_body: text_editor::Content::with_text("existing body"),
+            footer_height: 180.0,
+            dragging_editor_splitter: false,
+            drag_start_y: 0.0,
+            drag_start_height: 180.0,
+            preset_applied_for_special: false,
+            pending_commit_message: None,
+            amend: false,
+            new_branch: false,
+            new_branch_name: String::new(),
+            context_menu: None,
+            active_modal: None,
+            settings: AppSettings::default(),
+        };
+
+        // No 選択時は既存メッセージを保持したままモーダルを閉じる
+        app.active_modal = Some(ActiveModal::AmendOverwriteConfirm(
+            "prev title\n\nprev body".to_string(),
+        ));
+        let _ = app.update(Message::CancelAmendOverwrite);
+        assert!(app.active_modal.is_none());
+        assert_eq!(app.commit_title, "existing title");
+        assert_eq!(app.commit_body.text().trim_end(), "existing body");
+
+        // Yes 選択時は既存メッセージをクリアして直前コミットメッセージで上書きする
+        app.active_modal = Some(ActiveModal::AmendOverwriteConfirm(
+            "prev title\n\nprev body".to_string(),
+        ));
+        let _ = app.update(Message::ConfirmAmendOverwrite);
+        assert!(app.active_modal.is_none());
+        assert_eq!(app.commit_title, "prev title");
+        assert_eq!(app.commit_body.text().trim_end(), "prev body");
     }
 }
 

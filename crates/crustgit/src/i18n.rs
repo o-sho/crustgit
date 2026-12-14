@@ -82,6 +82,10 @@ pub enum TextKey {
     VsCodeNotDetected,
     WinMergeNotDetected,
     ConfirmOverwritePrompt,
+    ConfirmAmendOverwriteTitle,
+    ConfirmAmendOverwriteMessage,
+    YesButton,
+    NoButton,
     // Console 追加
     InitRepoDesc,
     FetchPruneLabel,
@@ -273,6 +277,7 @@ pub enum TextKey {
     RestoreOverwriteWarning,
     TagNamePlaceholder,
     TagAnnotationPlaceholder,
+    CommitTitlePlaceholder,
     CommitMessagePlaceholder,
     BranchNamePlaceholder,
     // バリデーション・通知・空状態・エラー見出し
@@ -504,6 +509,18 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         }
         (Lang::Ja, TextKey::ConfirmAbortTitle) => "操作の中止確認",
         (Lang::En, TextKey::ConfirmAbortTitle) => "Confirm Abort",
+        (Lang::Ja, TextKey::ConfirmAmendOverwriteTitle) => "メッセージ上書き確認",
+        (Lang::En, TextKey::ConfirmAmendOverwriteTitle) => "Confirm Overwrite",
+        (Lang::Ja, TextKey::ConfirmAmendOverwriteMessage) => {
+            "すでに入力されているコミットメッセージを直前のコミットメッセージで上書きしますか？"
+        }
+        (Lang::En, TextKey::ConfirmAmendOverwriteMessage) => {
+            "Overwrite the existing commit message with the previous commit message?"
+        }
+        (Lang::Ja, TextKey::YesButton) => "はい (Yes)",
+        (Lang::En, TextKey::YesButton) => "Yes",
+        (Lang::Ja, TextKey::NoButton) => "いいえ (No)",
+        (Lang::En, TextKey::NoButton) => "No",
         (Lang::Ja, TextKey::AbortButton) => "中止 (Abort)",
         (Lang::En, TextKey::AbortButton) => "Abort",
         (Lang::Ja, TextKey::RevertParentOnlyButton) => "親のみ戻す (Parent Only)",
@@ -985,6 +1002,8 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::TagNamePlaceholder) => "Tag name (ASCII)...",
         (Lang::Ja, TextKey::TagAnnotationPlaceholder) => "注釈メッセージ (任意)...",
         (Lang::En, TextKey::TagAnnotationPlaceholder) => "Annotation message (optional)...",
+        (Lang::Ja, TextKey::CommitTitlePlaceholder) => "コミットタイトル...",
+        (Lang::En, TextKey::CommitTitlePlaceholder) => "Commit title...",
         (Lang::Ja, TextKey::CommitMessagePlaceholder) => "コミットメッセージ...",
         (Lang::En, TextKey::CommitMessagePlaceholder) => "Commit message...",
         (Lang::Ja, TextKey::BranchNamePlaceholder) => "ブランチ名 (ASCII)...",

@@ -264,10 +264,11 @@
   - Merge / Cherry-pick / Revert 時は入力内容で `git commit` を実行する。
   - Rebase 時は `rebase-merge/message`（または `rebase-apply/final-commit`）を上書きし、`-c commit.cleanup=whitespace` 付きで `git rebase --continue` を実行して `#` 始まり行を保護する。
 - **コミットオプション**:
-  - `Amend (直前コミットの修正)`: ON 時は `git commit --amend` を実行（空欄時は直前メッセージを自動補完）。特殊ステータス中（Merge / Rebase / Cherry-pick / Revert）は非活性かつ自動 OFF とする。
+  - `Amend (直前コミットの修正)`: ON 時は `git commit --amend` を実行（空欄時は直前メッセージを自動補完、すでにタイトルまたはボディに入力がある場合は上書き確認モーダルを表示し `Yes` で上書き・`No` で維持）。特殊ステータス中（Merge / Rebase / Cherry-pick / Revert）は非活性かつ自動 OFF とする。
   - `New Branch`: コミット時に新規ブランチ作成（`Amend` ON 時および特殊ステータス中は非活性）。
   - `Commit` / `Commit & Push`: `Rebasing` 中は誤操作防止のため非活性とし、ヘッダーの `[Continue]` ボタンへ誘導する。`Commit & Push` はコミット成功後にコンソール画面（即時実行モード）で `push` を自動起動する。
-  - **コミットメッセージ履歴**: コミット成功時にメッセージを自動記録（重複排除・最大 20 件、`settings.json` 永続化）し、`Commit Message:` 横の `[メッセージ履歴]`（英語: `[Message History]`）ボタンからモーダルを開いて全文プレビューおよび入力欄への上書き適用ができる。
+  - **コミットメッセージ入力（タイトル／ボディ分離）**: 1 行目のタイトル（単一行 `text_input`）と 3 行目以降のボディ（複数行 `text_editor`・フッター残余高さを埋める `Fill` 要素）に分けて入力でき、コミット時は空行（`\n\n`）を挟んで結合する（読込時は 2 行目が空行なら 3 行目以降、非空なら 2 行目以降をボディへ振り分け）。フッター上端のスプリッターで高さをドラッグ調整可能。
+  - **コミットメッセージ履歴**: コミット成功時にメッセージを自動記録（重複排除・最大 20 件、`settings.json` 永続化）し、フッターの `[メッセージ履歴]`（英語: `[Message History]`）ボタンからモーダルを開いて全文プレビューおよびタイトル／ボディ入力欄への上書き適用ができる。
   - Detached HEAD 時は背景色＋白文字の警告バッジを表示し、新規ブランチ作成を強く促す。
 
 ### 4.3. Logs 画面 (専用 UI)

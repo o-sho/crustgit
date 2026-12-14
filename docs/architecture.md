@@ -236,9 +236,9 @@ enum ViewState<T> {
   - `Filter:` 入力時は選択状態をリセットし、見出しを `"{Section} ({filtered} / {total})"` として一括 `[-]` / `[+]` ボタンを無効化する。
 - **Continue / コミット / ディスパッチ**:
   - `is_conflicted` が残る間はコミット無効。解消後の `[Continue]` 押下時、Merge / Cherry-pick / Revert は入力内容で `git commit`、Rebase は `rebase-merge/message`（または `rebase-apply/final-commit`）へ書き戻し `GIT_EDITOR=":"` ＋ **`-c commit.cleanup=whitespace`** 付きで `git rebase --continue` を実行して `#` 始まり行を保護する。
-  - `Commit Message:` は固定高さコンテナ（`96.0px`）＋ `text_editor`（内部スクロール）で配置し、ラベル横に `[メッセージ履歴]`（`Message History`）ボタンを配置する。モーダル（`560 x 420` px）から直近 20 件の履歴をプレビュー・選択して入力欄を上書きできる。
+  - コミットメッセージ入力欄はスプリッターで高さ調整可能なフッター（初期 `180.0px`・最小 `128.0px`）内に、単一行タイトル（`text_input`）＋複数行ボディ（`text_editor`・`height(Length::Fill)` で残余高さを占有・内部スクロール）を上下に分離して配置する。既定メッセージ・`Amend`・履歴適用時は 1 行目をタイトル、2 行目が空行なら 3 行目以降（非空なら 2 行目以降）をボディへ分割して反映し、コミット／`Continue` 時は空行（`\n\n`）で結合して渡す（タイトル未入力時はコミット無効）。フッター最下段に `[メッセージ履歴]`（`Message History`）ボタンを配置し、モーダル（`560 x 420` px）から直近 20 件の履歴をプレビュー・選択して入力欄を上書きできる。
   - コミット成功時（通常コミット・`Commit & Push`・特殊状態 `Continue`）は `AppSettings::record_commit_message` で空白トリム・重複排除（先頭移動）・最大 20 件の切り捨てを行い `settings.json` へ自動保存する。
-  - `Amend` ON 時は `git commit --amend`、`New Branch` ON 時は `git switch -c <branch>` 成功後に `git commit`（`Amend` ON 時および特殊ステータス中は `New Branch` 非活性）。
+  - `Amend` ON 時は `git commit --amend`（直前メッセージ読込時に既存入力がある場合は `views::message_modal` で上書き確認モーダルを表示し、`Yes` ならクリア後に上書き、`No` なら既存入力を維持）、`New Branch` ON 時は `git switch -c <branch>` 成功後に `git commit`（`Amend` ON 時および特殊ステータス中は `New Branch` 非活性）。
   - `[Commit & Push]` はコミット成功後に `crustgit.exe push <working_dir> --exec` を別プロセス起動する。
 - **競合解決アクション**:
   - `Resolve Ours`: `git checkout --ours -- <paths>` ＋ `git add -- <paths>`（Ours 側に実体がない `DU` / `DD` / `UA` は `git rm -f -- <paths>`）。
