@@ -1169,18 +1169,19 @@ impl ChangesApp {
                 if self.busy {
                     return Task::none();
                 }
-                let paths: Vec<String> = if section == ContextSection::Staged {
-                    paths
-                        .into_iter()
-                        .filter(|p| {
-                            !self
-                                .find_file(section, p)
-                                .is_some_and(|f| f.status_code.trim() == "D")
-                        })
-                        .collect()
-                } else {
-                    paths
-                };
+                let paths: Vec<String> =
+                    if matches!(section, ContextSection::Staged | ContextSection::Unstaged) {
+                        paths
+                            .into_iter()
+                            .filter(|p| {
+                                !self
+                                    .find_file(section, p)
+                                    .is_some_and(|f| f.status_code.trim() == "D")
+                            })
+                            .collect()
+                    } else {
+                        paths
+                    };
                 if paths.is_empty() {
                     return Task::none();
                 }
@@ -2144,7 +2145,11 @@ impl ChangesApp {
                     ));
                     *count += 1;
                 }
-                if menu.section != ContextSection::Ignored {
+                if menu.section != ContextSection::Ignored
+                    && !self
+                        .find_file(menu.section, &p)
+                        .is_some_and(|f| f.status_code.trim() == "??")
+                {
                     items = items.push(icon_menu_button(
                         icons::LOG,
                         "Log",
@@ -2298,17 +2303,23 @@ impl ChangesApp {
                 }
                 items = push_common_refs(items, &mut item_count);
                 if !self.busy {
-                    items = items.push(rule::horizontal(1));
-                    sep_count += 1;
-                    items = items.push(icon_menu_button(
-                        icons::TRASH,
-                        "Delete",
-                        Message::MenuDeleteConfirm {
-                            section: menu.section,
-                            paths: menu.paths.clone(),
-                        },
-                    ));
-                    item_count += 1;
+                    let has_deletable = menu.paths.iter().any(|p| {
+                        self.find_file(menu.section, p)
+                            .is_some_and(|f| f.status_code.trim() != "D")
+                    });
+                    if has_deletable {
+                        items = items.push(rule::horizontal(1));
+                        sep_count += 1;
+                        items = items.push(icon_menu_button(
+                            icons::TRASH,
+                            "Delete",
+                            Message::MenuDeleteConfirm {
+                                section: menu.section,
+                                paths: menu.paths.clone(),
+                            },
+                        ));
+                        item_count += 1;
+                    }
                 }
             }
             ContextSection::Ignored => {
