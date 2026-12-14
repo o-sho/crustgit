@@ -13,6 +13,7 @@ mod i18n;
 mod logger;
 mod selection;
 mod settings;
+mod temp_files;
 mod theme;
 mod views;
 
@@ -554,7 +555,16 @@ fn run_internal_reword_todo(todo_file: &std::path::Path) -> Result<(), String> {
 fn run_internal_apply_msg(target_msg_file: &std::path::Path) -> Result<(), String> {
     let src_path_os = std::env::var_os("CRUSTGIT_EDIT_MSG_FILE")
         .ok_or_else(|| "CRUSTGIT_EDIT_MSG_FILE environment variable is not set".to_string())?;
+    if src_path_os.is_empty() {
+        return Err("CRUSTGIT_EDIT_MSG_FILE environment variable is empty".to_string());
+    }
     let src_path = std::path::PathBuf::from(src_path_os);
+    if !src_path.is_file() {
+        return Err(format!(
+            "CRUSTGIT_EDIT_MSG_FILE does not point to a regular file: {}",
+            src_path.display()
+        ));
+    }
     apply_commit_msg_file(&src_path, target_msg_file)
 }
 

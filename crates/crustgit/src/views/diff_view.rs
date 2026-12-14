@@ -1281,9 +1281,12 @@ pub fn launch_external_diff_with(
     // 2. UI スレッドをブロックしないよう別スレッドで一時ファイル生成とツール起動を行う
     let req = req.clone();
     thread::spawn(move || {
-        let tmp_dir = std::env::temp_dir().join("crustgit").join("diff_tmp");
+        let tmp_dir = crate::temp_files::diff_tmp_dir();
         let _ = std::fs::create_dir_all(&tmp_dir);
-        cleanup_old_diff_tmp_files(&tmp_dir);
+        crate::temp_files::cleanup_old_files_in_dir(
+            &tmp_dir,
+            std::time::Duration::from_secs(24 * 60 * 60),
+        );
 
         // 複数回の同時起動でも一時ファイル名が衝突しないよう PID + 連番を付与
         static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1292,18 +1295,15 @@ pub fn launch_external_diff_with(
 
         let (left_path, right_path) = {
             let left_rel = req.old_path.as_deref().unwrap_or(&req.path);
-            let left_name = Path::new(left_rel)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("left.txt");
-            let right_name = Path::new(&req.path)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("right.txt");
+            let left_name = crate::temp_files::sanitize_temp_file_name(left_rel, "left.txt");
+            let right_name = crate::temp_files::sanitize_temp_file_name(&req.path, "right.txt");
 
             let (right_bytes_opt, rp) = if req.right_rev == WORKING_TREE_REV {
-                let wt = req.working_dir.join(&req.path);
-                if wt.is_file() {
+                let wt_opt = crate::temp_files::validate_safe_rel_path(&req.path)
+                    .ok()
+                    .map(|safe| req.working_dir.join(safe))
+                    .filter(|wt| wt.is_file());
+                if let Some(wt) = wt_opt {
                     (None, wt)
                 } else {
                     let p = tmp_dir.join(format!("right_{pid}_{seq}_{right_name}"));
@@ -1354,8 +1354,11 @@ pub fn launch_external_diff_with(
                 }
                 p
             } else if req.left_rev == WORKING_TREE_REV {
-                let wt = req.working_dir.join(left_rel);
-                if wt.is_file() {
+                let wt_opt = crate::temp_files::validate_safe_rel_path(left_rel)
+                    .ok()
+                    .map(|safe| req.working_dir.join(safe))
+                    .filter(|wt| wt.is_file());
+                if let Some(wt) = wt_opt {
                     wt
                 } else {
                     let p = tmp_dir.join(format!("left_{pid}_{seq}_{left_name}"));
@@ -1417,30 +1420,6 @@ pub fn launch_external_diff_with(
     });
 
     None
-}
-
-/// 一時ディレクトリ内の古い Diff 一時ファイル（最終更新から24時間以上経過）をベストエフォートで削除します。
-fn cleanup_old_diff_tmp_files(tmp_dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(tmp_dir) else {
-        return;
-    };
-    let max_age = std::time::Duration::from_secs(24 * 60 * 60);
-    let now = std::time::SystemTime::now();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        if let Ok(meta) = entry.metadata() {
-            if let Ok(modified) = meta.modified() {
-                if let Ok(elapsed) = now.duration_since(modified) {
-                    if elapsed >= max_age {
-                        let _ = std::fs::remove_file(&path);
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

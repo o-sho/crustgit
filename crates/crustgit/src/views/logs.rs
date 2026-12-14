@@ -1583,9 +1583,11 @@ impl LogsViewApp {
                     if !paths.is_empty() {
                         let wd = self.working_dir.clone();
                         let full_hash = newest.full_hash.clone();
-                        let dest_dir = std::env::temp_dir()
-                            .join("crustgit_export")
-                            .join(&newest.short_hash);
+                        let safe_short_hash = crate::temp_files::sanitize_temp_file_name(
+                            &newest.short_hash,
+                            "export",
+                        );
+                        let dest_dir = crate::temp_files::export_root_dir().join(safe_short_hash);
                         return Task::perform(
                             async move {
                                 export_commit_files_sync(&wd, &full_hash, &dest_dir, &paths)
@@ -3268,17 +3270,22 @@ fn resolve_log_diff_revisions(
 
 /// Export 時の保存先ファイルパスを決定します。
 ///
+/// 相対パスに `..` や絶対パス要素が含まれる場合はパストラバーサル防止のためエラーを返します。
 /// 単一ファイル選択時は `dest_dir` 直下にファイル名のみ保存し、
 /// 複数ファイル選択時は相対ディレクトリ階層を保持して保存します（`docs/architecture.md` 3.2節準拠）。
-fn resolve_export_target_path(dest_dir: &std::path::Path, rel_path: &str, is_single: bool) -> PathBuf {
+fn resolve_export_target_path(
+    dest_dir: &std::path::Path,
+    rel_path: &str,
+    is_single: bool,
+) -> Result<PathBuf, String> {
+    let safe_rel = crate::temp_files::validate_safe_rel_path(rel_path)?;
     if is_single {
-        let file_name = std::path::Path::new(rel_path)
+        let file_name = safe_rel
             .file_name()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(rel_path));
-        dest_dir.join(file_name)
+            .ok_or_else(|| format!("Missing file name in relative path: {rel_path}"))?;
+        Ok(dest_dir.join(file_name))
     } else {
-        dest_dir.join(rel_path)
+        Ok(dest_dir.join(safe_rel))
     }
 }
 
@@ -3319,7 +3326,13 @@ fn export_commit_files_sync(
             continue;
         }
 
-        let target_path = resolve_export_target_path(dest_dir, rel, is_single);
+        let target_path = match resolve_export_target_path(dest_dir, rel, is_single) {
+            Ok(p) => p,
+            Err(e) => {
+                record_error(rel, e);
+                continue;
+            }
+        };
         if let Some(parent) = target_path.parent() {
             if let Err(e) = std::fs::create_dir_all(parent) {
                 record_error(
@@ -3549,13 +3562,17 @@ mod tests {
     fn test_resolve_export_target_path_single_and_multiple() {
         let dest = Path::new("/tmp/export/abc1234");
         assert_eq!(
-            resolve_export_target_path(dest, "src/views/logs.rs", true),
+            resolve_export_target_path(dest, "src/views/logs.rs", true).unwrap(),
             dest.join("logs.rs")
         );
         assert_eq!(
-            resolve_export_target_path(dest, "src/views/logs.rs", false),
+            resolve_export_target_path(dest, "src/views/logs.rs", false).unwrap(),
             dest.join("src/views/logs.rs")
         );
+        assert!(resolve_export_target_path(dest, "../secret.txt", true).is_err());
+        assert!(resolve_export_target_path(dest, "src/../../secret.txt", false).is_err());
+        assert!(resolve_export_target_path(dest, "/etc/passwd", false).is_err());
+        assert!(resolve_export_target_path(dest, "C:\\Windows\\win.ini", false).is_err());
     }
 
     #[test]

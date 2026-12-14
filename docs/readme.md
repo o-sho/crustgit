@@ -69,6 +69,7 @@ CrustGit/
 
 - **設定**: `%APPDATA%\CrustGit\settings.json`（言語・テーマ・Diff/Merge ツール設定）
 - **ログ**: `crustgit.exe` と同階層の `crustgit.log`（`C:\Program Files\CrustGit` 配下など書き込み権限がない場合は自動的に `%TEMP%\crustgit\crustgit.log` へフォールバック、4MB で自動ローテーション）。About 画面の `[Open Log Folder]` から現在使用中のログフォルダを開けます。
+- **一時ファイル**: 外部 Diff/Merge 連携時（`%TEMP%\crustgit\diff_tmp\` / `merge_tmp\`）、Logs 画面の `Export` 時（`%TEMP%\crustgit_export\`）、Reword / Sparse Checkout 実行時に `%TEMP%` 配下へ一時ファイルを作成します。`Settings` 画面の `[一時ファイルを削除]` から即座に一括削除できます（ログファイルは削除されません）。
 
 ## セキュリティ上の注意
 
@@ -81,6 +82,8 @@ CrustGit/
   所有者が異なるリポジトリに対して Git が `dubious ownership` エラーを返した場合、CrustGit はこれをバイパスせず画面に案内を表示します。`safe.directory` への登録は内容を確認した安全なリポジトリに対してのみ行ってください。
 - **`git.exe` 探索パスの固定**:
   CrustGit は起動時に `PATH`（`.` や相対パスを除外）および Windows 標準インストール先（`Program Files\Git\...` 等）から正規の `git.exe` の絶対パスを解決・固定して実行し、対象リポジトリ内の偽装 `git.exe` が誤って実行されるリスクを低減しています。
+- **`%TEMP%` 配下の一時ファイル残存に関する注意**:
+  外部 Diff / Merge ツール連携用の一時ファイル（`%TEMP%\crustgit\diff_tmp\`・`merge_tmp\`）は次回起動時に 24 時間経過分を削除する仕様であり、Logs の `Export` 先（`%TEMP%\crustgit_export\`）は自動削除されません（また、Reword 用一時ファイルもプロセス強制終了時は残存し得ます）。機密性の高いファイルを扱った後は、`Settings` 画面の **`[一時ファイルを削除]`**（`Clear Temp Files`）ボタンから即座にクリーンアップすることを推奨します。
 
 ## トラブルシューティング
 

@@ -223,6 +223,10 @@ pub enum TextKey {
     SettingsThemeLight,
     SettingsDiffMergeToolLabel,
     SettingsNotDetected,
+    SettingsTempFilesLabel,
+    SettingsClearTempFilesButton,
+    SettingsClearTempFilesNote,
+    SettingsTempFilesNone,
     FilterLabel,
     FilterFilesPlaceholder,
     ClearButton,
@@ -327,6 +331,18 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::SettingsDiffMergeToolLabel) => "Diff / Merge Tool:",
         (Lang::Ja, TextKey::SettingsNotDetected) => "[未検出]",
         (Lang::En, TextKey::SettingsNotDetected) => "[Not Detected]",
+        (Lang::Ja, TextKey::SettingsTempFilesLabel) => "一時ファイル:",
+        (Lang::En, TextKey::SettingsTempFilesLabel) => "Temporary Files:",
+        (Lang::Ja, TextKey::SettingsClearTempFilesButton) => "一時ファイルを削除",
+        (Lang::En, TextKey::SettingsClearTempFilesButton) => "Clear Temp Files",
+        (Lang::Ja, TextKey::SettingsClearTempFilesNote) => {
+            "外部 Diff / Merge や Export で %TEMP% に作成された一時ファイルを削除します（ログは保持）。"
+        }
+        (Lang::En, TextKey::SettingsClearTempFilesNote) => {
+            "Deletes temporary files in %TEMP% created by external Diff/Merge and Export (logs are kept)."
+        }
+        (Lang::Ja, TextKey::SettingsTempFilesNone) => "削除対象の一時ファイルはありません。",
+        (Lang::En, TextKey::SettingsTempFilesNone) => "No temporary files to delete.",
         (Lang::Ja, TextKey::FilterLabel) => "フィルター",
         (Lang::En, TextKey::FilterLabel) => "Filter",
         (Lang::Ja, TextKey::FilterFilesPlaceholder) => "ファイルを絞り込み...",
@@ -1143,5 +1159,12 @@ pub fn tr_confirm_abort_special_status(
         Lang::En => format!(
             "Abort the ongoing {en_op}? ({cmd})\nUncommitted changes or conflict resolutions may be discarded."
         ),
+    }
+}
+
+pub fn tr_temp_files_cleared(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::Ja => format!("{count} 件の一時ファイルを削除しました。"),
+        Lang::En => format!("Deleted {count} temporary file(s)."),
     }
 }

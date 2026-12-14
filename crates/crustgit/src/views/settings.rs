@@ -14,7 +14,7 @@ use crate::theme::{color, ColorKey, ResolvedTheme, ThemePreference};
 /// Settings 画面のデフォルトウィンドウ幅。
 const DEFAULT_WINDOW_WIDTH: f32 = 500.0;
 /// Settings 画面のデフォルトウィンドウ高さ。
-const DEFAULT_WINDOW_HEIGHT: f32 = 300.0;
+const DEFAULT_WINDOW_HEIGHT: f32 = 380.0;
 
 /// Settings 画面のメッセージ。
 #[derive(Debug, Clone)]
@@ -25,6 +25,8 @@ pub enum Message {
     ThemeSelected(ThemePreference),
     /// Diff / Merge ツールを変更する。
     ToolKindSelected(DiffMergeToolKind),
+    /// `%TEMP%` 配下の一時ファイルを削除する。
+    ClearTempFiles,
     /// 設定を保存してウィンドウを閉じる。
     Save,
     /// 保存せずにウィンドウを閉じる。
@@ -39,8 +41,8 @@ pub struct SettingsView {
     resolved_theme: ResolvedTheme,
     /// システム上から自動検出された外部ツール（VS Code / WinMerge）のパス。
     detected: DetectedTools,
-    /// 設定保存失敗時のエラーメッセージ。
-    status_message: Option<String>,
+    /// 設定保存失敗時や一時ファイル削除結果のステータスメッセージ `(文言, エラーか)`。
+    status_message: Option<(String, bool)>,
 }
 
 impl SettingsView {
@@ -88,6 +90,28 @@ impl SettingsView {
                 }
                 Task::none()
             }
+            Message::ClearTempFiles => {
+                match crate::temp_files::clear_all_temp_files() {
+                    Ok(0) => {
+                        self.status_message = Some((
+                            tr(self.settings.language, TextKey::SettingsTempFilesNone).to_string(),
+                            false,
+                        ));
+                    }
+                    Ok(count) => {
+                        logger::log_line("SETTINGS", &format!("Cleared {count} temp file(s)"));
+                        self.status_message = Some((
+                            crate::i18n::tr_temp_files_cleared(self.settings.language, count),
+                            false,
+                        ));
+                    }
+                    Err(e) => {
+                        logger::log_line("ERROR", &format!("Failed to clear temp files: {e}"));
+                        self.status_message = Some((e, true));
+                    }
+                }
+                Task::none()
+            }
             Message::Save => match self.settings.save() {
                 Ok(()) => {
                     logger::log_line(
@@ -98,7 +122,7 @@ impl SettingsView {
                 }
                 Err(e) => {
                     logger::log_line("ERROR", &e);
-                    self.status_message = Some(e);
+                    self.status_message = Some((e, true));
                     Task::none()
                 }
             },
@@ -212,11 +236,36 @@ impl SettingsView {
         ]
         .spacing(8);
 
-        let status_elem: Element<'_, Message> = if let Some(msg) = &self.status_message {
-            text(msg)
-                .size(12)
-                .color(color(resolved_theme, ColorKey::TextError))
-                .into()
+        let temp_files_col = column![
+            row![
+                text(tr(self.settings.language, TextKey::SettingsTempFilesLabel))
+                    .size(13)
+                    .width(Length::Fixed(120.0)),
+                button(
+                    text(tr(
+                        self.settings.language,
+                        TextKey::SettingsClearTempFilesButton
+                    ))
+                    .size(13),
+                )
+                .padding([5, 12])
+                .on_press(Message::ClearTempFiles),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+            text(tr(self.settings.language, TextKey::SettingsClearTempFilesNote))
+                .size(11)
+                .color(color(resolved_theme, ColorKey::TextMuted)),
+        ]
+        .spacing(4);
+
+        let status_elem: Element<'_, Message> = if let Some((msg, is_error)) = &self.status_message {
+            let key = if *is_error {
+                ColorKey::TextError
+            } else {
+                ColorKey::TextSecondary
+            };
+            text(msg).size(12).color(color(resolved_theme, key)).into()
         } else {
             space::horizontal().into()
         };
@@ -239,6 +288,8 @@ impl SettingsView {
             theme_row,
             rule::horizontal(1),
             tools_col,
+            rule::horizontal(1),
+            temp_files_col,
             space::vertical(),
             rule::horizontal(1),
             footer,

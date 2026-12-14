@@ -2952,23 +2952,31 @@ fn launch_external_merge(
     exe: PathBuf,
 ) {
     std::thread::spawn(move || {
-        let tmp_dir = std::env::temp_dir().join("crustgit").join("merge_tmp");
+        let safe_rel = match crate::temp_files::validate_safe_rel_path(&rel_path) {
+            Ok(p) => p,
+            Err(e) => {
+                logger::log_line("ERROR", &format!("Rejected unsafe merge path: {e}"));
+                return;
+            }
+        };
+
+        let tmp_dir = crate::temp_files::merge_tmp_dir();
         let _ = fs::create_dir_all(&tmp_dir);
-        cleanup_old_merge_tmp_files(&tmp_dir);
+        crate::temp_files::cleanup_old_files_in_dir(
+            &tmp_dir,
+            std::time::Duration::from_secs(24 * 60 * 60),
+        );
 
         static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let pid = std::process::id();
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-        let file_name = Path::new(&rel_path)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("merge.txt");
+        let file_name = crate::temp_files::sanitize_temp_file_name(&rel_path, "merge.txt");
 
         let base_path = tmp_dir.join(format!("base_{pid}_{seq}_{file_name}"));
         let local_path = tmp_dir.join(format!("ours_{pid}_{seq}_{file_name}"));
         let remote_path = tmp_dir.join(format!("theirs_{pid}_{seq}_{file_name}"));
-        let merged_path = strip_unc_prefix(&working_dir).join(&rel_path);
+        let merged_path = strip_unc_prefix(&working_dir).join(safe_rel);
 
         let base_bytes = fetch_stage_bytes(&working_dir, 1, &rel_path);
         let local_bytes = fetch_stage_bytes(&working_dir, 2, &rel_path);
@@ -3015,24 +3023,6 @@ fn fetch_stage_bytes(working_dir: &Path, stage: u8, rel_path: &str) -> Vec<u8> {
     {
         Ok(out) if out.status.success() => out.stdout,
         _ => Vec::new(),
-    }
-}
-
-/// 一時ディレクトリ内の古い Merge 一時ファイル（最終更新から24時間以上経過）をベストエフォートで削除します。
-fn cleanup_old_merge_tmp_files(tmp_dir: &Path) {
-    let Ok(entries) = fs::read_dir(tmp_dir) else {
-        return;
-    };
-    let cutoff = std::time::Duration::from_secs(24 * 60 * 60);
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if let Ok(meta) = entry.metadata() {
-            if let Ok(modified) = meta.modified() {
-                if modified.elapsed().map(|d| d > cutoff).unwrap_or(false) {
-                    let _ = fs::remove_file(path);
-                }
-            }
-        }
     }
 }
 
