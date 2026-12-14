@@ -18,8 +18,9 @@ use crate::cli::Action;
 use crate::fonts::{icons, ICON_FONT};
 use crate::git_runner::{
     ahead_commit_count, has_uncommitted_changes, has_upstream_branch, index_lock_path,
-    infer_line_fallback_color, parse_ansi_line, spawn_streaming_git_sequence_with_stdin,
-    strip_ansi, GitStreamEvent,
+    infer_line_fallback_color, parse_ansi_line, sanitize_dir_name_input, sanitize_url_input,
+    spawn_streaming_git_sequence_with_stdin, strip_ansi, validate_clone_dir_name,
+    validate_git_ref_name, validate_git_url, validate_remote_name, GitStreamEvent,
 };
 use crate::i18n::{
     tr, tr_failed_remove_index_lock, tr_pull_unpushed_banner, tr_push_no_upstream, Lang, TextKey,
@@ -379,6 +380,9 @@ impl ConsoleView {
                 if trimmed_url.is_empty() {
                     return Err(tr(self.lang, TextKey::CloneUrlRequired).to_string());
                 }
+                if validate_git_url(trimmed_url).is_err() {
+                    return Err(tr(self.lang, TextKey::CloneUrlInvalid).to_string());
+                }
                 let mut args = vec!["clone".to_string(), "--progress".to_string()];
                 if *sparse_checkout {
                     args.push("--filter=blob:none".to_string());
@@ -401,10 +405,14 @@ impl ConsoleView {
                         args.push("--shallow-submodules".to_string());
                     }
                 }
+                args.push("--".to_string());
                 args.push(trimmed_url.to_string());
                 if *use_dir_name {
                     let d = dir_name.trim();
                     if !d.is_empty() {
+                        if validate_clone_dir_name(d).is_err() {
+                            return Err(tr(self.lang, TextKey::CloneDirNameInvalid).to_string());
+                        }
                         args.push(d.to_string());
                     }
                 }
@@ -444,39 +452,59 @@ impl ConsoleView {
                 target_tag,
             } => {
                 if let Some(tag) = target_tag {
-                    let mut push_args = vec![
-                        "push".to_string(),
-                        "--progress".to_string(),
-                        remote_name.trim().to_string(),
-                        format!("refs/tags/{tag}"),
-                    ];
+                    let r_name = remote_name.trim();
+                    if validate_remote_name(r_name).is_err() {
+                        return Err(tr(self.lang, TextKey::InvalidRemoteName).to_string());
+                    }
+                    if validate_git_ref_name(tag).is_err() {
+                        return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
+                    }
+                    let mut push_args = vec!["push".to_string(), "--progress".to_string()];
                     if *force_with_lease {
                         push_args.push("--force-with-lease".to_string());
                     }
+                    push_args.extend([
+                        "--".to_string(),
+                        r_name.to_string(),
+                        format!("refs/tags/{tag}"),
+                    ]);
                     return Ok(vec![push_args]);
                 }
                 let mut cmds = Vec::new();
                 let mut push_args = vec!["push".to_string(), "--progress".to_string()];
+                let mut positional_remote: Option<String> = None;
                 if *needs_remote_setup {
                     let r_name = remote_name.trim();
                     let r_url = remote_url.trim();
                     if r_name.is_empty() {
                         return Err(tr(self.lang, TextKey::PushRemoteNameRequired).to_string());
                     }
+                    if validate_remote_name(r_name).is_err() {
+                        return Err(tr(self.lang, TextKey::InvalidRemoteName).to_string());
+                    }
                     if r_url.is_empty() {
                         return Err(tr(self.lang, TextKey::PushRemoteUrlRequired).to_string());
+                    }
+                    if validate_git_url(r_url).is_err() {
+                        return Err(tr(self.lang, TextKey::PushRemoteUrlInvalid).to_string());
                     }
                     cmds.push(vec![
                         "remote".to_string(),
                         "add".to_string(),
+                        "--".to_string(),
                         r_name.to_string(),
                         r_url.to_string(),
                     ]);
-                    push_args.extend(["-u".to_string(), r_name.to_string(), "HEAD".to_string()]);
+                    push_args.push("-u".to_string());
+                    positional_remote = Some(r_name.to_string());
                 } else if *set_upstream {
                     let r_name = remote_name.trim();
                     if !r_name.is_empty() {
-                        push_args.extend(["-u".to_string(), r_name.to_string(), "HEAD".to_string()]);
+                        if validate_remote_name(r_name).is_err() {
+                            return Err(tr(self.lang, TextKey::InvalidRemoteName).to_string());
+                        }
+                        push_args.push("-u".to_string());
+                        positional_remote = Some(r_name.to_string());
                     }
                 }
                 if *force_with_lease {
@@ -484,6 +512,9 @@ impl ConsoleView {
                 }
                 if *include_tags {
                     push_args.push("--tags".to_string());
+                }
+                if let Some(r_name) = positional_remote {
+                    push_args.extend(["--".to_string(), r_name, "HEAD".to_string()]);
                 }
                 cmds.push(push_args);
                 Ok(cmds)
@@ -522,23 +553,35 @@ impl ConsoleView {
             // Switch: タグの場合は --detach、リモート追跡ブランチの場合は --track を付与
             ConsoleMode::Switch { target } => {
                 if let Some(tag) = target.strip_prefix("tags/") {
+                    if validate_git_ref_name(tag).is_err() {
+                        return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
+                    }
                     Ok(vec![vec![
                         "switch".to_string(),
                         "--progress".to_string(),
                         "--detach".to_string(),
+                        "--".to_string(),
                         tag.to_string(),
                     ]])
                 } else if let Some(remote_ref) = target.strip_prefix("remotes/") {
+                    if validate_git_ref_name(remote_ref).is_err() {
+                        return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
+                    }
                     Ok(vec![vec![
                         "switch".to_string(),
                         "--progress".to_string(),
                         "--track".to_string(),
+                        "--".to_string(),
                         remote_ref.to_string(),
                     ]])
                 } else {
+                    if validate_git_ref_name(target).is_err() {
+                        return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
+                    }
                     Ok(vec![vec![
                         "switch".to_string(),
                         "--progress".to_string(),
+                        "--".to_string(),
                         target.clone(),
                     ]])
                 }
@@ -550,6 +593,9 @@ impl ConsoleView {
                 no_commit,
                 squash,
             } => {
+                if validate_git_ref_name(target).is_err() {
+                    return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
+                }
                 let mut args = vec!["merge".to_string(), "--progress".to_string()];
                 if *ff_only {
                     args.push("--ff-only".to_string());
@@ -560,17 +606,27 @@ impl ConsoleView {
                 if *squash {
                     args.push("--squash".to_string());
                 }
+                args.push("--".to_string());
                 args.push(target.clone());
                 Ok(vec![args])
             }
-            // DeleteRemoteBranch: git push <remote> --delete <branch> を実行
-            ConsoleMode::DeleteRemoteBranch { remote, branch } => Ok(vec![vec![
-                "push".to_string(),
-                "--progress".to_string(),
-                remote.clone(),
-                "--delete".to_string(),
-                branch.clone(),
-            ]]),
+            // DeleteRemoteBranch: git push --delete -- <remote> <branch> を実行
+            ConsoleMode::DeleteRemoteBranch { remote, branch } => {
+                if validate_remote_name(remote).is_err() {
+                    return Err(tr(self.lang, TextKey::InvalidRemoteName).to_string());
+                }
+                if validate_git_ref_name(branch).is_err() {
+                    return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
+                }
+                Ok(vec![vec![
+                    "push".to_string(),
+                    "--progress".to_string(),
+                    "--delete".to_string(),
+                    "--".to_string(),
+                    remote.clone(),
+                    branch.clone(),
+                ]])
+            }
             // SubmoduleUpdate: git submodule update --init [--recursive] [--remote] [-- <paths...>]
             ConsoleMode::SubmoduleUpdate {
                 remote,
@@ -820,7 +876,7 @@ impl ConsoleView {
                     ..
                 } = &mut self.mode
                 {
-                    *url = v;
+                    *url = sanitize_url_input(&v);
                     if !*dir_name_edited {
                         *dir_name = extract_repo_name(url).unwrap_or_default();
                     }
@@ -838,7 +894,7 @@ impl ConsoleView {
                     ..
                 } = &mut self.mode
                 {
-                    *dir_name = v;
+                    *dir_name = sanitize_dir_name_input(&v);
                     *dir_name_edited = true;
                 }
             }
@@ -902,7 +958,7 @@ impl ConsoleView {
             }
             Message::PushRemoteUrlChanged(v) => {
                 if let ConsoleMode::Push { remote_url, .. } = &mut self.mode {
-                    *remote_url = v;
+                    *remote_url = sanitize_url_input(&v);
                 }
             }
             Message::PushForceWithLeaseToggled(v) => {
@@ -1687,23 +1743,21 @@ fn detect_push_rejected(logs: &[String]) -> bool {
     })
 }
 
-/// 指定文字列が Git URL (http/https/ssh/git@) のフォーマットかを判定します。
+/// 指定文字列が Git URL (http/https/ssh/git/git@) の安全なフォーマットかを判定します。
 pub fn is_git_url(s: &str) -> bool {
-    s.starts_with("http://")
-        || s.starts_with("https://")
-        || s.starts_with("ssh://")
-        || s.starts_with("git@")
+    validate_git_url(s).is_ok()
 }
 
 /// Git URL からリポジトリ名を抽出します（例: `.../repo.git` -> `repo`）。
+/// 抽出した名前が安全な単一ディレクトリ名でない場合は `None` を返します。
 pub fn extract_repo_name(url: &str) -> Option<String> {
     let trimmed = url.trim().trim_end_matches('/');
     let last = trimmed.rsplit(['/', ':']).next()?;
     let name = last.strip_suffix(".git").unwrap_or(last);
-    if name.is_empty() {
-        None
-    } else {
+    if validate_clone_dir_name(name).is_ok() {
         Some(name.to_string())
+    } else {
+        None
     }
 }
 
@@ -1717,6 +1771,9 @@ mod tests {
         assert!(is_git_url("git@github.com:user/repo.git"));
         assert!(is_git_url("ssh://git@example.com/repo.git"));
         assert!(!is_git_url("hello world"));
+        assert!(!is_git_url("--upload-pack=evil"));
+        assert!(!is_git_url("ext::sh -c evil"));
+        assert!(!is_git_url("https://github.com/user/repo.git\n--upload-pack=evil"));
     }
 
     #[test]
@@ -1730,6 +1787,111 @@ mod tests {
             Some("my-app".to_string())
         );
         assert_eq!(extract_repo_name(""), None);
+        assert_eq!(extract_repo_name("https://example.com/-evil.git"), None);
+        assert_eq!(extract_repo_name("https://example.com/.."), None);
+    }
+
+    #[test]
+    fn test_console_clone_build_commands_uses_double_dash_and_validates() {
+        let mut view = ConsoleView::new(
+            Action::Clone,
+            PathBuf::from("/tmp"),
+            PathBuf::from("/tmp"),
+            None,
+            false,
+        );
+        view.mode = ConsoleMode::Clone {
+            url: "https://github.com/user/crustgit.git".to_string(),
+            use_dir_name: true,
+            dir_name: "my-dir".to_string(),
+            dir_name_edited: true,
+            use_depth: true,
+            depth: "1".to_string(),
+            clone_submodules: false,
+            sparse_checkout: false,
+        };
+        let cmds = view.build_git_commands().unwrap();
+        assert_eq!(
+            cmds,
+            vec![vec![
+                "clone",
+                "--progress",
+                "--depth",
+                "1",
+                "--",
+                "https://github.com/user/crustgit.git",
+                "my-dir",
+            ]]
+        );
+
+        // `-` 始まりの URL やディレクトリ名は拒否されること
+        if let ConsoleMode::Clone { url, .. } = &mut view.mode {
+            *url = "--upload-pack=evil".to_string();
+        }
+        assert!(view.build_git_commands().is_err());
+
+        if let ConsoleMode::Clone { url, dir_name, .. } = &mut view.mode {
+            *url = "https://github.com/user/crustgit.git".to_string();
+            *dir_name = "-evil-dir".to_string();
+        }
+        assert!(view.build_git_commands().is_err());
+    }
+
+    #[test]
+    fn test_console_push_switch_merge_delete_remote_branch_double_dash() {
+        let mut view = ConsoleView::new(
+            Action::Switch,
+            PathBuf::from("/tmp"),
+            PathBuf::from("/tmp"),
+            Some("tags/v1.0.0".to_string()),
+            false,
+        );
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec!["switch", "--progress", "--detach", "--", "v1.0.0"]]
+        );
+
+        view.mode = ConsoleMode::Switch {
+            target: "-evil".to_string(),
+        };
+        assert!(view.build_git_commands().is_err());
+
+        view.mode = ConsoleMode::Merge {
+            target: "feature/x".to_string(),
+            ff_only: true,
+            no_commit: false,
+            squash: false,
+        };
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec!["merge", "--progress", "--ff-only", "--", "feature/x"]]
+        );
+
+        view.mode = ConsoleMode::DeleteRemoteBranch {
+            remote: "origin".to_string(),
+            branch: "feat/y".to_string(),
+        };
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec!["push", "--progress", "--delete", "--", "origin", "feat/y"]]
+        );
+
+        view.mode = ConsoleMode::Push {
+            force_with_lease: true,
+            include_tags: false,
+            needs_remote_setup: true,
+            set_upstream: true,
+            remote_name: "origin".to_string(),
+            remote_url: "https://github.com/user/repo.git".to_string(),
+            target_tag: None,
+        };
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![
+                vec!["remote", "add", "--", "origin", "https://github.com/user/repo.git"],
+                vec!["push", "--progress", "-u", "--force-with-lease", "--", "origin", "HEAD"],
+            ]
+        );
     }
 
     #[test]

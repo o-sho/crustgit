@@ -231,8 +231,11 @@ pub fn normalize_exe_for_git_sh(exe: &Path) -> String {
 
 /// 指定コミットがリモート追跡ブランチへ Push 済みかを判定します。
 fn is_pushed_to_remote(working_dir: &Path, full_hash: &str) -> bool {
+    if crate::git_runner::validate_revision_arg(full_hash).is_err() {
+        return false;
+    }
     new_git_command(working_dir, false)
-        .args(["branch", "-r", "--contains", full_hash])
+        .args(["branch", "-r", &format!("--contains={full_hash}")])
         .output()
         .map(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty())
         .unwrap_or(false)
@@ -241,7 +244,7 @@ fn is_pushed_to_remote(working_dir: &Path, full_hash: &str) -> bool {
 /// 指定コミットが `descendant` の祖先かどうかを判定します。
 fn is_ancestor_of(working_dir: &Path, ancestor: &str, descendant: &str) -> bool {
     new_git_command(working_dir, false)
-        .args(["merge-base", "--is-ancestor", ancestor, descendant])
+        .args(["merge-base", "--is-ancestor", "--", ancestor, descendant])
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
@@ -807,7 +810,7 @@ impl LogsActionController {
                     if has_merge {
                         cmd.args(["-m", "1"]);
                     }
-                    cmd.arg(hash);
+                    cmd.args(["--", hash]);
                     match cmd.output() {
                         Ok(o) if o.status.success() => {}
                         Ok(o) => {
@@ -839,6 +842,9 @@ impl LogsActionController {
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
+                if let Err(e) = crate::git_runner::validate_revision_arg(&full_hash) {
+                    return LogsActionOutcome::Error(e.to_string());
+                }
                 let out = new_git_command(&wd, false)
                     .args(["reset", mode.as_flag(), &full_hash])
                     .output();
@@ -868,7 +874,7 @@ impl LogsActionController {
         Task::perform(
             async move {
                 let mut cmd = new_git_command(&wd, false);
-                cmd.args(["cherry-pick", "-x"]);
+                cmd.args(["cherry-pick", "-x", "--"]);
                 cmd.args(&commits_oldest_first);
                 match cmd.output() {
                     Ok(o) if o.status.success() => LogsActionOutcome::RefreshNeeded,
@@ -902,11 +908,14 @@ impl LogsActionController {
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
+                if crate::git_runner::validate_git_ref_name(&branch_name).is_err() {
+                    return LogsActionOutcome::Error(tr(lang, TextKey::InvalidRefName).to_string());
+                }
                 let mut cmd = new_git_command(&wd, false);
                 if switch_after_create {
-                    cmd.args(["switch", "-c", &branch_name, &base_rev]);
+                    cmd.args(["switch", "-c", &branch_name, "--", &base_rev]);
                 } else {
-                    cmd.args(["branch", &branch_name, &base_rev]);
+                    cmd.args(["branch", "--", &branch_name, &base_rev]);
                 }
                 match cmd.output() {
                     Ok(o) if o.status.success() => {
@@ -960,19 +969,25 @@ impl LogsActionController {
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
+                if let Err(e) = crate::git_runner::validate_git_ref_name(&tag_name) {
+                    return LogsActionOutcome::Error(e.to_string());
+                }
                 let mut cmd = new_git_command(&wd, false);
                 cmd.arg("tag");
                 if !annotation.is_empty() {
-                    cmd.args(["-a", &tag_name, "-m", &annotation, &full_hash]);
+                    cmd.args(["-a", "-m", &annotation, "--", &tag_name, &full_hash]);
                 } else {
-                    cmd.args([&tag_name, &full_hash]);
+                    cmd.args(["--", &tag_name, &full_hash]);
                 }
                 match cmd.output() {
                     Ok(o) if o.status.success() => {
                         if push_to_remote {
                             if let Some(remote) = remote_name {
+                                if let Err(e) = crate::git_runner::validate_remote_name(&remote) {
+                                    return LogsActionOutcome::RefreshWithError(e.to_string());
+                                }
                                 let push_out = new_git_command(&wd, false)
-                                    .args(["push", &remote, &format!("refs/tags/{tag_name}")])
+                                    .args(["push", "--", &remote, &format!("refs/tags/{tag_name}")])
                                     .output();
                                 match push_out {
                                     Ok(po) if po.status.success() => {
@@ -1005,7 +1020,7 @@ impl LogsActionController {
         Task::perform(
             async move {
                 let out = new_git_command(&wd, false)
-                    .args(["tag", "-d", &tag_name])
+                    .args(["tag", "-d", "--", &tag_name])
                     .output();
                 match out {
                     Ok(o) if o.status.success() => LogsActionOutcome::RefreshNeeded,

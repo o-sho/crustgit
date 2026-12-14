@@ -369,6 +369,7 @@ fn run_blame(working_dir: &std::path::Path, anchor_path: &std::path::Path) {
     }
     args.push("gui".to_string());
     args.push("blame".to_string());
+    args.push("--".to_string());
     args.push(target.clone());
 
     logger::log_line(

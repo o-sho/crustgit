@@ -62,6 +62,7 @@
     - `iced::Task::perform` および `iced::Subscription` を介して別スレッドで `std::process::Command`（`CREATE_NO_WINDOW` フラグ付き）を実行し、標準出力・標準エラーを UI へストリーミングする。
     - 非 ASCII パスの文字化け対策として、全コマンドに `core.quotepath=false` を強制付与する。
     - 機械パース系コマンド（`status --porcelain -z`, `log -z` 等）には `-z` オプションを併用する。
+    - オプション／引数インジェクション対策として、位置引数を渡す各 Git サブコマンドに `--` セパレータを付与し、URL・ディレクトリ名・ブランチ名・タグ名・リモート名等の先頭 `-` や制御文字・不正スキームを拒否する。
 
 ### 2.3. 特殊環境（VM 等）のレンダリング設計と配布仕様
 
@@ -107,7 +108,7 @@
 
 | Codicons アイコン | メニュー項目 | 起動画面 | 動作・オプション |
 |---|---|---|---|
-| `repo-clone` (`\u{eb3e}`) | `Clone here...` | コンソール付き実行画面 | 実行前ダイアログ表示。クリップボードに URL（http / ssh）があれば自動入力。オプション: フォルダ指定（既定: リポジトリ名）、Depth 指定（既定: Full）、サブモジュール取得（既定: No / Depth はメインに合わせ `--shallow-submodules`）、Sparse checkout（既定: No / ON 時は `--filter=blob:none --sparse` を付与し、完了後に Sparse Checkout 管理画面を起動可能）。 |
+| `repo-clone` (`\u{eb3e}`) | `Clone here...` | コンソール付き実行画面 | 実行前ダイアログ表示。クリップボードに安全な Git URL（`http` / `https` / `ssh` / `git` / `user@host:path` かつ先頭 `-` や制御文字なし）があれば自動入力し、`git clone --progress ... -- <url> [dir]` で実行する。オプション: フォルダ指定（既定: リポジトリ名）、Depth 指定（既定: Full）、サブモジュール取得（既定: No / Depth はメインに合わせ `--shallow-submodules`）、Sparse checkout（既定: No / ON 時は `--filter=blob:none --sparse` を付与し、完了後に Sparse Checkout 管理画面を起動可能）。 |
 | `repo` (`\u{ea62}`) | `Init repository...` | コンソール付き実行画面 | アンカーディレクトリで `git init` を実行する。 |
 | `settings-gear` (`\u{eb51}`) | `Settings` | 専用 UI | アプリケーション設定画面を開く。 |
 | `info` (`\u{ea74}`) | `About` | 専用 UI | バージョン・システム Git・ログフォルダ案内画面を開く。 |

@@ -509,6 +509,7 @@ impl StashManagerState {
         let args = vec![
             "stash".to_string(),
             "branch".to_string(),
+            "--".to_string(),
             branch.to_string(),
             selector.to_string(),
         ];
@@ -527,6 +528,7 @@ impl StashManagerState {
         let args = vec![
             "stash".to_string(),
             "drop".to_string(),
+            "--".to_string(),
             selector.to_string(),
         ];
         Task::perform(
@@ -777,6 +779,14 @@ impl StashManagerState {
                 if let Some(dlg) = &self.create_branch_dialog {
                     let branch = dlg.branch_name.trim().to_string();
                     if !branch.is_empty() {
+                        if crate::git_runner::validate_git_ref_name(&branch).is_err() {
+                            return (
+                                Task::none(),
+                                StashManagerOutcome::ShowError(
+                                    tr(lang, TextKey::InvalidRefName).to_string(),
+                                ),
+                            );
+                        }
                         let selector = dlg.selector.clone();
                         self.create_branch_dialog = None;
                         let task = self.trigger_create_branch(&branch, &selector);
@@ -1632,7 +1642,7 @@ fn run_stash_apply_or_pop(
     subcmd: &str,
     selector: &str,
 ) -> Result<ApplyOutcome, String> {
-    let args = ["stash", subcmd, selector];
+    let args = ["stash", subcmd, "--", selector];
     let cmd_str = format!("git {}", args.join(" "));
     logger::log_line("STASH_ACT", &format!("cwd={:?} cmd={cmd_str}", working_dir));
     let mut cmd = new_git_command(working_dir, false);
@@ -1693,7 +1703,7 @@ pub fn load_stash_files(
     selector: &str,
 ) -> Result<Vec<StashChangedFile>, String> {
     let mut cmd = new_git_command(working_dir, false);
-    cmd.args(["stash", "show", "-u", "--name-status", "-z", selector])
+    cmd.args(["stash", "show", "-u", "--name-status", "-z", "--", selector])
         .stdin(Stdio::null());
     let out = cmd
         .output()

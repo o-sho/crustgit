@@ -940,7 +940,7 @@ fn fetch_revision_bytes(working_dir: &Path, rev: &str, rel_path: &str) -> Result
 
     let spec = format!("{rev}:{rel_path}");
     let mut cmd = new_git_command(working_dir, false);
-    cmd.args(["cat-file", "-p", &spec]).stdin(Stdio::null());
+    cmd.args(["cat-file", "-p", "--", &spec]).stdin(Stdio::null());
     let out = cmd
         .output()
         .map_err(|e| format!("Failed to run git cat-file: {e}"))?;

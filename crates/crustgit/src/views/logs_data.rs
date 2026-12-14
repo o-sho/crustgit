@@ -311,6 +311,9 @@ pub fn resolve_ref_full_hash(working_dir: &Path, target_ref: &str) -> Option<Str
     } else {
         target_ref.trim()
     };
+    if crate::git_runner::validate_revision_arg(r).is_err() {
+        return None;
+    }
     new_git_command(working_dir, false)
         .args(["rev-parse", "--verify", r])
         .output()
@@ -415,6 +418,9 @@ pub fn fetch_first_parent_hashes(
     } else {
         target_ref.trim()
     };
+    if crate::git_runner::validate_revision_arg(target).is_err() {
+        return HashSet::new();
+    }
     let mut cmd = new_git_command(working_dir, false);
     cmd.args(["rev-list", "--first-parent"]);
     if let Some(n) = limit {
@@ -486,6 +492,9 @@ pub fn fetch_commit_logs(
     } else {
         target_ref.trim()
     };
+    if let Err(e) = crate::git_runner::validate_revision_arg(target) {
+        return Err(e.to_string());
+    }
     cmd.arg(target);
     // ローカルブランチ表示時は追跡リモートも併せて渡し、Reset 後や未 Pull 時の分岐を可視化する
     if let Some(upstream) = resolve_upstream_branch(working_dir, target) {
@@ -531,6 +540,12 @@ pub fn fetch_surrounding_commits(
     } else {
         target_ref.trim()
     };
+    if let Err(e) = crate::git_runner::validate_revision_arg(target) {
+        return Err(e.to_string());
+    }
+    if let Err(e) = crate::git_runner::validate_revision_arg(center_full_hash) {
+        return Err(e.to_string());
+    }
 
     // 新しい側（最大 50 件）。center_full_hash が target_ref の祖先にない等で失敗した場合は空として扱う。
     let range = format!("{center_full_hash}..{target}");

@@ -89,10 +89,15 @@ pub enum TextKey {
     SubmoduleUpdateDesc,
     PushRejectedHint,
     CloneUrlRequired,
+    CloneUrlInvalid,
+    CloneDirNameInvalid,
     CloneDepthInvalid,
     CloneDepthMin,
     PushRemoteNameRequired,
     PushRemoteUrlRequired,
+    PushRemoteUrlInvalid,
+    InvalidRefName,
+    InvalidRemoteName,
     ConfirmIndexLockTitle,
     ConfirmIndexLockExists,
     RemoveAndContinueButton,
@@ -554,6 +559,18 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         }
         (Lang::Ja, TextKey::CloneUrlRequired) => "リポジトリ URL を入力してください。",
         (Lang::En, TextKey::CloneUrlRequired) => "Please enter a repository URL.",
+        (Lang::Ja, TextKey::CloneUrlInvalid) => {
+            "無効なリポジトリ URL です（http/https/ssh/git@ のみ対応、'-' 始まり・空白・制御文字は不可）。"
+        }
+        (Lang::En, TextKey::CloneUrlInvalid) => {
+            "Invalid repository URL (only http/https/ssh/git@ allowed; leading '-', spaces, and control characters are rejected)."
+        }
+        (Lang::Ja, TextKey::CloneDirNameInvalid) => {
+            "無効なフォルダ名です（'-' 始まり・パス区切り・'.' / '..'・制御文字は不可）。"
+        }
+        (Lang::En, TextKey::CloneDirNameInvalid) => {
+            "Invalid directory name (leading '-', path separators, '.' / '..', and control characters are rejected)."
+        }
         (Lang::Ja, TextKey::CloneDepthInvalid) => "Depth には正の整数を入力してください。",
         (Lang::En, TextKey::CloneDepthInvalid) => "Depth must be a positive integer.",
         (Lang::Ja, TextKey::CloneDepthMin) => "Depth は 1 以上を指定してください。",
@@ -562,6 +579,24 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::PushRemoteNameRequired) => "Please enter a remote name.",
         (Lang::Ja, TextKey::PushRemoteUrlRequired) => "リモート URL を入力してください。",
         (Lang::En, TextKey::PushRemoteUrlRequired) => "Please enter a remote URL.",
+        (Lang::Ja, TextKey::PushRemoteUrlInvalid) => {
+            "無効なリモート URL です（http/https/ssh/git@ のみ対応、'-' 始まり・空白・制御文字は不可）。"
+        }
+        (Lang::En, TextKey::PushRemoteUrlInvalid) => {
+            "Invalid remote URL (only http/https/ssh/git@ allowed; leading '-', spaces, and control characters are rejected)."
+        }
+        (Lang::Ja, TextKey::InvalidRefName) => {
+            "無効なブランチ名／タグ名です（'-' 始まりや不正な文字は使用できません）。"
+        }
+        (Lang::En, TextKey::InvalidRefName) => {
+            "Invalid branch or tag name (leading '-' and forbidden characters are not allowed)."
+        }
+        (Lang::Ja, TextKey::InvalidRemoteName) => {
+            "無効なリモート名です（'-' 始まりや空白・'/' は使用できません）。"
+        }
+        (Lang::En, TextKey::InvalidRemoteName) => {
+            "Invalid remote name (leading '-', whitespace, and '/' are not allowed)."
+        }
         (Lang::Ja, TextKey::ConfirmIndexLockTitle) => "ロックファイル検知",
         (Lang::En, TextKey::ConfirmIndexLockTitle) => "Lock File Detected",
         (Lang::Ja, TextKey::ConfirmIndexLockExists) => "index.lock が存在します:",

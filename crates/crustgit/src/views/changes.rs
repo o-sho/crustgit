@@ -803,6 +803,12 @@ impl ChangesApp {
                         ));
                         return Task::none();
                     }
+                    if crate::git_runner::validate_git_ref_name(&b).is_err() {
+                        self.active_modal = Some(ActiveModal::Error(
+                            tr(self.lang(), TextKey::InvalidRefName).to_string(),
+                        ));
+                        return Task::none();
+                    }
                     cmds.push(vec!["switch".into(), "-c".into(), b]);
                 }
                 let mut commit_cmd = vec!["commit".into(), "-m".into(), msg.clone()];
@@ -3001,7 +3007,7 @@ fn launch_external_merge(
 fn fetch_stage_bytes(working_dir: &Path, stage: u8, rel_path: &str) -> Vec<u8> {
     let spec = format!(":{stage}:{rel_path}");
     match new_git_command(working_dir, false)
-        .args(["cat-file", "-p", &spec])
+        .args(["cat-file", "-p", "--", &spec])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

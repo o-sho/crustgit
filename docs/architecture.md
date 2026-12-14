@@ -109,9 +109,10 @@ DLL 自体は自己登録関数を持たず、バッチファイルから以下�
 - **日本語 IME 入力ガード**:
   - `iced`（`cosmic-text` + `winit`）はネイティブの IME プリエディット（変換中文字列表示）をサポートする。
   - 検索ボックスや単一行入力モーダル（Askpass / Rename / Create Tag / Create New Branch / Create Stash 等）において、`text_input::on_submit` は IME 変換確定の `Enter` と区別して処理し、変換確定直後の誤送信やフォーカス喪失を防ぐ。
-- **ASCII 専用入力フィルタリング**:
-  - ブランチ名（Changes の `New Branch` 含む）・タグ名・リモート名・リポジトリ URL・Clone Depth 等の入力欄では、`text_input` の `on_input` メッセージ処理時に全角文字・空白・Git Ref 禁止文字（`~ ^ : ? * [ \`）を即時除去して `State` に格納する共通ヘルパーを適用する。
-  - 例外（日本語入力を許可）: ファイル／フォルダの `Rename...`、コミットメッセージ、Stash メッセージ、検索フィルター。
+- **ASCII 専用入力フィルタリング・引数インジェクション対策バリデーション**:
+  - ブランチ名（Changes の `New Branch` 含む）・タグ名・リモート名・リポジトリ URL・Clone Depth 等の入力欄では、`text_input` の `on_input` メッセージ処理時に全角文字・空白・Git Ref 禁止文字（`~ ^ : ? * [ \`）や制御文字を即時除去して `State` に格納する共通ヘルパーを適用する（URL / Clone フォルダ名は `sanitize_url_input` / `sanitize_dir_name_input` で制御文字を除去）。
+  - 例外（日本語入力を許可）: ファイル／フォルダの `Rename...`、コミットメッセージ、Stash メッセージ、検索フィルター、Clone 先ディレクトリ名（パス区切り・制御文字・`-` 始まりは拒否）。
+  - コマンド組み立て時およびクリップボード URL 自動読み取り時は、`git_runner::validate_git_url` / `validate_clone_dir_name` / `validate_git_ref_name` / `validate_remote_name` により、先頭が `-` で始まる値・制御文字・空白・不正スキーム（`ext::` / `fd::` / `file://` 等、許可は `http://` / `https://` / `ssh://` / `git://` / `user@host:path` のみ）・ディレクトリ名のパス区切りや `..` を拒否する。
 - **超軽量多言語モジュール (`i18n.rs`)**:
   - 外部クレートを使わず、`enum Lang { Ja, En }` と `enum TextKey` によるコンパイル時網羅チェック付き関数 `tr(lang: Lang, key: TextKey) -> &'static str` を実装する。
   - 初回起動時は `GetUserDefaultUILanguage()` のプライマリ言語 ID が `LANG_JAPANESE` (`0x11`) なら `Lang::Ja`、それ以外は `Lang::En` を初期選択する。
@@ -162,6 +163,9 @@ enum ViewState<T> {
 - **パス正規化**: `std::fs::canonicalize()` が返す `\\?\` プレフィックスは MSYS2/MinGW 版 `git.exe` でエラーとなるため、実行前に必ず除去する。
 - **共通エンコード判定 (`encoding.rs`)**: `encoding_rs` を用い「BOM チェック → UTF-8 検証 → BOM なし UTF-16LE 判定 → バイナリ判定 → Shift-JIS フォールバック」の順で判定。`git gui blame` 起動時は `-c gui.encoding=<utf-8|cp932|utf-16le|utf-16be>` を付与する。
 - **`safe.directory` (`dubious ownership`) 明示**: `fatal: detected dubious ownership in repository` 時は 0 件扱いせず、エラー内容と `git config --global --add safe.directory ...` の案内を明示する。
+- **オプション／引数インジェクション (Argument Injection) 対策**:
+  - 位置引数（URL、ディレクトリ名、ファイルパス、ブランチ名、タグ名、リモート名等）を渡す Git サブコマンド（`clone`, `remote add`, `push`, `switch`, `merge`, `branch`, `tag`, `revert`, `cherry-pick`, `stash`, `ls-remote`, `for-each-ref`, `mv`, `cat-file`, `merge-base`, `gui blame` 等）では、オプションと位置引数の間に必ず `--` セパレータを付与する（オプション引数は `--` より前に配置）。
+  - `git reset` や `git rev-parse` のように Git 仕様上 `--` がパススペック区切りとして解釈されるサブコマンドでは `--` を前置せず、`validate_revision_arg` により先頭 `-` や制御文字・空白を拒否する。
 - **非同期実行 (`Task::perform` / `Subscription`) と世代管理**:
   - 単発コマンドやスナップショット読み込みは `iced::Task::perform` でバックグラウンド実行し、完了 `Message` を `update` へ返す。
   - ストリーミング出力（コンソール実行画面）は `iced::Subscription`（バックグラウンドスレッドの `BufRead` からチャネル経由でチャンク送信）で行単位に受信する。

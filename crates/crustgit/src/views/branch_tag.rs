@@ -522,7 +522,8 @@ impl BranchTagView {
                 let branch_c = branch.clone();
                 thread::spawn(move || {
                     let mut cmd = new_git_command(&dir, false);
-                    cmd.args(["branch", "-d", &branch_c]).stdin(Stdio::null());
+                    cmd.args(["branch", "-d", "--", &branch_c])
+                        .stdin(Stdio::null());
                     let result = match cmd.output() {
                         Ok(out) if out.status.success() => Ok(()),
                         Ok(out) => Err(crate::git_runner::format_git_command_error(
@@ -551,7 +552,7 @@ impl BranchTagView {
                 let (tx, rx) = oneshot::channel();
                 thread::spawn(move || {
                     let tag_ref = format!("refs/tags/{tag}");
-                    let push_args = ["push", &remote, "--delete", &tag_ref];
+                    let push_args = ["push", "--delete", "--", &remote, &tag_ref];
                     let push_cmd_str = format!("git {}", push_args.join(" "));
                     logger::log_line(
                         "BRANCH_TAG_ACT",
@@ -561,7 +562,7 @@ impl BranchTagView {
                     push_cmd.args(push_args).stdin(Stdio::null());
                     let result = match push_cmd.output() {
                         Ok(out) if out.status.success() => {
-                            let del_args = ["tag", "-d", &tag];
+                            let del_args = ["tag", "-d", "--", &tag];
                             let del_cmd_str = format!("git {}", del_args.join(" "));
                             let mut del_cmd = new_git_command(&dir, false);
                             del_cmd.args(del_args).stdin(Stdio::null());
@@ -945,7 +946,12 @@ impl BranchTagView {
             }
             Message::CreateLocalBranch(local_short, remote_ref) => {
                 self.context_menu = None;
-                return self.run_light_action(vec!["branch".to_string(), local_short, remote_ref]);
+                return self.run_light_action(vec![
+                    "branch".to_string(),
+                    "--".to_string(),
+                    local_short,
+                    remote_ref,
+                ]);
             }
             Message::DeleteRemoteBranch(name) => {
                 self.context_menu = None;
@@ -1006,7 +1012,7 @@ impl BranchTagView {
                 let valid = self
                     .create_dialog
                     .as_ref()
-                    .is_some_and(|d| !d.name.trim().is_empty());
+                    .is_some_and(|d| crate::git_runner::validate_git_ref_name(&d.name).is_ok());
                 if valid {
                     if let Some(d) = self.create_dialog.take() {
                         let name = d.name.trim().to_string();
@@ -1026,9 +1032,21 @@ impl BranchTagView {
                         if d.force_no_track || (d.use_upstream && d.behind_upstream.is_some()) {
                             args.push("--no-track".to_string());
                         }
-                        args.push(actual_base);
+                        if d.switch_after_create {
+                            // `git switch -c <new-branch> [--no-track] -- <start-point>`
+                            args.push("--".to_string());
+                            args.push(actual_base);
+                        } else {
+                            // `git branch [--no-track] -- <branchname> <start-point>`
+                            let branch_name = args.remove(1);
+                            args.push("--".to_string());
+                            args.push(branch_name);
+                            args.push(actual_base);
+                        }
                         return self.run_light_action(args);
                     }
+                } else if self.create_dialog.is_some() {
+                    self.error_dialog = Some(tr(self.lang, TextKey::InvalidRefName).to_string());
                 }
             }
             Message::CancelCreateBranch => {
@@ -1042,7 +1060,9 @@ impl BranchTagView {
             Message::ConfirmRenameBranch => {
                 let valid = self.rename_dialog.as_ref().is_some_and(|d| {
                     let new_name = d.new_name.trim();
-                    !new_name.is_empty() && new_name != d.old_name
+                    !new_name.is_empty()
+                        && new_name != d.old_name
+                        && crate::git_runner::validate_git_ref_name(new_name).is_ok()
                 });
                 if valid {
                     if let Some(d) = self.rename_dialog.take() {
@@ -1050,10 +1070,17 @@ impl BranchTagView {
                         return self.run_light_action(vec![
                             "branch".to_string(),
                             "-m".to_string(),
+                            "--".to_string(),
                             d.old_name,
                             new_name,
                         ]);
                     }
+                } else if self
+                    .rename_dialog
+                    .as_ref()
+                    .is_some_and(|d| !d.new_name.trim().is_empty() && d.new_name.trim() != d.old_name)
+                {
+                    self.error_dialog = Some(tr(self.lang, TextKey::InvalidRefName).to_string());
                 }
             }
             Message::CancelRenameBranch => {
@@ -1075,6 +1102,7 @@ impl BranchTagView {
                             return self.run_light_action(vec![
                                 "branch".to_string(),
                                 "-D".to_string(),
+                                "--".to_string(),
                                 branch,
                             ]);
                         }
@@ -1092,6 +1120,7 @@ impl BranchTagView {
                             return self.run_light_action(vec![
                                 "tag".to_string(),
                                 "-d".to_string(),
+                                "--".to_string(),
                                 name,
                             ]);
                         }
@@ -2374,7 +2403,7 @@ fn default_remote_name(working_dir: &Path) -> Option<String> {
 /// リモートリポジトリ上のタグ一覧を取得します（未プッシュタグ判定用）。
 fn fetch_remote_tags(working_dir: &Path, remote: &str) -> Option<HashSet<String>> {
     let mut cmd = new_git_command(working_dir, false);
-    cmd.args(["ls-remote", "--tags", remote])
+    cmd.args(["ls-remote", "--tags", "--", remote])
         .stdin(Stdio::null());
     let out = cmd.output().ok()?;
     if !out.status.success() {
@@ -2400,6 +2429,7 @@ pub fn load_branch_tag_snapshot(working_dir: &Path) -> Result<BranchTagSnapshot,
         "for-each-ref",
         "--sort=-creatordate",
         "--format=%(HEAD)%1f%(refname)%1f%(if)%(*objectname)%(then)%(*objectname:short)%(else)%(objectname:short)%(end)%1f%(if)%(*committerdate)%(then)%(*committerdate:format-local:%Y/%m/%d %H:%M:%S)%(else)%(committerdate:format-local:%Y/%m/%d %H:%M:%S)%(end)%1f%(upstream:short)%1f%(upstream:track)%1f%(symref:short)%1f%(objecttype)%1f%(taggername)%1f%(taggerdate:format-local:%Y/%m/%d %H:%M:%S)%1f%(contents)%1e",
+        "--",
         "refs/heads",
         "refs/remotes",
         "refs/tags",
