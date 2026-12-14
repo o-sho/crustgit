@@ -1861,8 +1861,7 @@ pub fn parse_stash_list_z(raw: &[u8]) -> Vec<StashDetailEntry> {
 /// Git の `%ci` 日時文字列（`YYYY-MM-DD HH:MM:SS +ZZZZ`）を `yyyy/MM/dd HH:mm:ss` 形式に整形します。
 pub fn format_stash_date(raw: &str) -> String {
     let trimmed = raw.trim();
-    if trimmed.len() >= 19 {
-        let dt = &trimmed[..19];
+    if let Some(dt) = trimmed.get(..19) {
         if dt.as_bytes().get(4) == Some(&b'-') && dt.as_bytes().get(7) == Some(&b'-') {
             return dt.replacen('-', "/", 2);
         }

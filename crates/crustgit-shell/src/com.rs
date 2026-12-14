@@ -222,24 +222,27 @@ impl IShellExtInit_Impl for CrustGitShellExt_Impl {
         pdtobj: Option<&IDataObject>,
         _hkeyprogid: windows::Win32::System::Registry::HKEY,
     ) -> windows::core::Result<()> {
-        // 1. DataObject（選択されたファイル・フォルダ）からのパス解決を試みる
-        let mut resolved = pdtobj
-            .and_then(extract_anchor_from_data_object)
-            .map(|(path, is_dir, is_single_select)| (path, is_dir, false, is_single_select));
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // 1. DataObject（選択されたファイル・フォルダ）からのパス解決を試みる
+            let mut resolved = pdtobj
+                .and_then(extract_anchor_from_data_object)
+                .map(|(path, is_dir, is_single_select)| (path, is_dir, false, is_single_select));
 
-        // 2. 選択アイテムが無い場合（フォルダ背景の右クリック）は PIDL からフォルダパスを取得
-        if resolved.is_none() && !pidlfolder.is_null() {
-            if let Some(dir_path) = extract_path_from_pidl(pidlfolder) {
-                resolved = Some((dir_path, true, true, true));
+            // 2. 選択アイテムが無い場合（フォルダ背景の右クリック）は PIDL からフォルダパスを取得
+            if resolved.is_none() && !pidlfolder.is_null() {
+                if let Some(dir_path) = extract_path_from_pidl(pidlfolder) {
+                    resolved = Some((dir_path, true, true, true));
+                }
             }
-        }
 
-        // 3. 解決したパスとコンテキストからメニュー構造を組み立てて保持する
-        let menu = resolved.and_then(|(path, is_dir, is_background, is_single_select)| {
-            build_menu(&path, is_dir, is_background, is_single_select)
-        });
-        *self.built_menu.borrow_mut() = menu;
-        Ok(())
+            // 3. 解決したパスとコンテキストからメニュー構造を組み立てて保持する
+            let menu = resolved.and_then(|(path, is_dir, is_background, is_single_select)| {
+                build_menu(&path, is_dir, is_background, is_single_select)
+            });
+            *self.built_menu.borrow_mut() = menu;
+            Ok(())
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 }
 
@@ -253,6 +256,7 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
         _idcmdlast: u32,
         uflags: u32,
     ) -> windows::core::Result<()> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if (uflags & CMF_DEFAULTONLY) != 0 {
             return Ok(());
         }
@@ -401,49 +405,54 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             // SEVERITY_SUCCESS(0) + count の HRESULT を返却する。
             Err(Error::from(make_success_hresult(count)))
         }
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 
     fn InvokeCommand(&self, pici: *const CMINVOKECOMMANDINFO) -> windows::core::Result<()> {
-        if pici.is_null() {
-            return Err(Error::from(E_INVALIDARG));
-        }
-        let ici = unsafe { &*pici };
-        let verb = ici.lpVerb.0 as usize;
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if pici.is_null() {
+                return Err(Error::from(E_INVALIDARG));
+            }
+            let ici = unsafe { &*pici };
+            let verb = ici.lpVerb.0 as usize;
 
-        if (verb >> 16) != 0 {
-            return Err(Error::from(E_INVALIDARG));
-        }
-        let id_offset = (verb & 0xFFFF) as u32;
+            if (verb >> 16) != 0 {
+                return Err(Error::from(E_INVALIDARG));
+            }
+            let id_offset = (verb & 0xFFFF) as u32;
 
-        let built_ref = self.built_menu.borrow();
-        let Some(built) = built_ref.as_ref() else {
-            return Err(Error::from(E_FAIL));
-        };
-        let Some(action) = built.find_action(id_offset) else {
-            return Err(Error::from(E_INVALIDARG));
-        };
+            let built_ref = self.built_menu.borrow();
+            let Some(built) = built_ref.as_ref() else {
+                return Err(Error::from(E_FAIL));
+            };
+            let Some(action) = built.find_action(id_offset) else {
+                return Err(Error::from(E_INVALIDARG));
+            };
 
-        let Some(exe_path) = resolve_crustgit_exe_path() else {
-            return Err(Error::from(E_FAIL));
-        };
+            let Some(exe_path) = resolve_crustgit_exe_path() else {
+                return Err(Error::from(E_FAIL));
+            };
 
-        let args = format_cli_args(action, &built.working_dir, &built.anchor_path);
-        let exe_w = to_wide_null(&exe_path.to_string_lossy());
-        let args_w = to_wide_null(&args);
-        let dir_w = to_wide_null(&built.working_dir.to_string_lossy());
+            let args = format_cli_args(action, &built.working_dir, &built.anchor_path);
+            let exe_w = to_wide_null(&exe_path.to_string_lossy());
+            let args_w = to_wide_null(&args);
+            let dir_w = to_wide_null(&built.working_dir.to_string_lossy());
 
-        unsafe {
-            ShellExecuteW(
-                ici.hwnd,
-                w!("open"),
-                PCWSTR(exe_w.as_ptr()),
-                PCWSTR(args_w.as_ptr()),
-                PCWSTR(dir_w.as_ptr()),
-                SW_SHOWNORMAL,
-            );
-        }
+            unsafe {
+                ShellExecuteW(
+                    ici.hwnd,
+                    w!("open"),
+                    PCWSTR(exe_w.as_ptr()),
+                    PCWSTR(args_w.as_ptr()),
+                    PCWSTR(dir_w.as_ptr()),
+                    SW_SHOWNORMAL,
+                );
+            }
 
-        Ok(())
+            Ok(())
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 
     fn GetCommandString(
@@ -454,7 +463,8 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
         _pszname: PSTR,
         _cchmax: u32,
     ) -> windows::core::Result<()> {
-        Err(Error::from(E_NOTIMPL))
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Err(Error::from(E_NOTIMPL))))
+            .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 }
 

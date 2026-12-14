@@ -49,6 +49,8 @@ pub fn new_git_command(working_dir: &Path, force_color: bool) -> Command {
     cmd.arg("-c").arg("core.quotepath=false");
     if force_color {
         cmd.arg("-c").arg("color.ui=always");
+    } else {
+        cmd.arg("-c").arg("color.ui=false");
     }
     apply_common_git_env(&mut cmd, force_color);
     cmd
@@ -321,6 +323,28 @@ pub fn format_git_command_error(output: &std::process::Output, context: &str) ->
     format_git_output_error(&output.stderr, &output.stdout, output.status.code(), context)
 }
 
+/// UI 表示用テキストをサニタイズします。
+///
+/// - ANSI エスケープシーケンスを除去
+/// - `\r\n` および単独の `\r` を `\n` に正規化
+/// - `\t` を半角スペース 4 つ（`"    "`）に展開
+/// - `\n` 以外の制御文字（`ch.is_control() && ch != '\n'`）を除去
+pub fn sanitize_display_text(input: &str) -> String {
+    let no_ansi = strip_ansi(input);
+    let normalized_nl = no_ansi.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = String::with_capacity(normalized_nl.len());
+    for ch in normalized_nl.chars() {
+        if ch == '\t' {
+            out.push_str("    ");
+        } else if ch.is_control() && ch != '\n' {
+            continue;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// `stderr` / `stdout` バイト列と終了コードから Git コマンド失敗時のエラーメッセージを整形します。
 pub fn format_git_output_error(
     stderr: &[u8],
@@ -328,20 +352,21 @@ pub fn format_git_output_error(
     exit_code: Option<i32>,
     context: &str,
 ) -> String {
-    let err = decode_git_output(stderr);
+    let err = sanitize_display_text(&decode_git_output(stderr));
     let err_trimmed = err.trim();
     if !err_trimmed.is_empty() {
         return err_trimmed.to_string();
     }
-    let out = decode_git_output(stdout);
+    let out = sanitize_display_text(&decode_git_output(stdout));
     let out_trimmed = out.trim();
     if !out_trimmed.is_empty() {
         return out_trimmed.to_string();
     }
-    match exit_code {
+    let fallback = match exit_code {
         Some(code) => format!("{context} failed with exit code {code}"),
         None => format!("{context} failed (terminated by signal)"),
-    }
+    };
+    sanitize_display_text(&fallback)
 }
 
 
@@ -497,6 +522,22 @@ mod tests {
         assert_eq!(
             format_git_output_error(b"", b"", None, "git reset"),
             "git reset failed (terminated by signal)"
+        );
+    }
+
+    #[test]
+    fn test_sanitize_display_text_and_conflict_error() {
+        let raw = "\x1b[31mCONFLICT\x1b[0m\r\n\tfile.txt\rprogress\x07line\n";
+        assert_eq!(
+            sanitize_display_text(raw),
+            "CONFLICT\n    file.txt\nprogressline\n"
+        );
+
+        let conflict_stderr =
+            b"\x1b[1;31merror:\x1b[m could not apply abc1234\r\n\thint: Resolve\x08 conflicts\r\n";
+        assert_eq!(
+            format_git_output_error(conflict_stderr, b"", Some(1), "git cherry-pick"),
+            "error: could not apply abc1234\n    hint: Resolve conflicts"
         );
     }
 }

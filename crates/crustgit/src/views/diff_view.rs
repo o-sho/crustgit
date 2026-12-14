@@ -177,7 +177,12 @@ pub fn spawn_builtin_diff(req: &DiffRequest) {
     if req.remerge_diff {
         cmd.arg("--remerge-diff");
     }
-    let _ = cmd.spawn();
+    if let Err(e) = cmd.spawn() {
+        crate::logger::log_line(
+            "ERROR",
+            &format!("Failed to spawn builtin diff viewer: {e}"),
+        );
+    }
 }
 
 /// `DiffViewApp` のメッセージ。
@@ -1337,7 +1342,6 @@ pub fn launch_external_diff_with(
                     Ok(b) => b,
                     Err(e) => {
                         crate::logger::log_line("ERROR", &e);
-                        eprintln!("[crustgit] {e}");
                         return;
                     }
                 };

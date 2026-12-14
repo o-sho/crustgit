@@ -214,15 +214,28 @@ impl SubmodulesView {
             // サブアプリ終了を待機し、完了後に一覧をリフレッシュする
             Task::perform(
                 async move {
-                    if let Ok(mut child) = Command::new(exe).args(&args).spawn() {
-                        let _ = child.wait();
+                    match Command::new(exe).args(&args).spawn() {
+                        Ok(mut child) => {
+                            let _ = child.wait();
+                        }
+                        Err(e) => {
+                            logger::log_line(
+                                "ERROR",
+                                &format!("Failed to spawn subapp ({args:?}): {e}"),
+                            );
+                        }
                     }
                 },
                 |_| Message::DispatchExited,
             )
         } else {
             // 起動のみ行い、終了は待機しない（Changes / Logs 画面など）
-            let _ = Command::new(exe).args(&args).spawn();
+            if let Err(e) = Command::new(exe).args(&args).spawn() {
+                logger::log_line(
+                    "ERROR",
+                    &format!("Failed to spawn subapp ({args:?}): {e}"),
+                );
+            }
             Task::none()
         }
     }

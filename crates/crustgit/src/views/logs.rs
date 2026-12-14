@@ -2371,11 +2371,12 @@ impl LogsViewApp {
                 );
             }
 
-            let full_msg = if c.body.trim().is_empty() {
+            let full_msg_raw = if c.body.trim().is_empty() {
                 c.subject.clone()
             } else {
                 format!("{}\n\n{}", c.subject, c.body.trim_end())
             };
+            let full_msg = crate::git_runner::sanitize_display_text(&full_msg_raw);
             col = col.push(text(full_msg).size(13));
 
             if c.is_merge() && !self.merged_sub_commits.is_empty() {

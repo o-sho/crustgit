@@ -8,6 +8,7 @@ use std::path::Path;
 
 use crate::git_runner::{
     decode_git_output, format_git_command_error, new_git_command, resolve_git_dir,
+    sanitize_display_text,
 };
 use crate::views::changes_data::SpecialStatus;
 use crate::views::diff_view::EMPTY_TREE_HASH;
@@ -182,8 +183,10 @@ pub fn parse_commit_log_output(raw: &[u8]) -> Vec<CommitEntry> {
             .collect();
         let decorations = fields.next().unwrap_or("");
         let refs = parse_ref_badges(decorations);
-        let subject = fields.next().unwrap_or("").to_string();
-        let body = fields.next().unwrap_or("").trim_end().to_string();
+        let subject = sanitize_display_text(fields.next().unwrap_or("")).replace('\n', " ");
+        let body = sanitize_display_text(fields.next().unwrap_or(""))
+            .trim_end()
+            .to_string();
         let author_name = fields.next().unwrap_or("").to_string();
         let author_email = fields.next().unwrap_or("").to_string();
         let date = fields.next().unwrap_or("").to_string();

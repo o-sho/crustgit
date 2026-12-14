@@ -57,7 +57,12 @@ impl AboutView {
                 logger::log_line("ABOUT", &format!("Open log dir: {}", dir.display()));
                 #[cfg(target_os = "windows")]
                 {
-                    let _ = Command::new("explorer.exe").arg(&dir).spawn();
+                    if let Err(e) = Command::new("explorer.exe").arg(&dir).spawn() {
+                        logger::log_line(
+                            "ERROR",
+                            &format!("Failed to open log folder ({}): {e}", dir.display()),
+                        );
+                    }
                 }
                 Task::none()
             }
