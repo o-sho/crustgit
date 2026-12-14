@@ -261,6 +261,7 @@ pub enum TextKey {
     CherryPickButton,
     RestoreFilesTitle,
     RestoreButton,
+    RestoreOverwriteWarning,
     TagNamePlaceholder,
     TagAnnotationPlaceholder,
     CommitMessagePlaceholder,
@@ -923,6 +924,12 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::RestoreFilesTitle) => "Restore to this commit",
         (Lang::Ja, TextKey::RestoreButton) => "復元",
         (Lang::En, TextKey::RestoreButton) => "Restore",
+        (Lang::Ja, TextKey::RestoreOverwriteWarning) => {
+            "注意: 作業ツリーに未コミットの変更がある場合、選択コミットの内容で上書きされステージングされます。"
+        }
+        (Lang::En, TextKey::RestoreOverwriteWarning) => {
+            "Warning: Uncommitted changes in the working tree will be overwritten and staged."
+        }
         (Lang::Ja, TextKey::TagNamePlaceholder) => "タグ名 (ASCII)...",
         (Lang::En, TextKey::TagNamePlaceholder) => "Tag name (ASCII)...",
         (Lang::Ja, TextKey::TagAnnotationPlaceholder) => "注釈メッセージ (任意)...",

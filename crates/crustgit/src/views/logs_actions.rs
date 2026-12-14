@@ -1238,6 +1238,14 @@ impl LogsActionController {
                     list = list.push(text(format!("  ... and {} more", paths.len() - 10)).size(12));
                 }
                 col = col.push(scrollable(list).height(Length::Fixed(100.0)));
+                col = col.push(
+                    text(crate::i18n::tr(lang, crate::i18n::TextKey::RestoreOverwriteWarning))
+                        .size(12)
+                        .color(crate::theme::color(
+                            crate::theme::current_resolved_theme(),
+                            crate::theme::ColorKey::TextWarning,
+                        )),
+                );
                 // フッターボタン群（右寄せ: Restore 確定 / キャンセル）
                 col = col.push(
                     row![

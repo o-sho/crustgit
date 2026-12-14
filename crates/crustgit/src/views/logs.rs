@@ -1547,9 +1547,13 @@ impl LogsViewApp {
                         .file_selection
                         .selected
                         .iter()
-                        .filter_map(|&idx| self.commit_files.get(idx).map(|f| f.path.clone()))
+                        .filter_map(|&idx| self.commit_files.get(idx))
+                        .filter(|f| !f.is_deleted())
+                        .map(|f| f.path.clone())
                         .collect();
-                    self.action_ctrl.open_restore_files(&newest, paths);
+                    if !paths.is_empty() {
+                        self.action_ctrl.open_restore_files(&newest, paths);
+                    }
                 }
             }
             Message::ExportSelectedFiles => {
@@ -2903,7 +2907,7 @@ impl LogsViewApp {
                             Message::FileDoubleClicked(selected_files[0].0),
                         ));
                     }
-                    if !locked {
+                    if !locked && has_non_deleted {
                         has_primary_group = true;
                         items = items.push(icon_menu_button(
                             icons::BACKUP_RESTORE,
