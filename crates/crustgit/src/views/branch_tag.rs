@@ -28,13 +28,13 @@ use crate::settings::AppSettings;
 use crate::views::{badge_container, filter_ascii_ref, icon_menu_button};
 
 /// Branch / Tag 画面のデフォルトウィンドウ幅（`docs/ui.md` 0.1節準拠）。
-const DEFAULT_WINDOW_WIDTH: f32 = 900.0;
+const DEFAULT_WINDOW_WIDTH: f32 = 640.0;
 /// Branch / Tag 画面のデフォルトウィンドウ高さ（`docs/ui.md` 0.1節準拠）。
-const DEFAULT_WINDOW_HEIGHT: f32 = 650.0;
+const DEFAULT_WINDOW_HEIGHT: f32 = 480.0;
 /// Branch / Tag 画面の最小ウィンドウ幅（`docs/ui.md` 0.1節準拠）。
-const MIN_WINDOW_WIDTH: f32 = 640.0;
+const MIN_WINDOW_WIDTH: f32 = 600.0;
 /// Branch / Tag 画面の最小ウィンドウ高さ（`docs/ui.md` 0.1節準拠）。
-const MIN_WINDOW_HEIGHT: f32 = 450.0;
+const MIN_WINDOW_HEIGHT: f32 = 420.0;
 
 /// リスト行の固定高さ（px、`docs/ui.md` 0.3 / 0.6節準拠）。
 const ROW_HEIGHT: f32 = 22.0;
