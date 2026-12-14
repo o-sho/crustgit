@@ -231,21 +231,24 @@ pub fn col_resize_handle<'a, Message: Clone + 'a>(
     .into()
 }
 
-/// アプリケーションのデフォルトフォントを返します（実測幅計算用）。
+/// アプリケーションのデフォルトフォントを返します（実測幅計算用・プロセス内キャッシュ）。
 pub fn app_default_font() -> Font {
-    #[cfg(target_os = "windows")]
-    {
-        for (path_str, font_name) in [
-            (r"C:\Windows\Fonts\meiryo.ttc", "Meiryo"),
-            (r"C:\Windows\Fonts\YuGothR.ttc", "Yu Gothic"),
-            (r"C:\Windows\Fonts\msgothic.ttc", "MS Gothic"),
-        ] {
-            if std::path::Path::new(path_str).exists() {
-                return Font::with_name(font_name);
+    static DEFAULT_FONT: std::sync::OnceLock<Font> = std::sync::OnceLock::new();
+    *DEFAULT_FONT.get_or_init(|| {
+        #[cfg(target_os = "windows")]
+        {
+            for (path_str, font_name) in [
+                (r"C:\Windows\Fonts\meiryo.ttc", "Meiryo"),
+                (r"C:\Windows\Fonts\YuGothR.ttc", "Yu Gothic"),
+                (r"C:\Windows\Fonts\msgothic.ttc", "MS Gothic"),
+            ] {
+                if std::path::Path::new(path_str).exists() {
+                    return Font::with_name(font_name);
+                }
             }
         }
-    }
-    Font::DEFAULT
+        Font::DEFAULT
+    })
 }
 
 /// 指定フォント・サイズで 1 行テキストの実描画幅（px）を計測します。
