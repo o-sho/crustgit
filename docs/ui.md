@@ -1,4 +1,4 @@
-# CrustGit UI画面レイアウト仕様書 (Wireframes - Rust + Iced / NerdFont 版)
+# CrustGit UI画面レイアウト仕様書 (Wireframes - Rust + Iced / Codicons 版)
 
 ## 0. 共通レイアウト・ウィンドウサイズ・スクロール規定
 
@@ -13,7 +13,7 @@
 
 | 画面種別 | 対象画面 | 初期サイズ (px) | 最小サイズ (px) |
 |---|---|---|---|
-| メイン作業画面 | Changes / Branch & Tag | `900 x 650` | `640 x 450` |
+| メイン作業画面 | Changes / Branch & Tag | `640 x 480` | `600 x 420` |
 | 履歴画面 | Logs | `1000 x 720` | `800 x 500` |
 | 内蔵ビューア | Built-in Diff / Built-in Merge | `900 x 720` | `640 x 480` |
 | コンソール付き実行画面 | Clone / Push / Pull / Merge / Cleanup | `720 x 520` | `500 x 360` |
@@ -281,12 +281,12 @@
 - **スクロール領域**: 上部ヘッダーと下部アクション領域（メッセージ入力欄は固定高さコンテナ `96.0px` 内の `text_editor`＋確定ボタン群）を固定し、中央ファイルリスト領域全体を 1 つの仮想 `scrollable`（`VirtualList`）とする。
 - **ヘッダー構成**:
   - どのサブフォルダから開いた場合も常にリポジトリ全体の変更を表示する（サブモジュールフォルダではサブモジュールルート）。
-  - 1行目: `[icon] Changes | <working_dir>`（アイコンは `nf-cod-git_branch_staged_changes`、読み込み中・処理中は右端に `Loading...`）。
+  - 1行目: `[icon] Changes | <working_dir>`（アイコンは `git-branch-changes` (`\u{ec6c}`)、読み込み中・処理中は右端に `Loading...`）。
   - 2行目: `Branch:` ラベルは通常色のまま、現在ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調し、`GLOBE` アイコン、`[↑ N / ↓ M]`、Detached HEAD 時は `DETACHED HEAD` バッジを表示。右端に `[Stash...]` `[Stashes (N)]` `[↻]` を配置する。
   - 3行目: 特殊ステータス検知時（`[! MERGING] [Abort] [Continue]`、`[Abort]` 押下時は誤操作防止のため確認モーダルを表示）および `index.lock` 残留検知時（`[! index.lock] [ロック解除]`）のみ表示し、通常時は行ごと非表示にする。
   - 4行目: フィルタ入力欄（プレースホルダー `Filter files...` / `ファイルを絞り込み...`、`Filter:` ラベルなし、クリア用 `x` ボタン付き）と `[ ] Show ignored`（既定: OFF）。
 - **セクション見出し・リスト行**:
-  - `Unmerged` / `Staged Changes` / `Unstaged Changes` / `Ignored`（`Show ignored` ON 時のみ）は背景帯なしの `▼` / `▶` 折りたたみトグル＋ Bold 見出しで統一し、`Unmerged` 横のみクリムゾン背景＋白文字の `Conflict` バッジ（NerdFont `WARNING` アイコン付き）を添える。
+  - `Unmerged` / `Staged Changes` / `Unstaged Changes` / `Ignored`（`Show ignored` ON 時のみ）は背景帯なしの `▼` / `▶` 折りたたみトグル＋ Bold 見出しで統一し、`Unmerged` 横のみクリムゾン背景＋白文字の `Conflict` バッジ（Codicons `WARNING` アイコン付き）を添える。
   - `Staged Changes` / `Unstaged Changes` 右端に枠なしフラットボタン（`[-]` / `[+]`）を配置する（`Ignored` には配置しない）。
   - 全行 Full-Width 描画（余白クリックで選択解除）。ステータスコード列は固定幅（`26.0px`）で描画してパス開始位置を揃え、各リストはパス名昇順で自動ソートする。リネームは `  R   src/new.rs  [← src/old.rs]` 表記。
   - Submodule 行は `[Submodule: a1b2c3d → e4f5g6h]` を添え、ダブルクリック／`Diff` 時はツール設定に関わらず `--internal-submodule-diff` を起動する。
@@ -356,7 +356,7 @@
   - ヘッダーに基準フォルダ（`Folder: <anchor_path>`）を表示する。
   - 4 カラム（`Date`（`yyyy/MM/dd HH:mm:ss`） / `Hash` / `Author` / `Message`）すべてヘッダードラッグで幅調整可能。
   - `origin/HEAD` は除外。対象ブランチ固有の追跡リモートを解決し双方を起点に取得する。
-  - `Hash` カラム: 未 Push＝薄い青、未 Pull / 分岐＝薄い赤でセル背景を塗り分け、短縮ハッシュ（等幅フォント、Windows は `Consolas`）の前に第 1 親本線（`git rev-list --first-parent`）か否か・マージコミットか否かに応じた 4 種のコミットタイプ記号（本流通常: `nf-md-circle`、本流マージ: `nf-md-record_circle_outline`、本線外通常: `nf-oct-dot`、本線外マージ: `nf-cod-circle_small`）を表示し、`[アイコン] ハッシュ [PIN / GLOBE / TAG]`（各最大 1 つ詰め、NerdFont Icons）の構成とする（ホバーで詳細表示）。全画面のハッシュ表示にも同様に等幅フォントを適用する。
+  - `Hash` カラム: 未 Push＝薄い青、未 Pull / 分岐＝薄い赤でセル背景を塗り分け、短縮ハッシュ（等幅フォント、Windows は `Consolas`）の前に第 1 親本線（`git rev-list --first-parent`）か否か・マージコミットか否かに応じた 4 種のコミットタイプ記号（本流通常: `circle-large-filled` (`COMMIT_MAINLINE`)、本流マージ: `circle-large` (`COMMIT_MERGE_MAINLINE`)、本線外通常: `circle-filled` (`COMMIT_MERGED`)、本線外マージ: `circle` (`COMMIT_MERGE_MERGED`)）を表示し、`[アイコン] ハッシュ [PIN / GLOBE / TAG]`（各最大 1 つ詰め、Codicons）の構成とする（ホバーで詳細表示）。全画面のハッシュ表示にも同様に等幅フォントを適用する。
   - 詳細プレビューペイン: タグ名・リモート名を省略なしで列挙し、マージコミット単一選択時は `Merged Commits (N)` も列挙する。
   - 右クリックから `Show surrounding commits`（前後 50 件）、マージ時に `Show merged commits`（マージ内子コミット一覧）、および親コミット移動（通常: `Move to Parent (<hash>)`、マージ: `Move to Mainline Parent (<hash>)` / `Move to Merged Parent (<hash>)`、一覧内に無ければ `Show surrounding commits` へフォールバック）を実行可能。特殊表示モード中は `Target`・`スコープ外も表示`・`Search`・`Date` の各検索条件コントロールを操作不可（ロック）とし、ヘッダー右上の `絞り込み解除`（英語: `Exit Focused View`）押下時は突入前に退避した検索条件・取得上限・選択コミット・スクロール位置を復元する（元のコミットが履歴から消えて見つからない場合のみ先頭選択・スクロール先頭へフォールバック）。
   - 変更ファイル一覧: パス名の昇順（大文字・小文字を区別しない比較を優先）でソートして表示する。リネームは `name_dst [← name_src]`、バイナリは `Binary` 表記＋内蔵ビューア選択時のみ Diff 抑止（ダブルクリック時はバイナリ非対応の `Notice` ダイアログを表示。外部ツール選択時は起動可）。上部に `Filter:` パス名フィルタ入力欄（クリア用 `x` ボタン付き）を配置し、`path` およびリネーム元パス（`old_path`）に対する大文字・小文字を区別しない部分一致で絞り込む（変更時は選択クリア・スクロールリセット）。マージコミット単一選択時のみ上部に `[ ] マージ時の手動修正のみ表示`（既定: OFF、別コミット選択・複数選択切替時は自動 OFF リセット）を表示し、OFF 時は第 1 親（`^1`）との全変更ファイル、ON 時は `git diff-tree --cc` による手動修正・コンフリクト解消ファイルのみに絞り込む（0 件時は「マージ時の手動修正はありません（自動マージのみ）」を表示、Diff ビューア起動時は内蔵・外部ツールともに `git show --remerge-diff` により自動マージ結果 vs `<hash>` を表示）。
@@ -421,7 +421,7 @@ Select Date Range画面
   - ダブルクリックによる `Switch` は行わず、右クリックメニューへ統一する。
   - 通常時（非特殊状態・非 Detached HEAD）はステータス行を省略する。
   - 特殊状態時（`MERGING` / `REBASING` / `CHERRY-PICKING` / `REVERTING`）は警告バッジ、`[Open Changes]`、ロック案内文言を表示し、右クリックメニュー上部にロック通知を表示して全項目を非活性化する（`[Fetch]` も非活性）。
-  - Detached HEAD 時は NerdFont `WARNING` アイコン付き `Detached HEAD (<short_hash>)` と `[Create branch here...]` を表示し、`Merge into ...` は非活性とする。
+  - Detached HEAD 時は Codicons `WARNING` アイコン付き `Detached HEAD (<short_hash>)` と `[Create branch here...]` を表示し、`Merge into ...` は非活性とする。
 - **大量データ対策・仮想スクロール**:
   - 件数制限なしで全件を軽快にスクロール閲覧でき、検索入力時はブランチ名・タグ名を対象にメモリ上の全件からインクリメンタル検索する（フィルタ結果をキャッシュしてスクロール時の再計算を回避）。
 
@@ -659,7 +659,7 @@ Select Date Range画面
 - **基本サイズ**: 初期 `900 x 720` px / 最小 `640 x 480` px
 - **起動方式**: `crustgit.exe --internal-diff ...` の独立別プロセス（複数ファイル同時比較・最大化対応）。
 - **レイアウト・ヘッダー**:
-  - 上部ヘッダー1行目に `[icon] Diff | <path>`（アイコンは `nf-cod-git_compare` `\u{eafd}`）と、右詰めで変更箇所（ハンク）ジャンプ用の `Changes: M / N` バッジおよび `[▲ Prev]` `[Next ▼]` ボタンを配置する。
+  - 上部ヘッダー1行目に `[icon] Diff | <path>`（アイコンは `git-compare` `\u{eafd}`）と、右詰めで変更箇所（ハンク）ジャンプ用の `Changes: M / N` バッジおよび `[▲ Prev]` `[Next ▼]` ボタンを配置する。
   - 2行目に比較元（`Left`）・比較先（`Right`）それぞれの `[リビジョンラベル | エンコード | 改行コード]` バッジを並べて配置する（通常文字色で描画）。
   - 片側が `EMPTY_TREE_HASH` または 0 バイト（新規・削除）の場合は `-` 表示で比較対象外とし誤警告を抑止する。
   - 両側実体ありで `.gitattributes` の `working-tree-encoding` 考慮後に差異がある場合はアンバー帯（`Color::from_rgb8(150, 75, 0)`＋白文字）、`Mixed` 改行検知時は差異有無に関わらずクリムゾン帯（`Color::from_rgb8(150, 40, 40)`＋白文字）で強調する。
@@ -700,7 +700,7 @@ Select Date Range画面
   - 5MB 超はパースをスキップして外部ツール誘導。
   - 閉じマーカー（`>>>>>>>`）欠落などの破損コンフリクト検知時はクリムゾン警告バッジ表示＋保存非活性。
 - **スクロール領域**:
-  - 上部ナビゲーションバー（`[icon] Merge | <path>`（アイコンは `nf-oct-git_merge` `\u{f419}`）、`[エンコード | 改行コード]` バッジ、`Unresolved: M / N`, `[▲ Prev]`, `[Next ▼]`, 条件付き `[Reload with Base (zdiff3)]`）と下部 `[Save & Stage]` `[Cancel]` を固定し、中央チャンク一覧を双方向 `scrollable`（`scrollable::Direction::Both`）で描画する。`Mixed` 改行検知時はエンコードバッジをクリムゾン帯（`Color::from_rgb8(150, 40, 40)`＋白文字）で強調する。
+  - 上部ナビゲーションバー（`[icon] Merge | <path>`（アイコンは `git-merge` `\u{eafe}`）、`[エンコード | 改行コード]` バッジ、`Unresolved: M / N`, `[▲ Prev]`, `[Next ▼]`, 条件付き `[Reload with Base (zdiff3)]`）と下部 `[Save & Stage]` `[Cancel]` を固定し、中央チャンク一覧を双方向 `scrollable`（`scrollable::Direction::Both`）で描画する。`Mixed` 改行検知時はエンコードバッジをクリムゾン帯（`Color::from_rgb8(150, 40, 40)`＋白文字）で強調する。
   - 1 ペイン構成のためコード行は折り返しなし（`Wrapping::None`）とし、`scrollable` 内のコンテナ幅に `Length::Fill` を使わず `Length::Shrink` とすることで横スクロールとインデント維持を両立する。
 - **挙動仕様**:
   - 生バイト列ベースでコンフリクトマーカー（行途中連結 `>>>>>>>` 含む）を分割し、`Normal` / `Ours` / `Base` / `Theirs` 各セクションごとに独立デコードして文字コード混在による文字化けを防ぐ。
@@ -735,7 +735,7 @@ Select Date Range画面
 - **表示・操作仕様**:
   - ポインタ変更あり時: `From`（赤帯）と `To`（緑帯）の全幅フレームで「1行目: フルハッシュ / 2行目: 日時 (`yyyy/MM/dd HH:mm:ss`)＋更新ユーザー / 3行目: コミット 1 行目」の 3 行構成を描画する（配色は 7.1 項の表に準拠）。
   - ポインタ変更なし時: `Commit: <full_hash> (No pointer change)` の下に日時＋更新ユーザー、コミット 1 行目を表示する。
-  - `Working` 比較時に内部が Dirty な場合は状態バッジ（NerdFont `WARNING` アイコン付き、例: `Modified: 2 / Untracked: 1`）のみ表示し、個別ファイル一覧は出さない。
+  - `Working` 比較時に内部が Dirty な場合は状態バッジ（Codicons `WARNING` アイコン付き、例: `Modified: 2 / Untracked: 1`）のみ表示し、個別ファイル一覧は出さない。
   - 下部フッターに `[Submodule Changes]`、`[Submodule Logs]`、`[Close]` を配置する（未初期化時は起動ボタン非活性）。
 
 ```

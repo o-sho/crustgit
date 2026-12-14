@@ -1,4 +1,4 @@
-# CrustGit 詳細設計書 (Rust + Iced / NerdFont 版)
+# CrustGit 詳細設計書 (Rust + Iced / Codicons 版)
 
 ## 1. システム全体構成
 
@@ -221,7 +221,7 @@ enum ViewState<T> {
 - **ヘッダー・セクション見出し・フィルター**:
   - 通常時（非特殊状態・`index.lock` なし）は `Status: Normal` 行を省略し、`Branch:` 行右端に `[↻]` を配置する。
   - ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調する（Logs 画面ヘッダー・Branch / Tag 画面の現在ブランチ表示とも共通）。
-  - 見出しは折りたたみ可能な `▼` / `▶`（または NerdFont 矢印）トグルボタン（`Unmerged`/`Staged`/`Unstaged` は既定展開、`Ignored` は既定折りたたみ）＋ Bold 体とし、`Unmerged` 横のみクリムゾン背景＋白文字の `Conflict` バッジ（NerdFont 警告アイコン付き）を付与する。
+  - 見出しは折りたたみ可能な `▼` / `▶`（または Codicons 矢印）トグルボタン（`Unmerged`/`Staged`/`Unstaged` は既定展開、`Ignored` は既定折りたたみ）＋ Bold 体とし、`Unmerged` 横のみクリムゾン背景＋白文字の `Conflict` バッジ（Codicons 警告アイコン付き）を付与する。
   - 全セクション（`Unmerged` / `Staged` / `Unstaged` / `Ignored`）を単一の仮想スクロール（`VirtualList`、固定行高 `22.0px`）で描画する。各リストはスナップショット読み込み時にパス名昇順（大文字・小文字非区別）でソートし、ステータスコード列は固定幅（`26.0px`）で描画してパス開始位置を揃える。
   - `Filter:` 入力時は選択状態をリセットし、見出しを `"{Section} ({filtered} / {total})"` として一括 `[-]` / `[+]` ボタンを無効化する。
 - **Continue / コミット / ディスパッチ**:
@@ -255,7 +255,7 @@ enum ViewState<T> {
   - 対象ブランチごとの追跡リモートを `git rev-parse --abbrev-ref --symbolic-full-name <target_ref>@{upstream}` で解決する。
   - ローカルブランチかつ追跡リモートありの場合は `git log <target> <upstream>` で双方を起点に取得する。
   - `git rev-list <upstream>..<target>`（未 Push＝薄い青）と `git rev-list <target>..<upstream>`（未 Pull / 分岐＝薄い赤）で `Hash` セル背景を塗り分ける。
-  - `Hash` カラムのレイアウトは `[コミットタイプバッジ] ハッシュ [先端バッジ]` 形式に統一する。`git rev-list --first-parent` で対象ブランチの第 1 親本線集合を取得し、短縮ハッシュ（等幅フォント、Windows は `Consolas`）の**前**に固定幅（`14px`）でコミットタイプバッジ（本流通常: `COMMIT_MAINLINE`、本流マージ: `COMMIT_MERGE_MAINLINE`、本線外通常: `COMMIT_MERGED`、本線外マージ: `COMMIT_MERGE_MERGED`）を描画し、短縮ハッシュの**後ろ**に先端バッジ（ローカル先端 `PIN`（リモート閲覧時は非表示）・追跡リモート先端 `GLOBE`・タグ有無 `TAG` の各 NerdFont アイコン）を各最大 1 つ配置する（ホバーで詳細ツールチップ）。
+  - `Hash` カラムのレイアウトは `[コミットタイプバッジ] ハッシュ [先端バッジ]` 形式に統一する。`git rev-list --first-parent` で対象ブランチの第 1 親本線集合を取得し、短縮ハッシュ（等幅フォント、Windows は `Consolas`）の**前**に固定幅（`14px`）でコミットタイプバッジ（本流通常: `COMMIT_MAINLINE`、本流マージ: `COMMIT_MERGE_MAINLINE`、本線外通常: `COMMIT_MERGED`、本線外マージ: `COMMIT_MERGE_MERGED`）を描画し、短縮ハッシュの**後ろ**に先端バッジ（ローカル先端 `PIN`（リモート閲覧時は非表示）・追跡リモート先端 `GLOBE`・タグ有無 `TAG` の各 Codicons アイコン）を各最大 1 つ配置する（ホバーで詳細ツールチップ）。
 
 #### 変更ファイル取得・3 ペインレイアウト
 - **変更ファイル取得（`request_id` 世代管理）**:
@@ -404,7 +404,7 @@ pub struct FileFormat {
 - **データ取得と表示**:
   - `Task::perform` で左右参照コミット（`git ls-tree` / `git ls-files -s` / `git -C <submod> rev-parse HEAD`）およびコミットメタ情報（`git -C <submod> log -1 --date=format:%Y/%m/%d %H:%M:%S --format=%an%x00%ad%x00%s <hash>`）を取得する。
   - ポインタ変更あり時は `From`（赤帯）と `To`（緑帯）でフルハッシュ・日時・更新ユーザー・1 行目の 3 行構成を表示し、変更なし時は `(No pointer change)` を添えて表示する。
-  - `right_rev == WORKING_TREE` の場合のみ `git -C <submod> status --porcelain` で件数集計し状態バッジ（NerdFont 警告アイコン付き、例: `Modified: 2 / Untracked: 1`）を表示（未初期化・不存在時は案内表示）。
+  - `right_rev == WORKING_TREE` の場合のみ `git -C <submod> status --porcelain` で件数集計し状態バッジ（Codicons 警告アイコン付き、例: `Modified: 2 / Untracked: 1`）を表示（未初期化・不存在時は案内表示）。
 - **フッター**: `[Submodule Changes]` / `[Submodule Logs]`（各々別プロセス起動、未初期化時は非活性）＋ `[Close]`。
 
 ### 3.7. Sparse Checkout 画面

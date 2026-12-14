@@ -1,4 +1,4 @@
-# CrustGit 要求仕様書・基本設計 (Rust + Iced / NerdFont 版)
+# CrustGit 要求仕様書・基本設計 (Rust + Iced / Codicons 版)
 
 ## 1. プロジェクト概要
 
@@ -51,7 +51,7 @@
   - **引数解析**: `clap` によるコマンドライン引数ルーティング。
   - **UI 描画**: `iced`（Elm アーキテクチャ: `State` / `Message` / `update` / `view`）＋ `tiny-skia` ソフトウェア 2D レンダラーをデフォルトとする。各ウィンドウは `window::Position::Centered` を指定し、デフォルトサイズで画面中央に起動する。
   - **フォント構成**:
-    - アイコン表示用に **NerdFont Symbols 専用版（`SymbolsNerdFontMono-Regular.ttf`、約 1〜2MB）** をバイナリ内へ埋め込み、`iced::Settings::fonts` へ登録する。
+    - アイコン表示用に **Microsoft Codicons（`crates/common/assets/codicon.ttf`、約 150KB、CC-BY-4.0）を `crustgit-common` クレート経由で埋め込み**、`iced::Settings::fonts` へ登録する。
     - 日本語・一般テキスト表示用にはバイナリサイズ肥大化を防ぐためフォントファイルは同梱せず、`iced` 内蔵 `cosmic-text` エンジンによる Windows システムフォントフォールバック（`Meiryo` / `Yu Gothic` / `Segoe UI Emoji` 等）を利用する。
   - **多言語対応方針**:
     - DLL と EXE 間の設定共有は行わず、DLL 側の右クリックメニュー表記は英語固定とする。
@@ -89,7 +89,7 @@
   - 各操作トリガーと結果を `crustgit.exe` 横の `crustgit.log` に記録する（最大 4MB）。
   - 権限エラー等で EXE 同階層へ書き込めない場合は `%TEMP%\crustgit\crustgit.log` へフォールバックする。
   - 複数プロセス同時書き込みに備えて排他制御を行い、ログフォーマットにプロセス ID（PID）を含める。
-- **メニューアイコン**: コンテキストメニュー内の各アクション項目には、NerdFont（EXE 側）および埋め込みアイコンフォントリソース（DLL 側）から描画したアイコンを付与する。
+- **メニューアイコン**: コンテキストメニュー内の各アクション項目には、Codicons（EXE 側）および埋め込みアイコンフォントリソース（DLL 側）から描画したアイコンを付与する。
 
 ### 3.1. 複数選択および対象アイテムのスコープ仕様（COM DLL 側の責務）
 
@@ -103,12 +103,12 @@
 
 ### 3.2. 非 Git フォルダの場合
 
-| NerdFont アイコン | メニュー項目 | 起動画面 | 動作・オプション |
+| Codicons アイコン | メニュー項目 | 起動画面 | 動作・オプション |
 |---|---|---|---|
-| `nf-cod-repo_clone` | `Clone here...` | コンソール付き実行画面 | 実行前ダイアログ表示。クリップボードに URL（http / ssh）があれば自動入力。オプション: フォルダ指定（既定: リポジトリ名）、Depth 指定（既定: Full）、サブモジュール取得（既定: No / Depth はメインに合わせ `--shallow-submodules`）、Sparse checkout（既定: No / ON 時は `--filter=blob:none --sparse` を付与し、完了後に Sparse Checkout 管理画面を起動可能）。 |
-| `nf-cod-repo` | `Init repository...` | コンソール付き実行画面 | アンカーディレクトリで `git init` を実行する。 |
-| `nf-oct-gear` | `Settings` | 専用 UI | アプリケーション設定画面を開く。 |
-| `nf-oct-info` | `About` | 専用 UI | バージョン・システム Git・ログフォルダ案内画面を開く。 |
+| `repo-clone` (`\u{eb3e}`) | `Clone here...` | コンソール付き実行画面 | 実行前ダイアログ表示。クリップボードに URL（http / ssh）があれば自動入力。オプション: フォルダ指定（既定: リポジトリ名）、Depth 指定（既定: Full）、サブモジュール取得（既定: No / Depth はメインに合わせ `--shallow-submodules`）、Sparse checkout（既定: No / ON 時は `--filter=blob:none --sparse` を付与し、完了後に Sparse Checkout 管理画面を起動可能）。 |
+| `repo` (`\u{ea62}`) | `Init repository...` | コンソール付き実行画面 | アンカーディレクトリで `git init` を実行する。 |
+| `settings-gear` (`\u{eb51}`) | `Settings` | 専用 UI | アプリケーション設定画面を開く。 |
+| `info` (`\u{ea74}`) | `About` | 専用 UI | バージョン・システム Git・ログフォルダ案内画面を開く。 |
 
 ### 3.3. Git フォルダ（リポジトリルート / サブフォルダ / 背景）の場合
 
@@ -124,28 +124,28 @@
 
 #### メニュー項目一覧
 
-| NerdFont アイコン | メニュー項目 | 起動画面 | 表示条件・概要 |
+| Codicons アイコン | メニュー項目 | 起動画面 | 表示条件・概要 |
 |---|---|---|---|
-| `nf-cod-git_branch` | `Branch/Tag ... [<HEAD>]` | 専用 UI | 現在のブランチ名 / タグ名 / ハッシュを表示し、ブランチ・タグ管理画面を開く（切替・マージ等もここから実行）。 |
-| `nf-cod-git_fetch` | `Fetch` | コンソール付き実行画面 | オプション: `--prune`（既定: No）。 |
-| `nf-cod-repo_pull` | `Pull` | コンソール付き実行画面 | オプション: `--ff-only`（既定: Yes）、`--rebase`（既定: No）。未コミット変更時は Stash 推奨、未プッシュコミット（`@{u}..HEAD`）検知時は `--rebase` 推奨バナーとワンクリック切替ボタンを表示。 |
-| `nf-cod-repo_push` | `Push` | コンソール付き実行画面 | オプション: `--force-with-lease`（既定: OFF / 実行時警告）、`--tags`（既定: OFF）。リモート未登録時は URL 入力から `remote add` ＋ `push -u <remote> HEAD` を連続実行。upstream 未設定時は自動で `-u <remote> HEAD` を付与。リモート進行によるエラー時は `pull --rebase` をサジェスト。 |
-| `nf-md-broom` | `Cleanup` | コンソール付き実行画面 | 選択パスを対象に「無視ファイル削除 / 全削除 / 全削除＋変更リセット」から選択。 |
-| `nf-cod-git_branch_staged_changes` | `Changes` | 専用 UI | リポジトリ全体の変更一覧画面を開く。 |
-| `nf-cod-type_hierarchy_sub` | `Submodules` | 専用 UI | サブモジュール一覧・初期化・更新管理画面を開く。 |
-| `nf-md-file_tree` | `Sparse Checkout` | 専用 UI | Sparse Checkout 対象パス（フォルダ・ファイルツリー）の管理画面を開く。 |
-| `nf-md-format_list_bulleted` | `Logs` | 専用 UI | 選択パスの履歴画面を開く。 |
-| `nf-oct-pencil` | `Rename...` | 専用 UI | **サブフォルダ単一選択時のみ表示**（リポジトリルート・背景右クリック時は非表示）。新パス入力後、移動先既存時は上書き確認（Windows のケースリネーム時はスキップ）。追跡済みは `git mv -f`、未追跡は `fs::rename`。 |
-| `nf-oct-gear` | `Settings` | 専用 UI | Diff / Merge ツールおよび言語設定画面を開く。 |
-| `nf-oct-info` | `About` | 専用 UI | About 画面を開く。 |
+| `git-branch` (`\u{ec6f}`) | `Branch/Tag ... [<HEAD>]` | 専用 UI | 現在のブランチ名 / タグ名 / ハッシュを表示し、ブランチ・タグ管理画面を開く（切替・マージ等もここから実行）。 |
+| `repo-fetch` (`\u{ec1d}`) | `Fetch` | コンソール付き実行画面 | オプション: `--prune`（既定: No）。 |
+| `repo-pull` (`\u{eb40}`) | `Pull` | コンソール付き実行画面 | オプション: `--ff-only`（既定: Yes）、`--rebase`（既定: No）。未コミット変更時は Stash 推奨、未プッシュコミット（`@{u}..HEAD`）検知時は `--rebase` 推奨バナーとワンクリック切替ボタンを表示。 |
+| `repo-push` (`\u{eb41}`) | `Push` | コンソール付き実行画面 | オプション: `--force-with-lease`（既定: OFF / 実行時警告）、`--tags`（既定: OFF）。リモート未登録時は URL 入力から `remote add` ＋ `push -u <remote> HEAD` を連続実行。upstream 未設定時は自動で `-u <remote> HEAD` を付与。リモート進行によるエラー時は `pull --rebase` をサジェスト。 |
+| `clear-all` (`\u{eabf}`) | `Cleanup` | コンソール付き実行画面 | 選択パスを対象に「無視ファイル削除 / 全削除 / 全削除＋変更リセット」から選択。 |
+| `git-branch-changes` (`\u{ec6c}`) | `Changes` | 専用 UI | リポジトリ全体の変更一覧画面を開く。 |
+| `type-hierarchy-sub` (`\u{ebba}`) | `Submodules` | 専用 UI | サブモジュール一覧・初期化・更新管理画面を開く。 |
+| `checklist` (`\u{eab3}`) | `Sparse Checkout` | 専用 UI | Sparse Checkout 対象パス（フォルダ・ファイルツリー）の管理画面を開く。 |
+| `layers` (`\u{ebd2}`) | `Logs` | 専用 UI | 選択パスの履歴画面を開く。 |
+| `edit` (`\u{ea73}`) | `Rename...` | 専用 UI | **サブフォルダ単一選択時のみ表示**（リポジトリルート・背景右クリック時は非表示）。新パス入力後、移動先既存時は上書き確認（Windows のケースリネーム時はスキップ）。追跡済みは `git mv -f`、未追跡は `fs::rename`。 |
+| `settings-gear` (`\u{eb51}`) | `Settings` | 専用 UI | Diff / Merge ツールおよび言語設定画面を開く。 |
+| `info` (`\u{ea74}`) | `About` | 専用 UI | About 画面を開く。 |
 
 ### 3.4. Git フォルダ内（ファイル単一選択）の場合
 
-| NerdFont アイコン | メニュー項目 | 起動画面 | 動作・詳細 |
+| Codicons アイコン | メニュー項目 | 起動画面 | 動作・詳細 |
 |---|---|---|---|
-| `nf-md-format_list_bulleted` | `Log` | 専用 UI | 3.3 項と同じ Logs 画面を対象ファイル単体（`git log -- <file>`）で起動する。 |
-| `nf-md-text_box_search_outline` | `Blame` | 外部ツール連携 | 対象ファイルの文字コード（UTF-8 / Shift-JIS / UTF-16LE / UTF-16BE）を事前判定し、`-c gui.encoding=<utf-8\|cp932\|utf-16le\|utf-16be>` を付与して `git gui blame <file>` を起動する（`CREATE_NO_WINDOW` 付与）。 |
-| `nf-oct-pencil` | `Rename...` | 専用 UI | 単一行入力ダイアログで新しい名前・パスを入力。移動先に別ファイルが存在する場合は上書き確認（Windows のケースリネーム時はスキップ）。追跡済みは `git mv -f`、未追跡は `fs::rename`。 |
+| `layers` (`\u{ebd2}`) | `Log` | 専用 UI | 3.3 項と同じ Logs 画面を対象ファイル単体（`git log -- <file>`）で起動する。 |
+| `search-sparkle` (`\u{ec50}`) | `Blame` | 外部ツール連携 | 対象ファイルの文字コード（UTF-8 / Shift-JIS / UTF-16LE / UTF-16BE）を事前判定し、`-c gui.encoding=<utf-8\|cp932\|utf-16le\|utf-16be>` を付与して `git gui blame <file>` を起動する（`CREATE_NO_WINDOW` 付与）。 |
+| `edit` (`\u{ea73}`) | `Rename...` | 専用 UI | 単一行入力ダイアログで新しい名前・パスを入力。移動先に別ファイルが存在する場合は上書き確認（Windows のケースリネーム時はスキップ）。追跡済みは `git mv -f`、未追跡は `fs::rename`。 |
 
 ---
 
@@ -156,13 +156,13 @@
 - **UI 状態の同期方針と省 CPU 設計**:
   - バックグラウンドでの定期ポーリング（自動更新）は行わない。
   - Git 状態の再取得は「Refresh ボタン押下」または「アプリ内での Git アクション完了時」のみトリガーする。
-  - 更新処理中はヘッダー等に静的なローディング表示（NerdFont 砂時計アイコン＋`"Loading..."`）を出し、VM 環境での連続アニメーション再描画を回避する。完了後に非同期 `Message` を受けて差分再描画する。
+  - 更新処理中はヘッダー等に静的なローディング表示（Codicons 砂時計アイコン＋`"Loading..."`）を出し、VM 環境での連続アニメーション再描画を回避する。完了後に非同期 `Message` を受けて差分再描画する。
 - **リスト描画と選択**:
   - 各行は `container` + `mouse_area` により行全体幅（Full-Width）のクリック領域・選択・ホバーハイライトを持つ。
   - Iced の `text` ウィジェットは標準で非選択であり、右クリック阻害は発生しない。
   - リスト外の余白 `mouse_area` クリック時は選択状態を解除する。
 - **リネーム表記**: `path_dst [← path_src]` 形式で移動先パスを主役にして表記する。
-- **右クリックメニュー**: `stack!` の最前面レイヤーにフローティングメニューをオーバーレイ描画し、NerdFont アイコンを左端の固定幅枠（`22.0px`）＋固定インデント（`+26.0px`）で描画する。
+- **右クリックメニュー**: `stack!` の最前面レイヤーにフローティングメニューをオーバーレイ描画し、Codicons アイコンを左端の固定幅枠（`22.0px`）＋固定インデント（`+26.0px`）で描画する。
 - **警告バッジ**: 淡い文字色のみの表示を避け、全画面共通で「背景色＋白文字」の角丸 `container`（`border::rounded(4.0)`）として描画する。
 - **サブダイアログ・確認モーダル**:
   - 確認ダイアログや入力モーダルは画面内モーダルオーバーレイ（`stack!`）として中央表示する（Stash Manager のみ別プロセス独立ウィンドウとして起動）。
@@ -198,10 +198,10 @@
 - **対象スコープ**: どのサブフォルダから開いた場合も、誤コミット防止のため常にリポジトリ全体の変更を対象とする。
 - **ブランチ表示**:
   - 現在のブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調する。
-  - リモート追跡中は末尾に NerdFont `GLOBE` アイコンを付与し、Ahead / Behind 件数を `[↑ 3]` / `[↓ 2]` / `[↑ 1 ↓ 2]` 形式で表示する。
+  - リモート追跡中は末尾に Codicons `GLOBE` アイコンを付与し、Ahead / Behind 件数を `[↑ 3]` / `[↓ 2]` / `[↑ 1 ↓ 2]` 形式で表示する。
   - Detached HEAD 時は `タグ名 [Detached HEAD]`（タグ未特定時は `Shortハッシュ [Detached HEAD]`）と表示する。
 - **通常状態時の省スペース化**: 特殊ステータスおよび `index.lock` 残留がいずれもない通常時は `Status: Normal` 行を描画せず縦幅を詰める。特殊ステータス検知時のみ警告バッジ行と `[Abort]` / `[Continue]` ボタンを表示する。
-- **ロックファイル残留検知**: `.git/index.lock` 存在時は NerdFont `WARNING` アイコン付き `index.lock 残留検知` バッジとワンクリック削除用 `[ロック解除]` ボタンを表示する。
+- **ロックファイル残留検知**: `.git/index.lock` 存在時は Codicons `WARNING` アイコン付き `index.lock 残留検知` バッジとワンクリック削除用 `[ロック解除]` ボタンを表示する。
 - **Stash クイック操作**:
   - 更新・Stash 操作完了時に `git stash list` で件数を非同期取得する。
   - `[Stash...]`（新規作成モーダル起動。変更 0 件・特殊ステータス中・競合未解決時は非活性）と `[Stashes (N)]`（Stash Manager 起動：上下 2 ペインで Stash 一覧・変更ファイル一覧を表示し、各行の右クリックメニューやファイル行ダブルクリックによる差分確認（Submodule は専用画面）、`Apply` / `Pop` / `Create branch...` / `Drop` / ヘッダーの `Clear All` を実行可能）を配置する。
@@ -213,7 +213,7 @@
 - **セクション構成**: 上から `Unmerged`（競合 7 種: `UU`, `AA`, `DD`, `AU`, `UA`, `DU`, `UD`）→ `Staged` → `Unstaged` → `Ignored`（`Show ignored` ON 時のみ・既定折りたたみ）。全セクションを単一の仮想スクロール（`VirtualList`）で描画し、各リストはパス名昇順で自動ソートする。
   - `MM` 等の重複状態は `Staged` と `Unstaged` の両方にアイテムを生成する。
   - 変更 0 件（Working tree clean）時は空状態メッセージを表示し、`[Commit]` ボタンを無効化する。
-- **セクション見出し**: 背景帯を使わず `▼` / `▶` 折りたたみトグル＋ Bold 見出しで統一し、`Unmerged` のみ横にクリムゾン背景＋白文字の `Conflict` バッジ（NerdFont `WARNING` アイコン付き）を添える。
+- **セクション見出し**: 背景帯を使わず `▼` / `▶` 折りたたみトグル＋ Bold 見出しで統一し、`Unmerged` のみ横にクリムゾン背景＋白文字の `Conflict` バッジ（Codicons `WARNING` アイコン付き）を添える。
 - **フィルター中ガード**: 見出しを `表示件数 / 全件数` 表記とし、誤操作防止のため一括アンステージ `[-]` / 一括ステージ `[+]` ボタンを非活性化する。
 - **一括操作ボタン**: `Staged`（`[-]`）と `Unstaged`（`[+]`）の見出し右端に枠なしフラットボタンを配置する（`Ignored` には配置しない）。
 - **バイナリ抑止**: 内蔵ビューア（`BuiltIn`）選択時のみ、バイナリ判定されたファイルの Diff / Merge 起動をスキップする（外部ツール選択時はそのまま外部ツールへ渡す）。
@@ -289,7 +289,7 @@
 - **①ログリスト（仮想スクロールテーブル）**:
   - 仮想スクロール（`VirtualList`）、4 カラム（`Date`（`yyyy/MM/dd HH:mm:ss`） / `Hash` / `Author` / `Message`）、全カラム幅ドラッグ調整可能（`mouse_area` ヘッダー境界ハンドル）。
   - `origin/HEAD` は除外し、対象ブランチ固有の追跡リモートを解決してローカル・追跡リモート双方を起点に取得する。
-  - `Hash` カラムは `[コミットタイプバッジ] ハッシュ [先端バッジ]` 形式で表示する（短縮ハッシュは等幅フォント・Windows は `Consolas` で描画し、その前に第 1 親本線／本線外と通常／マージを組み合わせた 4 種の NerdFont アイコン、後ろにローカル先端 `PIN`・追跡リモート先端 `GLOBE`・タグ有無 `TAG` の各 NerdFont アイコンをコンパクトに表示）。進行・分岐ハイライト（未 Push＝薄い青、未 Pull / 分岐＝薄い赤）も行う。
+  - `Hash` カラムは `[コミットタイプバッジ] ハッシュ [先端バッジ]` 形式で表示する（短縮ハッシュは等幅フォント・Windows は `Consolas` で描画し、その前に第 1 親本線／本線外と通常／マージを組み合わせた 4 種の Codicons アイコン、後ろにローカル先端 `PIN`・追跡リモート先端 `GLOBE`・タグ有無 `TAG` の各 Codicons アイコンをコンパクトに表示）。進行・分岐ハイライト（未 Push＝薄い青、未 Pull / 分岐＝薄い赤）も行う。
   - 単一・複数選択を問わず、最古選択コミットの第 1 親（`<oldest>^1`、初回コミット時は空ツリーハッシュ）〜最新選択コミット（`<newest>`）の 2 点間差分を表示する。
 - **②コミット詳細プレビューペイン**:
   - 単一選択時: フルハッシュ、作成者、日時（`yyyy/MM/dd HH:mm:ss`）、フルメッセージ（本文含む）、付与タグ名・リモート参照名一覧を表示。マージコミット時は取り込まれた子コミット一覧（`Merged Commits (N)`、日時 `yyyy/MM/dd HH:mm:ss`）も列挙する。
@@ -335,10 +335,10 @@
   - インクリメンタル検索ボックス、`[Fetch]`（コンソール即時実行後に自動 Refresh）、`[↻]`（ローカル参照再取得）。
   - 通常時は `Status: Normal` 行を省略。
   - 特殊状態時は警告バッジと `[Open Changes]` ボタンを表示し、リスト上の右クリック操作を一括ロックする。
-  - Detached HEAD 時は NerdFont `WARNING` アイコン付き `Detached HEAD (<tag / hash>)` と `[Create branch here...]` ボタンを表示する。
+  - Detached HEAD 時は Codicons `WARNING` アイコン付き `Detached HEAD (<tag / hash>)` と `[Create branch here...]` ボタンを表示する。
 - **リスト領域（2 タブ構成・`creatordate` 降順・仮想スクロール）**:
   - **Branches タブ**（折りたたみ可能な `Local Branches` / `Remote Branches` の 2 セクション、`origin/HEAD` 等のシンボリック Ref は除外）と **Tags タブ**（`Tags` 一覧）の 2 タブ構成。
-  - マーカー: 現在ブランチは `CHECK` ＋青（`rgb(15, 95, 200)`）＋太字、リモートは `GLOBE`、タグは `TAG`（いずれも NerdFont Icons）。
+  - マーカー: 現在ブランチは `CHECK` ＋青（`rgb(15, 95, 200)`）＋太字、リモートは `GLOBE`、タグは `TAG`（いずれも Codicons）。
   - ローカル限定タグ: ローカル一覧を先行描画し、既定リモートへ `git ls-remote` をサイレント実行（認証ダイアログ抑止）して事後的に `[local only]` バッジを付与する。
   - Local Branch 追跡表示: 追跡中は `GLOBE` アイコン（ホバーで追跡先、別名追跡時は `GLOBE` + `(origin/other)`）、削除済みは `[remote deleted]`、未追跡は表示なし。差分は `[↑ N]` / `[↓ N]` 表示。
   - 参照情報: 右側にショートハッシュとコミット日時（`yyyy/MM/dd HH:mm:ss`）。注釈付きタグはデリファレンス先のコミット情報を表示する。
