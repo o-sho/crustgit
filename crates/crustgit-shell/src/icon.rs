@@ -6,26 +6,25 @@
 //! トップダウン DIBSection を生成します。
 
 use std::ffi::c_void;
-use std::mem::size_of;
+use std::mem::{size_of, ManuallyDrop};
 
 use crustgit_common::CODICON_FONT_BYTES;
 use windows::core::{w, Interface};
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{BOOL, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RenderTarget,
-    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory5, IDWriteFontCollection1, IDWriteFontFile,
-    IDWriteFontSetBuilder1, IDWriteInMemoryFontFileLoader, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWriteCreateFactory, IDWriteFactory5, IDWriteFontFace, IDWriteFontFile,
+    IDWriteInMemoryFontFileLoader, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FACE_TYPE_TRUETYPE,
+    DWRITE_FONT_METRICS, DWRITE_FONT_SIMULATIONS_NONE, DWRITE_GLYPH_METRICS, DWRITE_GLYPH_RUN,
+    DWRITE_MEASURING_MODE_NATURAL,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
@@ -194,14 +193,15 @@ fn render_icon_to_dc(
         )?
     };
 
-    let font_set_builder: IDWriteFontSetBuilder1 =
-        unsafe { dwrite_factory.CreateFontSetBuilder()? };
-    unsafe {
-        font_set_builder.AddFontFile(&font_file)?;
-    }
-    let font_set = unsafe { font_set_builder.CreateFontSet()? };
-    let font_collection: IDWriteFontCollection1 =
-        unsafe { dwrite_factory.CreateFontCollectionFromFontSet(&font_set)? };
+    let font_files = [Some(font_file)];
+    let font_face: IDWriteFontFace = unsafe {
+        dwrite_factory.CreateFontFace(
+            DWRITE_FONT_FACE_TYPE_TRUETYPE,
+            &font_files,
+            0,
+            DWRITE_FONT_SIMULATIONS_NONE,
+        )?
+    };
 
     // 3. 32bit ARGB（BGRA_UNORM + プレマルチプライドアルファ）の DC レンダーターゲットを作成・バインド
     let props = D2D1_RENDER_TARGET_PROPERTIES {
@@ -227,39 +227,72 @@ fn render_icon_to_dc(
         render_target.BindDC(hdc, &rect)?;
     }
 
-    // 4. Codicons テキストフォーマットを作成（16px グリッド基準で高さ一致・中央揃え）
-    let font_size = height as f32;
-    let text_format = unsafe {
-        dwrite_factory.CreateTextFormat(
-            w!("codicon"),
-            &font_collection,
-            DWRITE_FONT_WEIGHT_NORMAL,
-            DWRITE_FONT_STYLE_NORMAL,
-            DWRITE_FONT_STRETCH_NORMAL,
-            font_size,
-            w!(""),
-        )?
-    };
-
+    // 4. グリフの実バウンディングボックスを取得し、最小余白で最大サイズかつ中央配置となるスケールを算出
+    let mut font_metrics = DWRITE_FONT_METRICS::default();
     unsafe {
-        text_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-        text_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        font_face.GetMetrics(&mut font_metrics);
+    }
+    let units_per_em = (font_metrics.designUnitsPerEm as f32).max(1.0);
+
+    let codepoint = icon as u32;
+    let mut glyph_index: u16 = 0;
+    unsafe {
+        font_face.GetGlyphIndices(&codepoint, 1, &mut glyph_index)?;
     }
 
-    // 5. ID2D1RenderTarget へキャストし、透過背景向けグレースケール AA ＋単色ブラシで描画
+    let mut gm = DWRITE_GLYPH_METRICS::default();
+    unsafe {
+        font_face.GetDesignGlyphMetrics(&glyph_index, 1, &mut gm, false)?;
+    }
+
+    let ink_left = gm.leftSideBearing as f32;
+    let ink_right = (gm.advanceWidth as i32 - gm.rightSideBearing) as f32;
+    let ink_top = (gm.topSideBearing - gm.verticalOriginY) as f32;
+    let ink_bottom =
+        ink_top + (gm.advanceHeight as i32 - gm.topSideBearing - gm.bottomSideBearing) as f32;
+
+    let ink_w = ink_right - ink_left;
+    let ink_h = ink_bottom - ink_top;
+
+    // アンチエイリアス外周（約 0.5px）がビットマップ端で切れない最小限の安全余白を確保
+    let margin = (width.min(height) as f32 * 0.03).max(0.5);
+    let avail_w = (width as f32 - margin * 2.0).max(1.0);
+    let avail_h = (height as f32 - margin * 2.0).max(1.0);
+
+    let (font_em_size, origin_x, origin_y) = if ink_w > 0.0 && ink_h > 0.0 {
+        let scale = (avail_w / ink_w).min(avail_h / ink_h);
+        let ink_cx = (ink_left + ink_right) * 0.5;
+        let ink_cy = (ink_top + ink_bottom) * 0.5;
+        (
+            scale * units_per_em,
+            width as f32 * 0.5 - ink_cx * scale,
+            height as f32 * 0.5 - ink_cy * scale,
+        )
+    } else {
+        (avail_h, width as f32 * 0.5, height as f32 * 0.5)
+    };
+
+    // 5. ID2D1RenderTarget へキャストし、透過背景向けグレースケール AA ＋単色ブラシでグリフを描画
     let rt: ID2D1RenderTarget = render_target.cast()?;
     let (r, g, b) = custom_rgb.unwrap_or_else(default_icon_rgb);
     let brush = unsafe {
         rt.CreateSolidColorBrush(&D2D1_COLOR_F { r, g, b, a: 1.0 }, None)?
     };
 
-    let mut utf16_buf = [0u16; 2];
-    let wide = icon.encode_utf16(&mut utf16_buf);
-    let layout_rect = D2D_RECT_F {
-        left: 0.0,
-        top: 0.0,
-        right: width as f32,
-        bottom: height as f32,
+    let glyph_advance = 0.0f32;
+    let glyph_run = DWRITE_GLYPH_RUN {
+        fontFace: ManuallyDrop::new(Some(font_face)),
+        fontEmSize: font_em_size,
+        glyphCount: 1,
+        glyphIndices: &glyph_index,
+        glyphAdvances: &glyph_advance,
+        glyphOffsets: core::ptr::null(),
+        isSideways: BOOL(0),
+        bidiLevel: 0,
+    };
+    let baseline_origin = D2D_POINT_2F {
+        x: origin_x,
+        y: origin_y,
     };
 
     unsafe {
@@ -273,15 +306,14 @@ fn render_icon_to_dc(
             b: 0.0,
             a: 0.0,
         }));
-        rt.DrawText(
-            wide,
-            &text_format,
-            &layout_rect,
+        rt.DrawGlyphRun(
+            baseline_origin,
+            &glyph_run,
             &brush,
-            D2D1_DRAW_TEXT_OPTIONS_NONE,
             DWRITE_MEASURING_MODE_NATURAL,
         );
         let draw_res = rt.EndDraw(None, None);
+        ManuallyDrop::into_inner(glyph_run.fontFace);
         draw_res?;
     }
 
