@@ -315,29 +315,37 @@ pub fn is_on_head_first_parent(working_dir: &Path, full_hash: &str) -> bool {
 }
 
 /// 指定されたコミットハッシュ列に対する祖先・第1親本線判定を計算します（バックグラウンド実行用）。
-pub fn compute_ancestor_cache(working_dir: &Path, key: &[String]) -> (bool, bool) {
+///
+/// 戻り値は `(all_ancestors, any_ancestor, single_on_first_parent)` です。
+pub fn compute_ancestor_cache(working_dir: &Path, key: &[String]) -> (bool, bool, bool) {
     if key.is_empty() {
-        return (false, false);
+        return (false, true, false);
     }
+    let Some(head_hash) = resolve_head_hash(working_dir) else {
+        return (false, true, false);
+    };
     if key.len() == 1 {
         let single_hash = &key[0];
-        let Some(head_hash) = resolve_head_hash(working_dir) else {
-            return (false, false);
-        };
         if head_hash == *single_hash {
-            return (true, true);
+            return (true, true, true);
         }
         if is_ancestor_of(working_dir, single_hash, &head_hash) {
             let on_first_parent = is_first_parent_ancestor(working_dir, single_hash, &head_hash);
-            return (true, on_first_parent);
+            return (true, true, on_first_parent);
         }
         let on_forward_first_parent = is_ancestor_of(working_dir, &head_hash, single_hash)
             && is_first_parent_ancestor(working_dir, &head_hash, single_hash);
-        return (false, on_forward_first_parent);
+        return (false, false, on_forward_first_parent);
     }
 
-    let all_ancestors = key.iter().all(|h| is_ancestor_of_head(working_dir, h));
-    (all_ancestors, false)
+    let mut all_ancestors = true;
+    let mut any_ancestor = false;
+    for h in key {
+        let is_anc = is_ancestor_of_head(working_dir, h);
+        all_ancestors &= is_anc;
+        any_ancestor |= is_anc;
+    }
+    (all_ancestors, any_ancestor, false)
 }
 
 /// `crustgit.exe changes <working_dir>` を別プロセスで起動します。
@@ -375,6 +383,8 @@ pub struct LogsActionController {
     cached_ancestor_key: Vec<String>,
     /// 選択コミットすべてが `HEAD` の祖先かどうか。
     cached_all_ancestors: bool,
+    /// 選択コミットに `HEAD` の祖先が 1 件でも含まれるか（未確定時は安全側 `true`）。
+    cached_any_ancestor: bool,
     /// 単一選択時の第 1 親本線判定キャッシュ。
     cached_single_on_first_parent: bool,
 }
@@ -393,6 +403,7 @@ impl LogsActionController {
             is_busy: false,
             cached_ancestor_key: Vec::new(),
             cached_all_ancestors: false,
+            cached_any_ancestor: true,
             cached_single_on_first_parent: false,
         }
     }
@@ -401,6 +412,7 @@ impl LogsActionController {
     pub fn invalidate_cache(&mut self) {
         self.cached_ancestor_key.clear();
         self.cached_all_ancestors = false;
+        self.cached_any_ancestor = true;
         self.cached_single_on_first_parent = false;
     }
 
@@ -415,6 +427,11 @@ impl LogsActionController {
         self.modal.is_some()
     }
 
+    /// 祖先判定キャッシュが現在の選択に対して確定済みかどうかを返します。
+    pub fn is_ancestor_cache_ready(&self) -> bool {
+        !self.cached_ancestor_key.is_empty()
+    }
+
     /// キャッシュ済みの対象コミットハッシュ列を返します。
     pub fn cached_ancestor_key(&self) -> &[String] {
         &self.cached_ancestor_key
@@ -423,6 +440,11 @@ impl LogsActionController {
     /// キャッシュ済みの「選択コミットすべてが `HEAD` の祖先か」判定を返します。
     pub fn cached_all_ancestors(&self) -> bool {
         self.cached_all_ancestors
+    }
+
+    /// キャッシュ済みの「選択コミットに `HEAD` の祖先が 1 件でも含まれるか」判定を返します。
+    pub fn cached_any_ancestor(&self) -> bool {
+        self.cached_any_ancestor
     }
 
     /// キャッシュ済みの「単一選択コミットが `HEAD` の第 1 親本線上にあるか」判定を返します。
@@ -435,10 +457,12 @@ impl LogsActionController {
         &mut self,
         key: Vec<String>,
         all_ancestors: bool,
+        any_ancestor: bool,
         single_on_first_parent: bool,
     ) {
         self.cached_ancestor_key = key;
         self.cached_all_ancestors = all_ancestors;
+        self.cached_any_ancestor = any_ancestor;
         self.cached_single_on_first_parent = single_on_first_parent;
     }
 
@@ -1832,26 +1856,56 @@ mod tests {
         run(&["reset", "--hard", &m1]);
 
         // M1(HEAD) から見て本線上の前方コミット (M2, merge_head) は true
-        assert_eq!(compute_ancestor_cache(&dir, std::slice::from_ref(&m1)), (true, true));
-        assert_eq!(compute_ancestor_cache(&dir, std::slice::from_ref(&m2)), (false, true));
+        assert_eq!(
+            compute_ancestor_cache(&dir, std::slice::from_ref(&m1)),
+            (true, true, true)
+        );
+        assert_eq!(
+            compute_ancestor_cache(&dir, std::slice::from_ref(&m2)),
+            (false, false, true)
+        );
         assert_eq!(
             compute_ancestor_cache(&dir, std::slice::from_ref(&merge_head)),
-            (false, true)
+            (false, false, true)
         );
         assert!(is_on_head_first_parent(&dir, &m2));
         assert!(is_on_head_first_parent(&dir, &merge_head));
         assert!(is_on_head_first_parent(&dir, &m0));
 
         // サイドブランチ上の F1（M0 から分岐し M1 の祖先でも子孫でもない）は false
-        assert_eq!(compute_ancestor_cache(&dir, std::slice::from_ref(&f1)), (false, false));
+        assert_eq!(
+            compute_ancestor_cache(&dir, std::slice::from_ref(&f1)),
+            (false, false, false)
+        );
         assert!(!is_on_head_first_parent(&dir, &f1));
+
+        // 複数選択: 空キーは安全側 (false, true, false)
+        assert_eq!(compute_ancestor_cache(&dir, &[]), (false, true, false));
+        // 複数選択: すべて祖先 (m0, m1) -> (true, true, false)
+        assert_eq!(
+            compute_ancestor_cache(&dir, &[m0.clone(), m1.clone()]),
+            (true, true, false)
+        );
+        // 複数選択: 祖先と非祖先の混在 (m0, f1) -> (false, true, false)
+        assert_eq!(
+            compute_ancestor_cache(&dir, &[m0.clone(), f1.clone()]),
+            (false, true, false)
+        );
+        // 複数選択: すべて非祖先 (f1, m2) -> (false, false, false)
+        assert_eq!(
+            compute_ancestor_cache(&dir, &[f1.clone(), m2.clone()]),
+            (false, false, false)
+        );
 
         // さらに main を分岐状態 (D1) へ進めた場合、M2 / merge_head へは分岐しているため false
         run(&["reset", "--hard", &d1]);
-        assert_eq!(compute_ancestor_cache(&dir, std::slice::from_ref(&m2)), (false, false));
+        assert_eq!(
+            compute_ancestor_cache(&dir, std::slice::from_ref(&m2)),
+            (false, false, false)
+        );
         assert_eq!(
             compute_ancestor_cache(&dir, std::slice::from_ref(&merge_head)),
-            (false, false)
+            (false, false, false)
         );
         assert!(!is_on_head_first_parent(&dir, &m2));
         assert!(!is_on_head_first_parent(&dir, &merge_head));
@@ -1862,19 +1916,28 @@ mod tests {
     #[test]
     fn test_invalidate_cache() {
         let mut ctrl = LogsActionController::new();
+        assert!(!ctrl.is_ancestor_cache_ready());
+        assert!(ctrl.cached_any_ancestor());
+
         ctrl.cached_ancestor_key = vec!["abc123".to_string()];
         ctrl.cached_all_ancestors = true;
+        ctrl.cached_any_ancestor = false;
         ctrl.cached_single_on_first_parent = true;
+        assert!(ctrl.is_ancestor_cache_ready());
 
         ctrl.invalidate_cache();
 
+        assert!(!ctrl.is_ancestor_cache_ready());
         assert!(ctrl.cached_ancestor_key.is_empty());
         assert!(!ctrl.cached_all_ancestors);
+        assert!(ctrl.cached_any_ancestor);
         assert!(!ctrl.cached_single_on_first_parent);
 
-        ctrl.apply_ancestor_cache(vec!["def456".to_string()], true, false);
+        ctrl.apply_ancestor_cache(vec!["def456".to_string()], true, true, false);
+        assert!(ctrl.is_ancestor_cache_ready());
         assert_eq!(ctrl.cached_ancestor_key(), ["def456"]);
         assert!(ctrl.cached_all_ancestors());
+        assert!(ctrl.cached_any_ancestor());
         assert!(!ctrl.cached_single_on_first_parent());
     }
 }

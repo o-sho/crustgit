@@ -249,6 +249,7 @@ pub enum Message {
         request_id: u64,
         key: Vec<String>,
         all_ancestors: bool,
+        any_ancestor: bool,
         single_on_first_parent: bool,
     },
     /// コンテキストメニューを閉じる。
@@ -856,15 +857,22 @@ impl LogsViewApp {
         let wd = self.working_dir.clone();
         Task::perform(
             async move {
-                let (all_ancestors, single_on_first_parent) =
+                let (all_ancestors, any_ancestor, single_on_first_parent) =
                     crate::views::logs_actions::compute_ancestor_cache(&wd, &key);
-                (request_id, key, all_ancestors, single_on_first_parent)
+                (
+                    request_id,
+                    key,
+                    all_ancestors,
+                    any_ancestor,
+                    single_on_first_parent,
+                )
             },
-            |(request_id, key, all_ancestors, single_on_first_parent)| {
+            |(request_id, key, all_ancestors, any_ancestor, single_on_first_parent)| {
                 Message::AncestorCacheLoaded {
                     request_id,
                     key,
                     all_ancestors,
+                    any_ancestor,
                     single_on_first_parent,
                 }
             },
@@ -911,8 +919,8 @@ impl LogsViewApp {
             // --- ヘッダー・ログ一覧の読み込み・フィルタ操作 ---
             Message::Refresh => return self.trigger_refresh_all(),
             Message::HeaderLoaded(snap) => {
-                // 初回起動時（target_ref == "HEAD"）は現在のブランチ名へ自動解決する
-                if self.target_ref == "HEAD" && !snap.current_branch.is_empty() {
+                // 初回起動時（target_ref == "HEAD"）は非 Detached 時のみ現在のブランチ名へ自動解決する
+                if self.target_ref == "HEAD" && !snap.is_detached && !snap.current_branch.is_empty() {
                     self.target_ref = snap.current_branch.clone();
                 }
                 self.header = snap;
@@ -1249,6 +1257,7 @@ impl LogsViewApp {
                 request_id,
                 key,
                 all_ancestors,
+                any_ancestor,
                 single_on_first_parent,
             } => {
                 if request_id != self.ancestor_request_id {
@@ -1262,8 +1271,12 @@ impl LogsViewApp {
                 if current_key != key {
                     return Task::none();
                 }
-                self.action_ctrl
-                    .apply_ancestor_cache(key, all_ancestors, single_on_first_parent);
+                self.action_ctrl.apply_ancestor_cache(
+                    key,
+                    all_ancestors,
+                    any_ancestor,
+                    single_on_first_parent,
+                );
             }
             Message::CloseContextMenu => {
                 self.context_menu = None;
@@ -1548,7 +1561,7 @@ impl LogsViewApp {
                         .selected
                         .iter()
                         .filter_map(|&idx| self.commit_files.get(idx))
-                        .filter(|f| !f.is_deleted())
+                        .filter(|f| !f.is_deleted() && !f.is_submodule)
                         .map(|f| f.path.clone())
                         .collect();
                     if !paths.is_empty() {
@@ -1564,7 +1577,7 @@ impl LogsViewApp {
                     let paths: Vec<String> = indices
                         .into_iter()
                         .filter_map(|idx| self.commit_files.get(idx))
-                        .filter(|f| !f.is_deleted())
+                        .filter(|f| !f.is_deleted() && !f.is_submodule)
                         .map(|f| f.path.clone())
                         .collect();
                     if !paths.is_empty() {
@@ -2734,7 +2747,8 @@ impl LogsViewApp {
                     self.target_ref == "HEAD" || self.target_ref == self.header.current_branch;
                 let can_cherry_pick = !locked
                     && !selected.iter().any(|c| c.is_merge())
-                    && !(is_head_branch && self.action_ctrl.cached_all_ancestors());
+                    && self.action_ctrl.is_ancestor_cache_ready()
+                    && !self.action_ctrl.cached_any_ancestor();
 
                 if is_single {
                     let c = selected[0];
@@ -2903,6 +2917,9 @@ impl LogsViewApp {
                     let is_builtin = self.settings.tool_kind == DiffMergeToolKind::BuiltIn;
                     let can_diff = is_single && (!is_builtin || !selected_files[0].1.is_binary);
                     let has_non_deleted = selected_files.iter().any(|(_, f)| !f.is_deleted());
+                    let has_restorable_file = selected_files
+                        .iter()
+                        .any(|(_, f)| !f.is_deleted() && !f.is_submodule);
 
                     let mut has_primary_group = false;
                     if can_diff {
@@ -2913,7 +2930,7 @@ impl LogsViewApp {
                             Message::FileDoubleClicked(selected_files[0].0),
                         ));
                     }
-                    if !locked && has_non_deleted {
+                    if !locked && has_restorable_file {
                         has_primary_group = true;
                         items = items.push(icon_menu_button(
                             icons::BACKUP_RESTORE,
@@ -2921,7 +2938,7 @@ impl LogsViewApp {
                             Message::OpenActionRestoreFiles,
                         ));
                     }
-                    if has_non_deleted {
+                    if has_restorable_file {
                         has_primary_group = true;
                         items = items.push(icon_menu_button(
                             icons::EXPORT,
