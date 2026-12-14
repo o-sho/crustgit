@@ -13,7 +13,7 @@ use std::thread;
 use iced::futures::channel::oneshot;
 use iced::widget::{
     button, checkbox, column, container, mouse_area, row, rule, scrollable, space, stack, text,
-    text_input, tooltip, Column, Space,
+    text_input, Column, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Size, Task};
 
@@ -37,7 +37,9 @@ const MIN_WINDOW_WIDTH: f32 = 600.0;
 const MIN_WINDOW_HEIGHT: f32 = 420.0;
 
 /// リスト行の固定高さ（px、`docs/ui.md` 0.3 / 0.6節準拠）。
-const ROW_HEIGHT: f32 = 22.0;
+const ROW_HEIGHT: f32 = 24.0;
+/// セクション見出し行の高さ（本体 `22px` + 下マージン `6px` 込み、px）。
+const HEADER_ROW_HEIGHT: f32 = 28.0;
 
 /// Branch / Tag ウィンドウを起動します。
 pub fn run_branch_tag_view(working_dir: PathBuf) {
@@ -125,7 +127,7 @@ struct ContextMenuState {
 #[derive(Debug, Clone, Copy)]
 enum FlatRow {
     SectionHeader(RefSection),
-    Item(RefSection, usize),
+    Item(RefSection, usize, bool),
 }
 
 /// 新規ブランチ作成用ダイアログ状態。
@@ -188,6 +190,8 @@ enum Message {
     CloseContextMenu,
     CursorMoved(Point),
     ListScrolled(scrollable::Viewport),
+    ShowTooltip(String),
+    HideTooltip,
     WindowResized(Size),
     WindowFocused,
     // ヘッダー操作
@@ -255,8 +259,12 @@ pub struct BranchTagView {
     error_dialog: Option<String>,
     selected_ref: Option<(RefSection, String)>,
     context_menu: Option<ContextMenuState>,
+    hovered_tooltip: Option<String>,
     cursor_position: Point,
-    list_scroll_offset: f32,
+    branches_scroll_id: iced::widget::Id,
+    tags_scroll_id: iced::widget::Id,
+    branches_scroll_offset: f32,
+    tags_scroll_offset: f32,
     list_viewport_height: f32,
     filtered_local: Vec<usize>,
     filtered_remote: Vec<usize>,
@@ -286,8 +294,12 @@ impl BranchTagView {
             error_dialog: None,
             selected_ref: None,
             context_menu: None,
+            hovered_tooltip: None,
             cursor_position: Point::ORIGIN,
-            list_scroll_offset: 0.0,
+            branches_scroll_id: iced::widget::Id::unique(),
+            tags_scroll_id: iced::widget::Id::unique(),
+            branches_scroll_offset: 0.0,
+            tags_scroll_offset: 0.0,
             list_viewport_height: 500.0,
             filtered_local: Vec::new(),
             filtered_remote: Vec::new(),
@@ -297,6 +309,35 @@ impl BranchTagView {
         // 初回スナップショット取得
         let task = view.trigger_refresh();
         (view, task)
+    }
+
+    /// 現在のアクティブタブに対応する `scrollable` ID を返します。
+    fn current_scroll_id(&self) -> iced::widget::Id {
+        match self.active_tab {
+            ActiveTab::Branches => self.branches_scroll_id.clone(),
+            ActiveTab::Tags => self.tags_scroll_id.clone(),
+        }
+    }
+
+    /// 現在のアクティブタブに対応するスクロールオフセット（Y座標）を返します。
+    fn current_scroll_offset(&self) -> f32 {
+        match self.active_tab {
+            ActiveTab::Branches => self.branches_scroll_offset,
+            ActiveTab::Tags => self.tags_scroll_offset,
+        }
+    }
+
+    /// 現在のアクティブタブに対応するスクロールオフセット（Y座標）を更新します。
+    fn set_current_scroll_offset(&mut self, offset: f32) {
+        match self.active_tab {
+            ActiveTab::Branches => self.branches_scroll_offset = offset,
+            ActiveTab::Tags => self.tags_scroll_offset = offset,
+        }
+    }
+
+    /// ウィンドウ幅に応じたブランチ名・タグ名の最大表示文字数を算出します。
+    fn max_name_chars(&self) -> usize {
+        ((self.window_size.width - 280.0).max(160.0) / 7.2) as usize
     }
 
     /// 現在の `search_query` に基づいてローカル・リモート・タグのフィルタ済みインデックス配列を再構築します。
@@ -328,25 +369,38 @@ impl BranchTagView {
                 self.cached_rows
                     .push(FlatRow::SectionHeader(RefSection::Local));
                 if self.local_open {
-                    for &idx in &self.filtered_local {
-                        self.cached_rows.push(FlatRow::Item(RefSection::Local, idx));
+                    for (vis_idx, &idx) in self.filtered_local.iter().enumerate() {
+                        self.cached_rows
+                            .push(FlatRow::Item(RefSection::Local, idx, vis_idx % 2 == 0));
                     }
                 }
                 self.cached_rows
                     .push(FlatRow::SectionHeader(RefSection::Remote));
                 if self.remote_open {
-                    for &idx in &self.filtered_remote {
+                    for (vis_idx, &idx) in self.filtered_remote.iter().enumerate() {
                         self.cached_rows
-                            .push(FlatRow::Item(RefSection::Remote, idx));
+                            .push(FlatRow::Item(RefSection::Remote, idx, vis_idx % 2 == 0));
                     }
                 }
             }
             ActiveTab::Tags => {
-                for &idx in &self.filtered_tags {
-                    self.cached_rows.push(FlatRow::Item(RefSection::Tag, idx));
+                for (vis_idx, &idx) in self.filtered_tags.iter().enumerate() {
+                    self.cached_rows
+                        .push(FlatRow::Item(RefSection::Tag, idx, vis_idx % 2 == 0));
                 }
             }
         }
+    }
+
+    /// 現在の `cached_rows` の総高さ（px）を返します。
+    fn total_cached_height(&self) -> f32 {
+        self.cached_rows
+            .iter()
+            .map(|r| match r {
+                FlatRow::SectionHeader(_) => HEADER_ROW_HEIGHT,
+                FlatRow::Item(_, _, _) => ROW_HEIGHT,
+            })
+            .sum()
     }
 
     /// マウス移動・ウィンドウ移動/リサイズ/クローズ/フォーカス等のグローバルイベントを購読します。
@@ -669,28 +723,66 @@ impl BranchTagView {
             Message::SearchChanged(q) => {
                 self.search_query = q;
                 self.context_menu = None;
+                self.hovered_tooltip = None;
+                self.set_current_scroll_offset(0.0);
                 self.rebuild_filtered_indices();
+                return iced::widget::operation::scroll_to(
+                    self.current_scroll_id(),
+                    iced::widget::operation::AbsoluteOffset { x: 0.0, y: 0.0 },
+                );
             }
             Message::ClearSearch => {
                 self.search_query.clear();
                 self.context_menu = None;
+                self.hovered_tooltip = None;
+                self.set_current_scroll_offset(0.0);
                 self.rebuild_filtered_indices();
+                return iced::widget::operation::scroll_to(
+                    self.current_scroll_id(),
+                    iced::widget::operation::AbsoluteOffset { x: 0.0, y: 0.0 },
+                );
             }
             Message::SwitchTab(tab) => {
                 self.active_tab = tab;
                 self.context_menu = None;
-                self.list_scroll_offset = 0.0;
+                self.hovered_tooltip = None;
                 self.rebuild_cached_rows();
+                let max_y = (self.total_cached_height() - self.list_viewport_height.max(100.0))
+                    .max(0.0);
+                let offset = self.current_scroll_offset().clamp(0.0, max_y);
+                self.set_current_scroll_offset(offset);
+                return iced::widget::operation::scroll_to(
+                    self.current_scroll_id(),
+                    iced::widget::operation::AbsoluteOffset { x: 0.0, y: offset },
+                );
             }
             Message::ToggleLocal => {
                 self.local_open = !self.local_open;
                 self.context_menu = None;
+                self.hovered_tooltip = None;
                 self.rebuild_cached_rows();
+                let max_y = (self.total_cached_height() - self.list_viewport_height.max(100.0))
+                    .max(0.0);
+                let clamped = self.current_scroll_offset().clamp(0.0, max_y);
+                self.set_current_scroll_offset(clamped);
+                return iced::widget::operation::scroll_to(
+                    self.current_scroll_id(),
+                    iced::widget::operation::AbsoluteOffset { x: 0.0, y: clamped },
+                );
             }
             Message::ToggleRemote => {
                 self.remote_open = !self.remote_open;
                 self.context_menu = None;
+                self.hovered_tooltip = None;
                 self.rebuild_cached_rows();
+                let max_y = (self.total_cached_height() - self.list_viewport_height.max(100.0))
+                    .max(0.0);
+                let clamped = self.current_scroll_offset().clamp(0.0, max_y);
+                self.set_current_scroll_offset(clamped);
+                return iced::widget::operation::scroll_to(
+                    self.current_scroll_id(),
+                    iced::widget::operation::AbsoluteOffset { x: 0.0, y: clamped },
+                );
             }
             Message::RowClicked(sec, name) => {
                 self.selected_ref = Some((sec, name));
@@ -698,6 +790,7 @@ impl BranchTagView {
             }
             Message::RowRightClicked(sec, name) => {
                 self.selected_ref = Some((sec, name.clone()));
+                self.hovered_tooltip = None;
                 self.context_menu = Some(ContextMenuState {
                     position: self.cursor_position,
                     section: sec,
@@ -715,8 +808,15 @@ impl BranchTagView {
                 self.cursor_position = pos;
             }
             Message::ListScrolled(vp) => {
-                self.list_scroll_offset = vp.absolute_offset().y;
+                self.set_current_scroll_offset(vp.absolute_offset().y);
                 self.list_viewport_height = vp.bounds().height;
+                self.hovered_tooltip = None;
+            }
+            Message::ShowTooltip(tip) => {
+                self.hovered_tooltip = Some(tip);
+            }
+            Message::HideTooltip => {
+                self.hovered_tooltip = None;
             }
             Message::WindowResized(size) => {
                 self.window_size = size;
@@ -1061,8 +1161,19 @@ impl BranchTagView {
         )
         .on_move(Message::CursorMoved);
 
-        // オーバーレイレイヤーの積み上げ（ベース -> コンテキストメニュー -> モーダル）
+        // オーバーレイレイヤーの積み上げ（ベース -> 単一ツールチップ -> コンテキストメニュー -> モーダル）
         let mut layers: Vec<Element<'_, Message>> = vec![main_content.into()];
+
+        let has_modal = self.create_dialog.is_some()
+            || self.rename_dialog.is_some()
+            || self.delete_dialog.is_some()
+            || self.error_dialog.is_some();
+
+        if self.context_menu.is_none() && !has_modal {
+            if let Some(tip) = &self.hovered_tooltip {
+                layers.push(self.view_tooltip_overlay(tip));
+            }
+        }
 
         if let Some(menu) = &self.context_menu {
             layers.push(self.view_context_menu(menu, locked));
@@ -1241,20 +1352,26 @@ impl BranchTagView {
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .center_x(Length::Fill)
-                .center_y(Length::Fill),
+                .center_y(Length::Fill)
+                .style(crate::views::panel_container_style),
             )
             .on_press(Message::ClearSelection)
             .into();
         }
 
         let vp_h = self.list_viewport_height.max(100.0);
-        let first_idx = ((self.list_scroll_offset / ROW_HEIGHT).floor() as isize - 2)
-            .max(0) as usize;
-        let visible_count = (vp_h / ROW_HEIGHT).ceil() as usize + 4;
-        let last_idx = (first_idx + visible_count).min(total);
-
-        let top_spacer = first_idx as f32 * ROW_HEIGHT;
-        let bottom_spacer = (total - last_idx) as f32 * ROW_HEIGHT;
+        let scroll_offset = self.current_scroll_offset();
+        let (first_idx, last_idx, top_spacer, bottom_spacer) =
+            crate::views::compute_virtual_window_variable(
+                total,
+                scroll_offset,
+                vp_h,
+                6,
+                |i| match self.cached_rows[i] {
+                    FlatRow::SectionHeader(_) => HEADER_ROW_HEIGHT,
+                    FlatRow::Item(_, _, _) => ROW_HEIGHT,
+                },
+            );
 
         let mut content = Column::new().width(Length::Fill);
         if top_spacer > 0.0 {
@@ -1279,15 +1396,20 @@ impl BranchTagView {
                     };
                     content = content.push(section_header(&title, open, msg));
                 }
-                FlatRow::Item(section, idx) => match section {
+                FlatRow::Item(section, idx, is_even) => match section {
                     RefSection::Local => {
-                        content = content.push(self.view_local_row(&self.snapshot.local[*idx]));
+                        content = content.push(
+                            self.view_local_row(&self.snapshot.local[*idx], *is_even),
+                        );
                     }
                     RefSection::Remote => {
-                        content = content.push(self.view_remote_row(&self.snapshot.remote[*idx]));
+                        content = content.push(
+                            self.view_remote_row(&self.snapshot.remote[*idx], *is_even),
+                        );
                     }
                     RefSection::Tag => {
-                        content = content.push(self.view_tag_row(&self.snapshot.tags[*idx]));
+                        content =
+                            content.push(self.view_tag_row(&self.snapshot.tags[*idx], *is_even));
                     }
                 },
             }
@@ -1310,13 +1432,16 @@ impl BranchTagView {
             )
             .on_press(Message::ClearSelection),
         )
+        .id(self.current_scroll_id())
         .on_scroll(Message::ListScrolled)
         .width(Length::Fill)
         .height(Length::Fill);
 
         container(scroll)
+            .padding([4, 4])
             .width(Length::Fill)
             .height(Length::Fill)
+            .style(crate::views::panel_container_style)
             .into()
     }
 
@@ -1325,7 +1450,7 @@ impl BranchTagView {
     /// 左側: チェックアイコン（現在ブランチのみ） / ブランチ名 / `remote deleted` バッジ /
     ///       アップストリームツールチップ付き地球アイコン / ahead・behind バッジ
     /// 右側: コミット短縮ハッシュと日時（`row_meta`）
-    fn view_local_row<'a>(&'a self, item: &'a RefItem) -> Element<'a, Message> {
+    fn view_local_row<'a>(&'a self, item: &'a RefItem, is_even: bool) -> Element<'a, Message> {
         let is_selected =
             matches!(&self.selected_ref, Some((RefSection::Local, name)) if name == &item.name);
 
@@ -1333,7 +1458,7 @@ impl BranchTagView {
             container(
                 text(icons::CHECK.to_string())
                     .font(ICON_FONT)
-                    .size(12)
+                    .size(13)
                     .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BranchCurrent)),
             )
             .width(18.0)
@@ -1343,7 +1468,7 @@ impl BranchTagView {
             Space::new().width(18.0).into()
         };
 
-        let name_text = text(middle_ellipsis(&item.name, 52))
+        let name_text = text(middle_ellipsis(&item.name, self.max_name_chars()))
             .size(13)
             .wrapping(text::Wrapping::None)
             .color(if item.is_current {
@@ -1362,24 +1487,14 @@ impl BranchTagView {
                 crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
             ));
         } else if let Some(up) = &item.upstream {
-            let globe = tooltip(
+            let globe = mouse_area(
                 text(icons::GLOBE.to_string())
                     .font(ICON_FONT)
                     .size(12)
                     .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitRenamed)),
-                container(text(up.as_str()).size(12))
-                    .padding([3, 7])
-                    .style(|theme| container::Style {
-                        background: Some(Background::Color(crate::theme::ColorKey::TooltipBg.from_iced(theme))),
-                        border: Border {
-                            color: crate::theme::ColorKey::TooltipBorder.from_iced(theme),
-                            width: 1.0,
-                            radius: 4.0.into(),
-                        },
-                        ..Default::default()
-                    }),
-                tooltip::Position::FollowCursor,
-            );
+            )
+            .on_enter(Message::ShowTooltip(up.clone()))
+            .on_exit(Message::HideTooltip);
             left = left.push(globe);
             if item.ahead > 0 || item.behind > 0 {
                 let mut s = String::new();
@@ -1404,6 +1519,7 @@ impl BranchTagView {
                 .align_y(Alignment::Center)
                 .width(Length::Fill),
             is_selected,
+            is_even,
             RefSection::Local,
             item.name.clone(),
         )
@@ -1413,7 +1529,7 @@ impl BranchTagView {
     ///
     /// 左側: 地球アイコン / リモートブランチ名
     /// 右側: コミット短縮ハッシュと日時（`row_meta`）
-    fn view_remote_row<'a>(&'a self, item: &'a RefItem) -> Element<'a, Message> {
+    fn view_remote_row<'a>(&'a self, item: &'a RefItem, is_even: bool) -> Element<'a, Message> {
         let is_selected =
             matches!(&self.selected_ref, Some((RefSection::Remote, name)) if name == &item.name);
 
@@ -1421,12 +1537,12 @@ impl BranchTagView {
             container(
                 text(icons::GLOBE.to_string())
                     .font(ICON_FONT)
-                    .size(12)
+                    .size(13)
                     .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitRenamed)),
             )
             .width(18.0)
             .center_x(18.0),
-            text(middle_ellipsis(&item.name, 56))
+            text(middle_ellipsis(&item.name, self.max_name_chars()))
                 .size(13)
                 .wrapping(text::Wrapping::None)
                 .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextPrimary)),
@@ -1439,6 +1555,7 @@ impl BranchTagView {
                 .align_y(Alignment::Center)
                 .width(Length::Fill),
             is_selected,
+            is_even,
             RefSection::Remote,
             item.name.clone(),
         )
@@ -1448,7 +1565,7 @@ impl BranchTagView {
     ///
     /// 左側: タグアイコン / タグ名 / 注釈付きタグの場合は `i` アイコン（ホバーでツールチップ表示） / 未プッシュタグの場合は `local only` バッジ
     /// 右側: コミット短縮ハッシュと日時（`row_meta`）
-    fn view_tag_row<'a>(&'a self, item: &'a RefItem) -> Element<'a, Message> {
+    fn view_tag_row<'a>(&'a self, item: &'a RefItem, is_even: bool) -> Element<'a, Message> {
         let is_selected =
             matches!(&self.selected_ref, Some((RefSection::Tag, name)) if name == &item.name);
 
@@ -1456,12 +1573,12 @@ impl BranchTagView {
             container(
                 text(icons::TAG.to_string())
                     .font(ICON_FONT)
-                    .size(12)
+                    .size(13)
                     .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
             )
             .width(18.0)
             .center_x(18.0),
-            text(middle_ellipsis(&item.name, 52))
+            text(middle_ellipsis(&item.name, self.max_name_chars()))
                 .size(13)
                 .wrapping(text::Wrapping::None)
                 .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextPrimary)),
@@ -1470,28 +1587,19 @@ impl BranchTagView {
         .align_y(Alignment::Center);
 
         if let Some(ann) = &item.annotation {
-            let info_tip = container(tooltip(
-                text(icons::INFO.to_string())
-                    .font(ICON_FONT)
-                    .size(13)
-                    .color(crate::theme::color(
-                        crate::theme::current_resolved_theme(),
-                        crate::theme::ColorKey::TextMuted,
-                    )),
-                container(text(ann.as_str()).size(12))
-                    .padding([5, 8])
-                    .max_width(480)
-                    .style(|theme| container::Style {
-                        background: Some(Background::Color(crate::theme::ColorKey::TooltipBg.from_iced(theme))),
-                        border: Border {
-                            color: crate::theme::ColorKey::TooltipBorder.from_iced(theme),
-                            width: 1.0,
-                            radius: 4.0.into(),
-                        },
-                        ..Default::default()
-                    }),
-                tooltip::Position::FollowCursor,
-            ))
+            let info_tip = container(
+                mouse_area(
+                    text(icons::INFO.to_string())
+                        .font(ICON_FONT)
+                        .size(13)
+                        .color(crate::theme::color(
+                            crate::theme::current_resolved_theme(),
+                            crate::theme::ColorKey::TextMuted,
+                        )),
+                )
+                .on_enter(Message::ShowTooltip(ann.clone()))
+                .on_exit(Message::HideTooltip),
+            )
             .padding(iced::Padding {
                 top: 0.0,
                 right: 0.0,
@@ -1516,9 +1624,55 @@ impl BranchTagView {
         ref_row_container(
             row_content,
             is_selected,
+            is_even,
             RefSection::Tag,
             item.name.clone(),
         )
+    }
+
+    /// カーソル位置付近に単一のツールチップカードをオーバーレイ描画します。
+    fn view_tooltip_overlay<'a>(&'a self, tip: &'a str) -> Element<'a, Message> {
+        let card = container(text(tip).size(12))
+            .padding([5, 8])
+            .max_width(480)
+            .style(|theme| container::Style {
+                background: Some(Background::Color(
+                    crate::theme::ColorKey::TooltipBg.from_iced(theme),
+                )),
+                border: Border {
+                    color: crate::theme::ColorKey::TooltipBorder.from_iced(theme),
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..Default::default()
+            });
+
+        let line_count = tip.lines().count().max(1) as f32;
+        let est_w = (tip
+            .lines()
+            .map(|l| l.chars().count())
+            .max()
+            .unwrap_or(10) as f32
+            * 7.2
+            + 20.0)
+            .clamp(80.0, 480.0);
+        let est_h = (line_count * 17.0 + 14.0).clamp(28.0, 260.0);
+        let x = (self.cursor_position.x + 12.0)
+            .min((self.window_size.width - est_w - 8.0).max(8.0))
+            .max(8.0);
+        let y = (self.cursor_position.y + 16.0)
+            .min((self.window_size.height - est_h - 8.0).max(8.0))
+            .max(8.0);
+
+        let positioned = column![
+            Space::new().height(y),
+            row![Space::new().width(x), card],
+        ];
+
+        container(positioned)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 
     /// 右クリックコンテキストメニューのオーバーレイ UI を構築します。
@@ -2102,34 +2256,37 @@ fn section_header<'a>(title: &str, open: bool, on_toggle: Message) -> Element<'a
     } else {
         icons::CARET_RIGHT
     };
-    button(
+    let toggle_btn = button(
         row![
             text(icon.to_string()).font(ICON_FONT).size(11),
-            text(title.to_string()).size(13),
+            text(title.to_string()).size(13).font(iced::Font {
+                weight: iced::font::Weight::Bold,
+                ..iced::Font::DEFAULT
+            }),
         ]
         .spacing(6)
         .align_y(Alignment::Center)
         .width(Length::Fill),
     )
     .width(Length::Fill)
-    .height(ROW_HEIGHT)
-    .padding([2, 6])
-    .style(|theme, status| {
-        let bg = match status {
-            button::Status::Hovered => crate::theme::ColorKey::FlatButtonHoverBg.from_iced(theme),
-            _ => crate::theme::ColorKey::FlatButtonBg.from_iced(theme),
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            text_color: crate::theme::ColorKey::TextPrimary.from_iced(theme),
-            border: Border {
-                radius: 2.0.into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        }
+    .height(22.0)
+    .padding([0, 4])
+    .style(|theme, _status| button::Style {
+        background: Some(Background::Color(Color::TRANSPARENT)),
+        text_color: crate::theme::ColorKey::TextPrimary.from_iced(theme),
+        ..Default::default()
     })
-    .on_press(on_toggle)
+    .on_press(on_toggle);
+
+    column![
+        container(toggle_btn)
+            .height(22.0)
+            .width(Length::Fill)
+            .align_y(Alignment::Center),
+        Space::new().height(6.0),
+    ]
+    .width(Length::Fill)
+    .height(HEADER_ROW_HEIGHT)
     .into()
 }
 
@@ -2138,11 +2295,23 @@ fn row_meta<'a>(item: &'a RefItem) -> Element<'a, Message> {
     row![
         text(&item.short_hash)
             .font(crate::fonts::MONO_FONT)
-            .size(12)
-            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary)),
-        text(&item.date)
-            .size(12)
-            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
+            .size(13)
+            .wrapping(text::Wrapping::None)
+            .color(crate::theme::color(
+                crate::theme::current_resolved_theme(),
+                crate::theme::ColorKey::TextSecondary,
+            )),
+        container(
+            text(&item.date)
+                .size(13)
+                .wrapping(text::Wrapping::None)
+                .color(crate::theme::color(
+                    crate::theme::current_resolved_theme(),
+                    crate::theme::ColorKey::TextMuted,
+                )),
+        )
+        .width(155.0)
+        .align_x(Alignment::End),
     ]
     .spacing(10)
     .align_y(Alignment::Center)
@@ -2157,33 +2326,23 @@ fn merge_into_label(current_branch: Option<&str>) -> String {
     }
 }
 
-/// 参照行の共通コンテナを構築します。選択状態の背景色と左クリック/右クリックイベントを付与します。
+/// 参照行の共通コンテナを構築します。選択状態・ホバー・ゼブラ背景と左クリック/右クリックイベントを付与します。
 fn ref_row_container<'a>(
     content: impl Into<Element<'a, Message>>,
     selected: bool,
+    is_even: bool,
     section: RefSection,
     name: String,
 ) -> Element<'a, Message> {
-    let bg = if selected {
-        crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::RowSelectedBg)
-    } else {
-        Color::TRANSPARENT
-    };
-    let box_el = container(content)
+    let row_btn = button(content)
         .width(Length::Fill)
         .height(ROW_HEIGHT)
         .padding([2, 6])
-        .align_y(Alignment::Center)
-        .style(move |_theme| container::Style {
-            background: Some(Background::Color(bg)),
-            border: Border {
-                radius: 2.0.into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-    mouse_area(box_el)
-        .on_press(Message::RowClicked(section, name.clone()))
+        .style(move |theme, status| {
+            crate::views::table_row_button_style(theme, status, selected, is_even)
+        })
+        .on_press(Message::RowClicked(section, name.clone()));
+    mouse_area(row_btn)
         .on_right_press(Message::RowRightClicked(section, name))
         .into()
 }
@@ -2553,8 +2712,12 @@ mod tests {
             error_dialog: None,
             selected_ref: None,
             context_menu: None,
+            hovered_tooltip: None,
             cursor_position: Point::ORIGIN,
-            list_scroll_offset: 0.0,
+            branches_scroll_id: iced::widget::Id::unique(),
+            tags_scroll_id: iced::widget::Id::unique(),
+            branches_scroll_offset: 0.0,
+            tags_scroll_offset: 0.0,
             list_viewport_height: 500.0,
             filtered_local: Vec::new(),
             filtered_remote: Vec::new(),
@@ -2670,5 +2833,95 @@ mod tests {
         assert!(ann.contains("Release v2.0.0"));
         assert!(ann.contains("Second line"));
         assert!(snap.tags[1].annotation.is_none());
+    }
+
+    fn make_dummy_item(name: &str) -> RefItem {
+        RefItem {
+            name: name.to_string(),
+            short_hash: "abc1234".to_string(),
+            date: "2026/12/01 10:00:00".to_string(),
+            is_current: false,
+            upstream: None,
+            is_gone: false,
+            ahead: 0,
+            behind: 0,
+            is_unpushed_tag: false,
+            annotation: None,
+        }
+    }
+
+    #[test]
+    fn test_tab_scroll_offsets_and_clamp() {
+        let mut view = make_test_view();
+        view.list_viewport_height = 220.0; // 10 rows visible
+        for i in 0..40 {
+            view.snapshot.local.push(make_dummy_item(&format!("feat/{i}")));
+        }
+        for i in 0..40 {
+            view.snapshot.tags.push(make_dummy_item(&format!("v1.0.{i}")));
+        }
+        view.rebuild_filtered_indices();
+
+        view.branches_scroll_offset = 240.0;
+        let _ = view.update(Message::SwitchTab(ActiveTab::Tags));
+        assert_eq!(view.active_tab, ActiveTab::Tags);
+        assert_eq!(view.branches_scroll_offset, 240.0);
+
+        view.tags_scroll_offset = 180.0;
+        let _ = view.update(Message::SwitchTab(ActiveTab::Branches));
+        assert_eq!(view.active_tab, ActiveTab::Branches);
+        assert_eq!(view.branches_scroll_offset, 240.0);
+        assert_eq!(view.tags_scroll_offset, 180.0);
+
+        // SearchChanged resets only current tab's scroll offset
+        let _ = view.update(Message::SearchChanged("feat/1".to_string()));
+        assert_eq!(view.branches_scroll_offset, 0.0);
+        assert_eq!(view.tags_scroll_offset, 180.0);
+
+        // ClearSearch resets current tab's scroll offset
+        view.branches_scroll_offset = 100.0;
+        let _ = view.update(Message::ClearSearch);
+        assert_eq!(view.branches_scroll_offset, 0.0);
+
+        // ToggleLocal clamps scroll offset when total height shrinks
+        view.branches_scroll_offset = 500.0;
+        let _ = view.update(Message::ToggleLocal);
+        // Only 2 section headers remain (2 * 22 = 44 < viewport 220 -> max_y = 0)
+        assert_eq!(view.branches_scroll_offset, 0.0);
+    }
+
+    #[test]
+    fn test_tooltip_state_lifecycle() {
+        let mut view = make_test_view();
+        let _ = view.update(Message::ShowTooltip("origin/main".to_string()));
+        assert_eq!(view.hovered_tooltip.as_deref(), Some("origin/main"));
+
+        let _ = view.update(Message::HideTooltip);
+        assert!(view.hovered_tooltip.is_none());
+
+        let _ = view.update(Message::ShowTooltip("tag note".to_string()));
+        let _ = view.update(Message::SwitchTab(ActiveTab::Tags));
+        assert!(view.hovered_tooltip.is_none());
+
+        let _ = view.update(Message::ShowTooltip("tag note".to_string()));
+        let _ = view.update(Message::SearchChanged("v1".to_string()));
+        assert!(view.hovered_tooltip.is_none());
+
+        let _ = view.update(Message::ShowTooltip("tag note".to_string()));
+        let _ = view.update(Message::RowRightClicked(RefSection::Tag, "v1.0.0".to_string()));
+        assert!(view.hovered_tooltip.is_none());
+    }
+
+    #[test]
+    fn test_max_name_chars_dynamic() {
+        let mut view = make_test_view();
+        let default_chars = view.max_name_chars();
+        assert_eq!(default_chars, 50);
+
+        view.window_size = Size::new(1200.0, 720.0);
+        assert!(view.max_name_chars() > default_chars);
+
+        view.window_size = Size::new(300.0, 420.0);
+        assert_eq!(view.max_name_chars(), (160.0_f32 / 7.2) as usize);
     }
 }

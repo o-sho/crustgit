@@ -47,7 +47,7 @@
 対象: Changes 画面の各ファイルリスト、Branch / Tag 画面の参照リスト、Logs 画面のコミット一覧・変更ファイル一覧、Stash Manager の一覧。
 
 - **行全体幅 (Full-Width) 描画**:
-  - 各行は `container(...).width(Length::Fill).height(22.0)` を `mouse_area` でラップし、選択状態・ホバー状態に応じた `container::Style` 背景ハイライトを描画する。
+  - 各行は `button` / `container`（`width(Length::Fill).height(24.0)`、他画面の従来リストは `22.0`）を `mouse_area` でラップし、選択状態・ホバー状態・ゼブラ背景に応じたスタイルを描画する。
   - Iced の `text` ウィジェットは標準で非選択であるため、I ビームカーソル化や右クリック阻害は発生しない。
 - **リネーム表記統一**: `path_dst [← path_src]` 形式で移動先パスを主役にして表示する。
 - **クリック操作 (`mouse_area` + `keyboard::Modifiers`)**:
@@ -132,15 +132,15 @@
   - **大見出し (`20.0`)**: About 画面のアプリ名等。
   - **画面ヘッダータイトル (`15.0` 〜 `16.0`)**: `console.rs` 等の画面種別タイトル（アイコン＋タイトル）。
   - **セクション見出し (`13.0` Bold)**: `Unmerged` / `Staged Changes` / `Local Branches` 等。
-  - **標準 UI テキスト (`13.0`)**: ラベル、`text_input`、`text_editor`、チェックボックス (`text_size(13)`)、リスト行のファイル名、標準フッターボタン（`[Commit]`, `[Close]` 等）。
-  - **補助・コンパクト UI (`12.0`)**: ヘッダー内のコンパクトボタン（`[Stash...]`, `[Abort]`, `[Continue]`, `[Unlock]`）、バッジ内テキスト、ステータスコード、リネーム元パス・Submodule 補足。
+  - **標準 UI テキスト (`13.0`)**: ラベル、`text_input`、`text_editor`、チェックボックス (`text_size(13)`)、リスト／表領域内のテキスト要素（ファイル名、ステータスコード、リネーム元パス・Submodule 補足、親ディレクトリ列、ブランチ名、タグ名、短縮ハッシュ、日時）、標準フッターボタン（`[Commit]`, `[Close]` 等）。
+  - **補助・コンパクト UI (`12.0`)**: ヘッダー内のコンパクトボタン（`[Stash...]`, `[Abort]`, `[Continue]`, `[Unlock]`）、バッジ内テキスト。
   - **極小記号 (`11.0`)**: 折りたたみトグル矢印（`▼` / `▶`）。
 - **余白・スペーシング・コントロール寸法**:
   - **ウィンドウ／パネル外側余白**: 画面全体の外側を `padding(12)` で囲み、3 層パネル（ヘッダー・中央・フッター）間は `spacing(10)` で配置する（`console.rs` 準拠）。
   - **要素間スペーシング**: ヘッダー内行間 `8.0` / フッター内行間 `6.0` / 横並び要素間 `6.0` 〜 `8.0` / アイコン＋テキスト間 `4.0`。
   - **標準ボタンパディング**: `padding([5, 12])` 〜 `padding([6, 14])`（フッター確定・閉じるボタン等）。
   - **コンパクトボタンパディング**: `padding([2, 6])` 〜 `padding([3, 8])`（ヘッダー行内アクションボタン等）。
-  - **リスト行高さ**: `22.0` (`ROW_HEIGHT`)（全画面の仮想スクロール・選択リスト共通）。
+  - **リスト行高さ**: `Changes` / `Branch & Tag` はデータ行 `24.0` (`ROW_HEIGHT`)・セクション見出し行 `28.0` (`HEADER_ROW_HEIGHT`、本体 `22px` ＋下マージン `6px` 込み)。その他画面の仮想スクロール・選択リストは `22.0`。
   - **チェックボックス寸法**: `size(15)` + `text_size(13)`。
   - **複数行メッセージ入力欄**: `height(96.0)`（`text_editor` 固定高さ）。
 - **メイン UI 共通ヘッダー1行目**（Changes / Logs / Branch & Tag / Stash / Console / Built-in Diff / Built-in Merge 等、小モーダル等の子画面は除外）:
@@ -286,9 +286,11 @@
   - 3行目: 特殊ステータス検知時（`[! MERGING] [Abort] [Continue]`、`[Abort]` 押下時は誤操作防止のため確認モーダルを表示）および `index.lock` 残留検知時（`[! index.lock] [ロック解除]`）のみ表示し、通常時は行ごと非表示にする。
   - 4行目: フィルタ入力欄（プレースホルダー `Filter files...` / `ファイルを絞り込み...`、`Filter:` ラベルなし、クリア用 `x` ボタン付き）と `[ ] Show ignored`（既定: OFF）。
 - **セクション見出し・リスト行**:
-  - `Unmerged` / `Staged Changes` / `Unstaged Changes` / `Ignored`（`Show ignored` ON 時のみ）は背景帯なしの `▼` / `▶` 折りたたみトグル＋ Bold 見出しで統一し、`Unmerged` 横のみクリムゾン背景＋白文字の `Conflict` バッジ（Codicons `WARNING` アイコン付き）を添える。
+  - リストコンテナ全体を `SurfacePanelBg` ＋ `1px` 枠線（`SurfacePanelBorder`、角丸 `4.0px`）で囲む。
+  - `Unmerged` / `Staged Changes` / `Unstaged Changes` / `Ignored`（`Show ignored` ON 時のみ）は帯なし・色強調なし・下線なしの `▼` / `▶` 折りたたみトグル＋ `TextPrimary` Bold (`13.0`) 見出し（高さ `22.0px`）＋下マージン `6px`（見出し行高さ `28.0px`）で統一し、`Unmerged` 横のみクリムゾン背景＋白文字の `Conflict` バッジ（Codicons `WARNING` アイコン付き）を添える。
   - `Staged Changes` / `Unstaged Changes` 右端に枠なしフラットボタン（`[-]` / `[+]`）を配置する（`Ignored` には配置しない）。
-  - 全行 Full-Width 描画（余白クリックで選択解除）。ステータスコード列は固定幅（`26.0px`）で描画してパス開始位置を揃え、各リストはパス名昇順で自動ソートする。リネームは `  R   src/new.rs  [← src/old.rs]` 表記。
+  - 全行 Full-Width 描画（行高さ `24.0px`、余白クリックで選択解除）。背景色は「選択中 (`RowSelectedBg`) ＞ ホバー (`TableRowHoverBg`) ＞ 偶数インデックス行 (`TableRowAltBg`) ＞ 奇数インデックス行 (`Transparent`)」の優先順位で適用する。
+  - 行内のテキスト要素は `13.0` に統一し、固定幅（`28.0px`）ステータスコードに続けて左から連続した相対パス表示（親ディレクトリ部分は `TextMuted`、ファイル名部分は `TextPrimary`、ウィンドウ幅を超える場合はファイル名を優先して残し親ディレクトリ部分を中央省略）を行い、その右側にリネーム元 `[← old_path]`（`TextMuted`）＋ Submodule 補足（`GitRenamed`）を並べる。各リストはパス名昇順で自動ソートする。
   - Submodule 行は `[Submodule: a1b2c3d → e4f5g6h]` を添え、ダブルクリック／`Diff` 時はツール設定に関わらず `--internal-submodule-diff` を起動する。
   - 全セクションを単一の仮想スクロール（`VirtualList`）で描画する。
   - `Filter:` 入力中は `path` およびリネーム元パス（`orig_path`）を大文字・小文字非区別で部分一致照合し、見出しを `表示件数 / 全件数` 表記として一括 `[+]` / `[-]` ボタンを非活性化する（フィルタ変更・クリア時は選択状態をクリアする）。
@@ -408,13 +410,13 @@ Select Date Range画面
 - **基本サイズ**: 初期 `900 x 650` px / 最小 `640 x 450` px
 - **タブ構成・スクロール領域**:
   - 上部固定ヘッダー: `[icon] Branch / Tag | <path>`、検索バー（`Filter branches / tags...`、入力時のみクリアボタン `[x]` 表示）、`[Fetch]` ボタン、`[↻]`（Refresh）ボタン、状態バナー（特殊状態時・Detached HEAD 時のみ）、およびタブ切り替えバー（`Branches (N)` / `Tags (N)`、各件数はフィルタ後の表示件数に連動）を固定する。
-  - 中央可変領域: 1 つの仮想 `scrollable`（`VirtualList`、`ROW_HEIGHT = 22.0`）。該当 0 件時は `"No matching items."` を中央表示し、余白クリックで選択を解除する。
-    - **Branches タブ**: `Local Branches (N)` および `Remote Branches (N)` の折りたたみ可能なセクションヘッダー（`▼` / `▶`）＋リストを表示する。
+  - 中央可変領域: `SurfacePanelBg` ＋ `1px` 枠線（`SurfacePanelBorder`、角丸 `4.0px`）で囲まれた単一の仮想 `scrollable`（`VirtualList`、データ行 `ROW_HEIGHT = 24.0` / 見出し行 `HEADER_ROW_HEIGHT = 28.0`）。該当 0 件時は `"No matching items."` を中央表示し、余白クリックで選択を解除する。
+    - **Branches タブ**: `Local Branches (N)` および `Remote Branches (N)` の折りたたみ可能なセクションヘッダー（帯なし・色強調なし・下線なし、`▼` / `▶` ＋ `TextPrimary` Bold `13.0`（高さ `22.0px`）＋下マージン `6px`）＋リストを表示する。
     - **Tags タブ**: `Tags` 一覧のみを仮想リストで表示する。
   - 下部固定フッター: 独立ウィンドウのため `[Close]` ボタンは配置せず、ステータス表示（ロード中は `Loading...`、通常時は `Local: N / Remote: M` または `Tags: N`）のみを左寄せで配置する。
 - **参照情報・日時フォーマット**:
-  - 各行 Full-Width 描画（クリックで選択、右クリックでコンテキストメニュー表示、行内の個別アクションボタンは配置しない）。長い参照名は中央省略（`head...tail`）で表示する。
-  - 現在ブランチは `CHECK` アイコン＋青系強調色で表示する。右端に短縮ハッシュとコミット日時（`yyyy/MM/dd HH:mm:ss`）。
+  - 各行 Full-Width 描画（クリックで選択、右クリックでコンテキストメニュー表示、行内の個別アクションボタンは配置しない）。背景色は「選択中 (`RowSelectedBg`) ＞ ホバー (`TableRowHoverBg`) ＞ 偶数インデックス行 (`TableRowAltBg`) ＞ 奇数インデックス行 (`Transparent`)」の優先順位で適用し、行内テキストは `13.0` に統一する。長い参照名は中央省略（`head...tail`）で表示する。
+  - 現在ブランチは `CHECK` アイコン＋青系強調色で表示する。右端に短縮ハッシュとコミット日時（`yyyy/MM/dd HH:mm:ss`、固定幅 `155.0px` 右寄せで全行の縦ラインを揃える）。
   - Local Branch 追跡表示: 追跡中は `GLOBE` アイコン（ホバーで追跡先ツールチップ）および `[↑ N ↓ M]` バッジ（差分あり時のみ）、追跡先削除済みは `[remote deleted]` バッジ（アンバー系）、未追跡は非表示。
   - Tag 行: リモートに存在しないローカル限定タグには `[local only]` バッジ（ニュートラル系）を表示する（`git ls-remote --tags` でバックグラウンド判定）。注釈付きタグはデリファレンス先（`*`）の対象コミットのハッシュ・日時を表示し、タグ名横の `INFO` アイコンホバー時のツールチップに注釈内容（Tagger・日時・メッセージ）を表示する。
 - **操作・状態ガード**:

@@ -167,6 +167,8 @@ pub enum ColorKey {
 
     // --- 選択・タブ・フラットボタン ---
     RowSelectedBg,
+    TableRowAltBg,
+    TableRowHoverBg,
     TabActiveBg,
     TabActiveBorder,
     TabInactiveBg,
@@ -257,6 +259,8 @@ impl ColorKey {
         Self::TooltipBorder,
         Self::SplitterHandle,
         Self::RowSelectedBg,
+        Self::TableRowAltBg,
+        Self::TableRowHoverBg,
         Self::TabActiveBg,
         Self::TabActiveBorder,
         Self::TabInactiveBg,
@@ -338,6 +342,8 @@ struct ThemePalette {
     tooltip_border: Color,
     splitter_handle: Color,
     row_selected_bg: Color,
+    table_row_alt_bg: Color,
+    table_row_hover_bg: Color,
     tab_active_border: Color,
     tab_inactive_bg: Color,
     tab_hover_bg: Color,
@@ -397,6 +403,8 @@ const DARK_PALETTE: ThemePalette = ThemePalette {
     tooltip_border: Color::from_rgb(72.0 / 255.0, 78.0 / 255.0, 92.0 / 255.0),
     splitter_handle: Color::from_rgb(95.0 / 255.0, 102.0 / 255.0, 116.0 / 255.0),
     row_selected_bg: Color::from_rgb(34.0 / 255.0, 58.0 / 255.0, 92.0 / 255.0),
+    table_row_alt_bg: Color::from_rgba8(255, 255, 255, 0.022),
+    table_row_hover_bg: Color::from_rgba8(255, 255, 255, 0.055),
     tab_active_border: Color::from_rgb(88.0 / 255.0, 148.0 / 255.0, 220.0 / 255.0),
     tab_inactive_bg: Color::from_rgb(33.0 / 255.0, 36.0 / 255.0, 44.0 / 255.0),
     tab_hover_bg: Color::from_rgb(44.0 / 255.0, 48.0 / 255.0, 58.0 / 255.0),
@@ -457,6 +465,8 @@ const LIGHT_PALETTE: ThemePalette = ThemePalette {
     tooltip_border: Color::from_rgb(185.0 / 255.0, 192.0 / 255.0, 205.0 / 255.0),
     splitter_handle: Color::from_rgb(165.0 / 255.0, 173.0 / 255.0, 188.0 / 255.0),
     row_selected_bg: Color::from_rgb(216.0 / 255.0, 232.0 / 255.0, 252.0 / 255.0),
+    table_row_alt_bg: Color::from_rgba8(0, 0, 0, 0.025),
+    table_row_hover_bg: Color::from_rgba8(0, 0, 0, 0.05),
     tab_active_border: Color::from_rgb(38.0 / 255.0, 108.0 / 255.0, 198.0 / 255.0),
     tab_inactive_bg: Color::from_rgb(236.0 / 255.0, 240.0 / 255.0, 246.0 / 255.0),
     tab_hover_bg: Color::from_rgb(224.0 / 255.0, 230.0 / 255.0, 240.0 / 255.0),
@@ -538,6 +548,8 @@ pub fn color(theme: ResolvedTheme, key: ColorKey) -> Color {
 
         // --- 選択・タブ・フラットボタン ---
         ColorKey::RowSelectedBg => p.row_selected_bg,
+        ColorKey::TableRowAltBg => p.table_row_alt_bg,
+        ColorKey::TableRowHoverBg => p.table_row_hover_bg,
         ColorKey::TabActiveBg => p.row_selected_bg,
         ColorKey::TabActiveBorder => p.tab_active_border,
         ColorKey::TabInactiveBg => p.tab_inactive_bg,

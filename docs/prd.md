@@ -245,7 +245,6 @@
 | **Unmerged** | `Resolve Ours` | 単一 / 複数 | `--ours` ＋ `add`（Ours 側に実体がない `DU`/`DD`/`UA` は `git rm -f`） |
 | **Unmerged** | `Resolve Theirs` | 単一 / 複数 | `--theirs` ＋ `add`（Theirs 側に実体がない `UD`/`DD`/`AU` は `git rm -f`） |
 | **Unmerged** | `Resolve Current` | 単一 / 複数 | `git add`（作業ツリー上にファイルが存在しない `DD` / 手動削除済みの場合は `git rm -f`） |
-| **Ignored** | `Log` | 単一のみ | 対象ファイルの Logs 画面を起動 |
 | **Ignored** | `Open in Explorer` | 単一のみ | エクスプローラーで対象ファイル・フォルダを選択して開く（存在しない場合は警告ダイアログ） |
 | **Ignored** | `Stage (Force add)` | 単一 / 複数 | `git add -f <paths>` で強制ステージングして `Staged` へ移動 |
 | **Ignored** | `Delete` | 単一 / 複数 | 確認ダイアログ後、ディスクから削除 |

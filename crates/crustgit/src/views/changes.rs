@@ -28,8 +28,10 @@ use crate::views::{badge_container, filter_ascii_ref, icon_menu_button};
 
 /// Git の空ツリーを表す固定 SHA-1 ハッシュ（初回コミット前の比較基準に使用）。
 const EMPTY_TREE_HASH: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-/// 仮想スクロール用の固定行高さ（px）。
-const ROW_HEIGHT: f32 = 22.0;
+/// 仮想スクロール用のデータ行高さ（px）。
+const ROW_HEIGHT: f32 = 24.0;
+/// 仮想スクロール用のセクション見出し行高さ（本体 `22px` + 下マージン `6px` 込み、px）。
+const HEADER_ROW_HEIGHT: f32 = 28.0;
 
 /// Changes 画面のデフォルトウィンドウ幅。
 pub const DEFAULT_WINDOW_WIDTH: f32 = 900.0;
@@ -130,11 +132,11 @@ enum CachedRow {
         count: usize,
         total_count: usize,
         collapsed: bool,
-        accent: Color,
     },
     File {
         section: ContextSection,
         index: usize,
+        is_even: bool,
     },
 }
 
@@ -572,6 +574,7 @@ impl ChangesApp {
                 let ordered = self.visible_paths_for_section(section);
                 let key = (section, path.clone());
                 if self.modifiers.shift() {
+                    self.selected_paths.retain(|(s, _)| *s == section);
                     if let Some((anchor_sec, anchor_path)) = &self.last_selected_path {
                         if *anchor_sec == section {
                             if let (Some(a), Some(b)) = (
@@ -585,11 +588,14 @@ impl ChangesApp {
                                 for p in &ordered[s..=e] {
                                     self.selected_paths.insert((section, p.clone()));
                                 }
+                            } else {
+                                if !self.modifiers.control() {
+                                    self.selected_paths.clear();
+                                }
+                                self.selected_paths.insert(key.clone());
                             }
                         } else {
-                            if !self.modifiers.control() {
-                                self.selected_paths.clear();
-                            }
+                            self.selected_paths.clear();
                             self.selected_paths.insert(key.clone());
                         }
                     } else {
@@ -597,6 +603,7 @@ impl ChangesApp {
                         self.selected_paths.insert(key.clone());
                     }
                 } else if self.modifiers.control() {
+                    self.selected_paths.retain(|(s, _)| *s == section);
                     if !self.selected_paths.remove(&key) {
                         self.selected_paths.insert(key.clone());
                     }
@@ -631,6 +638,7 @@ impl ChangesApp {
             }
             Message::RowRightClicked { section, path } => {
                 let key = (section, path.clone());
+                self.selected_paths.retain(|(s, _)| *s == section);
                 if !self.selected_paths.contains(&key) {
                     self.selected_paths.clear();
                     self.selected_paths.insert(key.clone());
@@ -1451,8 +1459,7 @@ impl ChangesApp {
         let mut push_sec = |section: ContextSection,
                             title: &'static str,
                             files: &[FileChange],
-                            collapsed: bool,
-                            accent: Color| {
+                            collapsed: bool| {
             let indices: Vec<usize> = files
                 .iter()
                 .enumerate()
@@ -1465,11 +1472,14 @@ impl ChangesApp {
                 count: indices.len(),
                 total_count: files.len(),
                 collapsed,
-                accent,
             });
             if !collapsed {
-                for index in indices {
-                    self.cached_rows.push(CachedRow::File { section, index });
+                for (vis_idx, index) in indices.into_iter().enumerate() {
+                    self.cached_rows.push(CachedRow::File {
+                        section,
+                        index,
+                        is_even: vis_idx % 2 == 0,
+                    });
                 }
             }
         };
@@ -1480,7 +1490,6 @@ impl ChangesApp {
                 "Unmerged",
                 &self.snapshot.unmerged,
                 self.collapsed_unmerged,
-                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextError),
             );
         }
         push_sec(
@@ -1488,14 +1497,12 @@ impl ChangesApp {
             "Staged Changes",
             &self.snapshot.staged,
             self.collapsed_staged,
-            crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitAdded),
         );
         push_sec(
             ContextSection::Unstaged,
             "Unstaged Changes",
             &self.snapshot.unstaged,
             self.collapsed_unstaged,
-            crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning),
         );
         if self.show_ignored && !self.snapshot.ignored.is_empty() {
             push_sec(
@@ -1503,7 +1510,6 @@ impl ChangesApp {
                 "Ignored",
                 &self.snapshot.ignored,
                 self.collapsed_ignored,
-                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted),
             );
         }
     }
@@ -1532,20 +1538,24 @@ impl ChangesApp {
             .height(Length::Fill)
             .center_x(Length::Fill)
             .center_y(Length::Fill)
+            .style(crate::views::panel_container_style)
             .into();
         }
 
-        // 仮想スクロール: 現在のスクロール位置とビューポート高さから描画対象範囲（前後 overscan 含む）を算出
+        // 仮想スクロール: 可変行高さ（見出し 28px / データ行 24px）を累積して描画対象範囲を算出
         let is_filtering = !self.filter_text.trim().is_empty();
         let total_rows = self.cached_rows.len();
-        let overscan = 2usize;
-        let first_visible = (self.scroll_offset_y / ROW_HEIGHT).floor().max(0.0) as usize;
-        let visible_count = (self.viewport_height / ROW_HEIGHT).ceil().max(1.0) as usize;
-        let end = (first_visible + visible_count + overscan).min(total_rows);
-        let start = first_visible.saturating_sub(overscan).min(end);
-
-        let top_spacer = start as f32 * ROW_HEIGHT;
-        let bottom_spacer = (total_rows.saturating_sub(end)) as f32 * ROW_HEIGHT;
+        let overscan = 6usize;
+        let (start, end, top_spacer, bottom_spacer) = crate::views::compute_virtual_window_variable(
+            total_rows,
+            self.scroll_offset_y,
+            self.viewport_height,
+            overscan,
+            |i| match &self.cached_rows[i] {
+                CachedRow::Header { .. } => HEADER_ROW_HEIGHT,
+                CachedRow::File { .. } => ROW_HEIGHT,
+            },
+        );
 
         let mut content = Column::new().width(Length::Fill);
         if top_spacer > 0.0 {
@@ -1554,14 +1564,13 @@ impl ChangesApp {
 
         for row_item in &self.cached_rows[start..end] {
             match row_item {
-                // セクションヘッダー行（折りたたみトグル + 一括 Stage/Unstage ボタン）
+                // セクションヘッダー行（折りたたみトグル + 一括 Stage/Unstage ボタン + 下線 + 下マージン 6px）
                 CachedRow::Header {
                     section,
                     title,
                     count,
                     total_count,
                     collapsed,
-                    accent,
                 } => {
                     let arrow = if *collapsed { "▶" } else { "▼" };
                     let count_str = if is_filtering {
@@ -1569,15 +1578,19 @@ impl ChangesApp {
                     } else {
                         format!("{count}")
                     };
+                    let text_primary = crate::theme::color(
+                        crate::theme::current_resolved_theme(),
+                        crate::theme::ColorKey::TextPrimary,
+                    );
                     let mut left_row = row![
-                        text(arrow).size(11).color(*accent),
+                        text(arrow).size(11).color(text_primary),
                         text(format!("{title} ({count_str})"))
                             .size(13)
                             .font(iced::Font {
                                 weight: iced::font::Weight::Bold,
                                 ..iced::Font::DEFAULT
                             })
-                            .color(*accent),
+                            .color(text_primary),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center);
@@ -1596,8 +1609,8 @@ impl ChangesApp {
 
                     let toggle_btn = button(left_row)
                         .width(Length::Fill)
-                        .height(ROW_HEIGHT)
-                        .padding([2, 0])
+                        .height(22.0)
+                        .padding([0, 4])
                         .style(|theme, _status| button::Style {
                             background: Some(Background::Color(Color::TRANSPARENT)),
                             text_color: crate::theme::ColorKey::TextPrimary.from_iced(theme),
@@ -1615,7 +1628,7 @@ impl ChangesApp {
                         let mut btn = button(
                             text(icons::MINUS.to_string()).font(ICON_FONT).size(13),
                         )
-                        .padding([2, 6])
+                        .padding([0, 6])
                         .style(section_action_button_style);
                         if !is_filtering && !paths.is_empty() {
                             btn = btn.on_press(Message::MenuUnstage(paths));
@@ -1631,7 +1644,7 @@ impl ChangesApp {
                         let mut btn = button(
                             text(icons::PLUS.to_string()).font(ICON_FONT).size(13),
                         )
-                        .padding([2, 6])
+                        .padding([0, 6])
                         .style(section_action_button_style);
                         if !is_filtering && !paths.is_empty() {
                             btn = btn.on_press(Message::MenuStage(paths));
@@ -1639,17 +1652,31 @@ impl ChangesApp {
                         header_row = header_row.push(btn);
                     }
 
-                    content = content.push(header_row);
+                    let header_block = column![
+                        container(header_row)
+                            .height(22.0)
+                            .width(Length::Fill)
+                            .align_y(Alignment::Center),
+                        Space::new().height(6.0),
+                    ]
+                    .width(Length::Fill)
+                    .height(HEADER_ROW_HEIGHT);
+
+                    content = content.push(header_block);
                 }
                 // 個別ファイル行
-                CachedRow::File { section, index } => {
+                CachedRow::File {
+                    section,
+                    index,
+                    is_even,
+                } => {
                     let fc = match section {
                         ContextSection::Unmerged => &self.snapshot.unmerged[*index],
                         ContextSection::Staged => &self.snapshot.staged[*index],
                         ContextSection::Unstaged => &self.snapshot.unstaged[*index],
                         ContextSection::Ignored => &self.snapshot.ignored[*index],
                     };
-                    content = content.push(self.view_file_row(*section, fc));
+                    content = content.push(self.view_file_row(*section, fc, *is_even));
                 }
             }
         }
@@ -1676,8 +1703,10 @@ impl ChangesApp {
         .height(Length::Fill);
 
         container(scroll)
+            .padding([4, 4])
             .width(Length::Fill)
             .height(Length::Fill)
+            .style(crate::views::panel_container_style)
             .into()
     }
 }
@@ -1696,92 +1725,158 @@ fn truncate_path_middle(path: &str, max_chars: usize) -> String {
     format!("{head}...{tail}")
 }
 
+/// ファイルパスを `(親ディレクトリパス, ファイル名)` に分割します。
+///
+/// ルート直下のファイルや単一ディレクトリ（例: `target/`）の場合は親ディレクトリを `None` とします。
+fn split_file_dir_and_name(path: &str) -> (Option<String>, String) {
+    let is_dir = path.ends_with('/');
+    let trimmed = path.trim_end_matches('/');
+    if let Some((dir, name)) = trimmed.rsplit_once('/') {
+        let file_name = if is_dir {
+            format!("{name}/")
+        } else {
+            name.to_string()
+        };
+        (Some(format!("{dir}/")), file_name)
+    } else {
+        (None, path.to_string())
+    }
+}
+
+/// 連続相対パス表示用に `(省略後親ディレクトリ, 省略後ファイル名)` を算出します。
+///
+/// 利用可能文字数 `max_total_chars` を超える場合はファイル名を優先して残し、
+/// 親ディレクトリ部分の中央を `...` で省略します。
+fn format_continuous_path_parts(path: &str, max_total_chars: usize) -> (Option<String>, String) {
+    let (dir_opt, file_name) = split_file_dir_and_name(path);
+    match dir_opt {
+        None => {
+            let display_name = truncate_path_middle(&file_name, max_total_chars);
+            (None, display_name)
+        }
+        Some(dir) => {
+            let dir_len = dir.chars().count();
+            let name_len = file_name.chars().count();
+            if dir_len + name_len <= max_total_chars {
+                (Some(dir), file_name)
+            } else {
+                let avail_for_dir = max_total_chars.saturating_sub(name_len);
+                if avail_for_dir >= 10 {
+                    (Some(truncate_path_middle(&dir, avail_for_dir)), file_name)
+                } else if max_total_chars >= 14 {
+                    (
+                        Some(".../".to_string()),
+                        truncate_path_middle(&file_name, max_total_chars - 4),
+                    )
+                } else {
+                    (
+                        Some(".../".to_string()),
+                        truncate_path_middle(&file_name, max_total_chars),
+                    )
+                }
+            }
+        }
+    }
+}
+
 impl ChangesApp {
-    /// ファイル一覧の 1 行分（ステータスコード・パス・リネーム元・Submodule 情報）を描画します。
+    /// ファイル一覧の 1 行分（ステータスコード・連続相対パス・リネーム元・Submodule 情報）を描画します。
     fn view_file_row<'a>(
         &'a self,
         section: ContextSection,
         fc: &'a FileChange,
+        is_even: bool,
     ) -> Element<'a, Message> {
         let lang = self.lang();
         let selected = self.selected_paths.contains(&(section, fc.path.clone()));
         let code_color = status_code_color(&fc.status_code);
-        let display_path = truncate_path_middle(&fc.path, 85);
-        // 行の基本要素: 固定幅のステータスコード + 省略済みファイルパス
-        let mut row_items = row![
-            container(text(&fc.status_code).size(12).color(code_color))
-                .width(26.0)
-                .center_x(26.0),
-            text(display_path)
+        let theme = crate::theme::current_resolved_theme();
+        let text_primary = crate::theme::color(theme, crate::theme::ColorKey::TextPrimary);
+        let text_muted = crate::theme::color(theme, crate::theme::ColorKey::TextMuted);
+
+        let max_total_chars = ((self.window_size.width - 100.0).max(200.0) / 7.2) as usize;
+        let (dir_opt, display_name) = format_continuous_path_parts(&fc.path, max_total_chars);
+
+        let mut path_row = row![].spacing(0).align_y(Alignment::Center);
+        if let Some(dir) = dir_opt {
+            path_row = path_row.push(
+                text(dir)
+                    .size(13)
+                    .wrapping(text::Wrapping::None)
+                    .color(text_muted),
+            );
+        }
+        path_row = path_row.push(
+            text(display_name)
                 .size(13)
-                .wrapping(text::Wrapping::None),
+                .wrapping(text::Wrapping::None)
+                .color(text_primary),
+        );
+
+        let mut row_content = row![
+            container(text(&fc.status_code).size(13).color(code_color))
+                .width(28.0)
+                .center_x(28.0),
+            path_row,
         ]
         .spacing(6)
-        .align_y(Alignment::Center);
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
 
         if let Some(old) = &fc.orig_path {
-            row_items = row_items.push(
-                text(format!("[← {old}]"))
-                    .size(12)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
+            let max_old_chars = (max_total_chars / 2).max(20);
+            let display_old = truncate_path_middle(old, max_old_chars);
+            row_content = row_content.push(
+                text(format!("[← {display_old}]"))
+                    .size(13)
+                    .wrapping(text::Wrapping::None)
+                    .color(text_muted),
             );
         }
         if let Some(sub) = &fc.submodule_summary {
-            let sub_color = crate::theme::color(
-                crate::theme::current_resolved_theme(),
-                crate::theme::ColorKey::GitRenamed,
-            );
+            let sub_color = crate::theme::color(theme, crate::theme::ColorKey::GitRenamed);
             if sub.old_commit != sub.new_commit {
                 let old_c = short_submodule_commit(sub.old_commit.as_deref());
                 let new_c = short_submodule_commit(sub.new_commit.as_deref());
-                row_items = row_items.push(
+                row_content = row_content.push(
                     text(format!("[Submodule: {old_c} → {new_c}]"))
-                        .size(12)
+                        .size(13)
+                        .wrapping(text::Wrapping::None)
                         .color(sub_color),
                 );
             } else {
                 if sub.has_modified_content {
-                    row_items = row_items.push(
+                    row_content = row_content.push(
                         text(format!("[{}]", tr(lang, TextKey::SubmoduleModifiedContent)))
-                            .size(12)
+                            .size(13)
+                            .wrapping(text::Wrapping::None)
                             .color(sub_color),
                     );
                 }
                 if sub.has_untracked_content {
-                    row_items = row_items.push(
+                    row_content = row_content.push(
                         text(format!("[{}]", tr(lang, TextKey::SubmoduleUntrackedContent)))
-                            .size(12)
+                            .size(13)
+                            .wrapping(text::Wrapping::None)
                             .color(sub_color),
                     );
                 }
             }
         }
 
-        let row_bg = if selected {
-            crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::RowSelectedBg)
-        } else {
-            Color::TRANSPARENT
-        };
-
-        let row_container = container(row_items)
+        let row_btn = button(row_content)
             .width(Length::Fill)
             .height(ROW_HEIGHT)
-            .padding([2, 4])
-            .align_y(Alignment::Center)
-            .style(move |_theme| container::Style {
-                background: Some(Background::Color(row_bg)),
-                border: Border {
-                    radius: 2.0.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            });
-
-        mouse_area(row_container)
+            .padding([2, 6])
+            .style(move |theme, status| {
+                crate::views::table_row_button_style(theme, status, selected, is_even)
+            })
             .on_press(Message::RowClicked {
                 section,
                 path: fc.path.clone(),
-            })
+            });
+
+        mouse_area(row_btn)
             .on_right_press(Message::RowRightClicked {
                 section,
                 path: fc.path.clone(),
@@ -1947,12 +2042,14 @@ impl ChangesApp {
                     ));
                     *count += 1;
                 }
-                items = items.push(icon_menu_button(
-                    icons::LOG,
-                    "Log",
-                    Message::MenuLog(p.clone()),
-                ));
-                *count += 1;
+                if menu.section != ContextSection::Ignored {
+                    items = items.push(icon_menu_button(
+                        icons::LOG,
+                        "Log",
+                        Message::MenuLog(p.clone()),
+                    ));
+                    *count += 1;
+                }
                 items = items.push(icon_menu_button(
                     icons::FILE_DIRECTORY,
                     "Open in Explorer",
@@ -3261,6 +3358,156 @@ mod tests {
         for st in ["DU", "UD", "DD", "AU", "UA"] {
             assert!(is_non_text_merge_conflict(&make_fc(st, false)));
         }
+    }
+
+    #[test]
+    fn test_split_file_dir_and_name() {
+        assert_eq!(
+            split_file_dir_and_name("Cargo.toml"),
+            (None, "Cargo.toml".to_string())
+        );
+        assert_eq!(
+            split_file_dir_and_name("target/"),
+            (None, "target/".to_string())
+        );
+        assert_eq!(
+            split_file_dir_and_name("crates/crustgit/src/views/changes.rs"),
+            (
+                Some("crates/crustgit/src/views/".to_string()),
+                "changes.rs".to_string()
+            )
+        );
+        assert_eq!(
+            split_file_dir_and_name("crates/sub/"),
+            (Some("crates/".to_string()), "sub/".to_string())
+        );
+    }
+
+    #[test]
+    fn test_format_continuous_path_parts_prioritizes_filename() {
+        // ルート直下ファイル
+        assert_eq!(
+            format_continuous_path_parts("Cargo.toml", 40),
+            (None, "Cargo.toml".to_string())
+        );
+        // 収まるパスは省略なし
+        assert_eq!(
+            format_continuous_path_parts("src/views/changes.rs", 40),
+            (Some("src/views/".to_string()), "changes.rs".to_string())
+        );
+        // 収まらない場合はファイル名を残して親ディレクトリのみ中央省略
+        let (dir_opt, name) = format_continuous_path_parts(
+            "target/release/build/very-long-crate-name-0123456789/out/lib-adler2.json",
+            40,
+        );
+        assert_eq!(name, "lib-adler2.json");
+        let dir = dir_opt.unwrap();
+        assert!(dir.contains("..."));
+        assert_eq!(dir.chars().count() + name.chars().count(), 40);
+    }
+
+    #[test]
+    fn test_cross_section_selection_prohibited() {
+        let make_fc = |p: &str| FileChange {
+            path: p.to_string(),
+            orig_path: None,
+            status_code: "M".to_string(),
+            is_untracked: false,
+            is_submodule: false,
+            submodule_summary: None,
+        };
+        let mut app = ChangesApp {
+            working_dir: PathBuf::from("."),
+            window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            snapshot: ChangesSnapshot {
+                staged: vec![make_fc("a.rs"), make_fc("b.rs")],
+                unstaged: vec![make_fc("c.rs"), make_fc("d.rs")],
+                ..Default::default()
+            },
+            loading: false,
+            busy: false,
+            request_id: 1,
+            filter_text: String::new(),
+            show_ignored: false,
+            collapsed_unmerged: false,
+            collapsed_staged: false,
+            collapsed_unstaged: false,
+            collapsed_ignored: false,
+            scroll_offset_y: 0.0,
+            viewport_height: 600.0,
+            cached_rows: Vec::new(),
+            selected_paths: HashSet::new(),
+            last_selected_path: None,
+            modifiers: Modifiers::empty(),
+            cursor_position: Point::ORIGIN,
+            last_click: None,
+            commit_message: text_editor::Content::new(),
+            commit_editor_height: 96.0,
+            dragging_editor_splitter: false,
+            drag_start_y: 0.0,
+            drag_start_height: 96.0,
+            preset_applied_for_special: false,
+            pending_commit_message: None,
+            amend: false,
+            new_branch: false,
+            new_branch_name: String::new(),
+            context_menu: None,
+            active_modal: None,
+            settings: AppSettings::default(),
+        };
+
+        // 1. Staged で a.rs を選択
+        let _ = app.update(Message::RowClicked {
+            section: ContextSection::Staged,
+            path: "a.rs".to_string(),
+        });
+        assert_eq!(app.selected_paths.len(), 1);
+        assert!(app.selected_paths.contains(&(ContextSection::Staged, "a.rs".to_string())));
+
+        // 2. Ctrl+クリックで他セクション (Unstaged: c.rs) をクリックしても Staged の選択は破棄される
+        app.modifiers = Modifiers::CTRL;
+        let _ = app.update(Message::RowClicked {
+            section: ContextSection::Unstaged,
+            path: "c.rs".to_string(),
+        });
+        assert_eq!(app.selected_paths.len(), 1);
+        assert!(app.selected_paths.contains(&(ContextSection::Unstaged, "c.rs".to_string())));
+        assert_eq!(
+            app.last_selected_path,
+            Some((ContextSection::Unstaged, "c.rs".to_string()))
+        );
+
+        // 3. Ctrl+Shift+クリックで他セクション (Staged: b.rs) をクリックしても Unstaged の選択は破棄され、b.rs のみ選択される
+        app.modifiers = Modifiers::CTRL | Modifiers::SHIFT;
+        let _ = app.update(Message::RowClicked {
+            section: ContextSection::Staged,
+            path: "b.rs".to_string(),
+        });
+        assert_eq!(app.selected_paths.len(), 1);
+        assert!(app.selected_paths.contains(&(ContextSection::Staged, "b.rs".to_string())));
+        assert_eq!(
+            app.last_selected_path,
+            Some((ContextSection::Staged, "b.rs".to_string()))
+        );
+
+        // 4. 同一セクション内での Shift+クリックは範囲選択になる
+        app.modifiers = Modifiers::SHIFT;
+        let _ = app.update(Message::RowClicked {
+            section: ContextSection::Staged,
+            path: "a.rs".to_string(),
+        });
+        assert_eq!(app.selected_paths.len(), 2);
+        assert!(app.selected_paths.contains(&(ContextSection::Staged, "a.rs".to_string())));
+        assert!(app.selected_paths.contains(&(ContextSection::Staged, "b.rs".to_string())));
+
+        // 5. 他セクションを右クリックしたら Staged の選択は破棄される
+        app.modifiers = Modifiers::empty();
+        let _ = app.update(Message::RowRightClicked {
+            section: ContextSection::Unstaged,
+            path: "d.rs".to_string(),
+        });
+        assert_eq!(app.selected_paths.len(), 1);
+        assert!(app.selected_paths.contains(&(ContextSection::Unstaged, "d.rs".to_string())));
     }
 }
 
