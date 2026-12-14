@@ -1204,8 +1204,6 @@ mod tests {
 
     #[test]
     fn test_fetch_commit_file_changes_merge_commit() {
-        use std::process::Command;
-
         let unique = format!(
             "crustgit_test_merge_{}_{}",
             std::process::id(),
@@ -1218,7 +1216,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let run_git = |args: &[&str]| {
-            let out = Command::new("git")
+            let out = crate::git_runner::new_bare_git_command()
                 .current_dir(&repo_dir)
                 .args(args)
                 .output()
@@ -1262,8 +1260,6 @@ mod tests {
 
     #[test]
     fn test_fetch_commit_file_changes_conflict_resolved_merge_no_duplicates() {
-        use std::process::Command;
-
         let unique = format!(
             "crustgit_test_merge_conflict_{}_{}",
             std::process::id(),
@@ -1276,7 +1272,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let run_git = |args: &[&str]| {
-            let out = Command::new("git")
+            let out = crate::git_runner::new_bare_git_command()
                 .current_dir(&repo_dir)
                 .args(args)
                 .output()
@@ -1309,7 +1305,7 @@ mod tests {
         run_git(&["commit", "-m", "main edit"]);
 
         // コンフリクトを発生させて手動解消してコミットする
-        let merge_out = Command::new("git")
+        let merge_out = crate::git_runner::new_bare_git_command()
             .current_dir(&repo_dir)
             .args(["merge", "--no-ff", "feat"])
             .output()
@@ -1331,8 +1327,6 @@ mod tests {
 
     #[test]
     fn test_fetch_commit_file_changes_multi_commit_two_point_vs_include_parent() {
-        use std::process::Command;
-
         let unique = format!(
             "crustgit_test_multi_diff_{}_{}",
             std::process::id(),
@@ -1345,7 +1339,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let run_git = |args: &[&str]| {
-            let out = Command::new("git")
+            let out = crate::git_runner::new_bare_git_command()
                 .current_dir(&repo_dir)
                 .args(args)
                 .output()
@@ -1393,8 +1387,6 @@ mod tests {
 
     #[test]
     fn test_fetch_first_parent_hashes() {
-        use std::process::Command;
-
         let unique = format!(
             "crustgit_test_first_parent_{}_{}",
             std::process::id(),
@@ -1407,7 +1399,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let run_git = |args: &[&str]| {
-            let out = Command::new("git")
+            let out = crate::git_runner::new_bare_git_command()
                 .current_dir(&repo_dir)
                 .args(args)
                 .output()

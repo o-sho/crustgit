@@ -152,6 +152,8 @@ enum ViewState<T> {
 #### 2.2.3. 非同期ワーカー・アーキテクチャ
 
 - **コンソールレス起動**: すべての `std::process::Command` に `creation_flags(0x08000000)`（`CREATE_NO_WINDOW`）を付与する。
+- **`git.exe` 絶対パス解決とキャッシュ (`OnceLock`)**: Binary Planting / Untrusted Search Path リスクを低減するため、`git_runner::resolve_git_executable` で `PATH`（`.`・空要素・相対パスを除外）および標準インストール先（`Program Files\Git\cmd\git.exe` 等）から正規の `git.exe` 絶対パスを初回解決して `OnceLock` に固定し、`get_git_version` や `git gui blame` を含む全 `git` 呼び出しで使用する（未検出時は `"git"` へフォールバックしない）。
+- **悪意あるリポジトリに対する信頼境界の前提**: 本アプリは Git CLI ラッパーであるため、信頼できないリポジトリを開いた場合に `.git/config`（`core.fsmonitor` / `core.sshCommand` / 外部ドライバ等）や `.git/hooks` が Git 本体により評価・実行されるリスクが存在する。そのため `safe.directory`（`dubious ownership`）保護はバイパスせず、信頼できるリポジトリのみを扱う前提とする。
 - **既定リモート解決 (`resolve_default_remote`)**: `git remote` 結果に `origin` があれば `Some("origin")`、なければ先頭 1 件、0 件時は `None` を返す（`origin` ハードコード排除）。
 - **パス正規化**: `std::fs::canonicalize()` が返す `\\?\` プレフィックスは MSYS2/MinGW 版 `git.exe` でエラーとなるため、実行前に必ず除去する。
 - **共通エンコード判定 (`encoding.rs`)**: `encoding_rs` を用い「BOM チェック → UTF-8 検証 → BOM なし UTF-16LE 判定 → バイナリ判定 → Shift-JIS フォールバック」の順で判定。`git gui blame` 起動時は `-c gui.encoding=<utf-8|cp932|utf-16le|utf-16be>` を付与する。

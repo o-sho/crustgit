@@ -376,17 +376,11 @@ fn run_blame(working_dir: &std::path::Path, anchor_path: &std::path::Path) {
         &format!("cwd={:?} cmd=`git {}`", working_dir, args.join(" ")),
     );
 
-    // git.exe 自体のコンソール窓を抑止するため CREATE_NO_WINDOW を付与する
-    let mut cmd = std::process::Command::new("git");
-    cmd.current_dir(working_dir)
+    // 解決済みの git 絶対パスと CREATE_NO_WINDOW を使用して起動する
+    let mut cmd = git_runner::new_bare_git_command();
+    cmd.current_dir(git_runner::strip_unc_prefix(working_dir))
         .args(&args)
         .stdin(std::process::Stdio::null());
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
 
     if let Err(e) = cmd.spawn() {
         let msg = format!("Failed to launch 'git gui blame {target}': {e}");

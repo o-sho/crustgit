@@ -4,8 +4,9 @@
 //! `mpsc` チャネル経由のリアルタイム標準出力/標準エラー出力ストリーミング、および ANSI エスケープシーケンスの解析を行います。
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::thread;
 
 use iced::futures::channel::mpsc::UnboundedSender;
@@ -15,6 +16,101 @@ use crate::logger;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+#[cfg(target_os = "windows")]
+const GIT_EXE_NAME: &str = "git.exe";
+#[cfg(not(target_os = "windows"))]
+const GIT_EXE_NAME: &str = "git";
+
+static GIT_EXECUTABLE: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// Windows 標準インストール先や OS 既定パスから `git` 実行ファイルの候補パス一覧を生成します。
+fn default_git_install_candidates() -> Vec<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut candidates = Vec::new();
+        for env_key in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(pf) = std::env::var_os(env_key) {
+                let base = PathBuf::from(pf);
+                candidates.push(base.join(r"Git\cmd\git.exe"));
+                candidates.push(base.join(r"Git\bin\git.exe"));
+            }
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let base = PathBuf::from(local);
+            candidates.push(base.join(r"Programs\Git\cmd\git.exe"));
+            candidates.push(base.join(r"Programs\Git\bin\git.exe"));
+        }
+        candidates
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        vec![
+            PathBuf::from("/usr/bin/git"),
+            PathBuf::from("/usr/local/bin/git"),
+        ]
+    }
+}
+
+/// 指定した `PATH` 文字列と標準インストール先候補から、安全な `git` 実行ファイルの絶対パスを解決します。
+///
+/// Binary Planting / Untrusted Search Path 対策として、`PATH` 内の空要素・`.`・`..`・相対パスは除外します。
+fn resolve_git_executable_from(
+    path_var: Option<&std::ffi::OsStr>,
+    standard_candidates: &[PathBuf],
+    exe_name: &str,
+) -> Option<PathBuf> {
+    if let Some(pv) = path_var {
+        for dir in std::env::split_paths(pv) {
+            if dir.as_os_str().is_empty() || !dir.is_absolute() {
+                continue;
+            }
+            let candidate = dir.join(exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    for candidate in standard_candidates {
+        if candidate.is_absolute() && candidate.is_file() {
+            return Some(candidate.clone());
+        }
+    }
+
+    None
+}
+
+/// 正規の `git` 実行ファイル絶対パスを解決してキャッシュし、参照を返します。
+///
+/// 初回呼び出し時に `PATH`（`.` や相対パスを除外）および標準インストール先から探索し、
+/// 以降の呼び出しでは起動中のカレントディレクトリ変更に影響されない固定パスを返します。
+pub fn resolve_git_executable() -> Option<&'static Path> {
+    GIT_EXECUTABLE
+        .get_or_init(|| {
+            let path_var = std::env::var_os("PATH");
+            let std_candidates = default_git_install_candidates();
+            resolve_git_executable_from(path_var.as_deref(), &std_candidates, GIT_EXE_NAME)
+        })
+        .as_deref()
+}
+
+/// 解決済みの `git` 実行ファイル絶対パスで `Command` を生成します（Windows では `CREATE_NO_WINDOW` 付与）。
+///
+/// 解決に失敗した場合でも `"git"` へのフォールバック（カレントディレクトリや未検証パスの探索）は行いません。
+pub fn new_bare_git_command() -> Command {
+    let program = resolve_git_executable()
+        .map(|p| p.as_os_str())
+        .unwrap_or_default();
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
 
 #[derive(Debug, Clone)]
 pub enum GitStreamEvent {
@@ -44,7 +140,7 @@ pub fn strip_unc_prefix(path: &Path) -> std::path::PathBuf {
 /// 指定した作業ディレクトリで構成済みの Git コマンドを生成します。
 pub fn new_git_command(working_dir: &Path, force_color: bool) -> Command {
     let clean_dir = strip_unc_prefix(working_dir);
-    let mut cmd = Command::new("git");
+    let mut cmd = new_bare_git_command();
     cmd.current_dir(&clean_dir);
     cmd.arg("-c").arg("core.quotepath=false");
     if force_color {
@@ -78,7 +174,10 @@ pub fn apply_common_git_env(cmd: &mut Command, _force_color: bool) {
 
 /// `git --version` を実行してシステム Git のバージョン文字列を取得します。
 pub fn get_git_version() -> String {
-    let mut cmd = Command::new("git");
+    let Some(git_exe) = resolve_git_executable() else {
+        return "git not found (git executable not found in trusted paths)".to_string();
+    };
+    let mut cmd = Command::new(git_exe);
     cmd.arg("--version");
     #[cfg(target_os = "windows")]
     {
@@ -585,5 +684,75 @@ mod tests {
 
         let ssh = decode_stream_line(b"Cloning from git@github.com:org/repo.git");
         assert_eq!(ssh, "Cloning from git@github.com:org/repo.git");
+    }
+
+    #[test]
+    fn test_resolve_git_executable_skips_dot_and_relative_paths() {
+        let base = std::env::temp_dir().join(format!(
+            "crustgit_test_git_resolve_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let rel_dir = base.join("rel_fake");
+        let safe_dir = base.join("safe_bin");
+        let fallback_dir = base.join("fallback_bin");
+        std::fs::create_dir_all(&rel_dir).unwrap();
+        std::fs::create_dir_all(&safe_dir).unwrap();
+        std::fs::create_dir_all(&fallback_dir).unwrap();
+
+        let exe_name = "fake_git_test";
+        let fake_in_rel = rel_dir.join(exe_name);
+        let safe_exe = safe_dir.join(exe_name);
+        let fallback_exe = fallback_dir.join(exe_name);
+        std::fs::write(&fake_in_rel, b"").unwrap();
+        std::fs::write(&safe_exe, b"").unwrap();
+        std::fs::write(&fallback_exe, b"").unwrap();
+
+        // `.` や相対パスが PATH 先頭にあってもスキップされ、安全な絶対パスが選択されること
+        let path_entries = [
+            PathBuf::from("."),
+            PathBuf::from(""),
+            PathBuf::from("rel_fake"),
+            safe_dir.clone(),
+        ];
+        let joined_path = std::env::join_paths(path_entries).unwrap();
+        let resolved = resolve_git_executable_from(
+            Some(joined_path.as_os_str()),
+            std::slice::from_ref(&fallback_exe),
+            exe_name,
+        );
+        assert_eq!(resolved.as_deref(), Some(safe_exe.as_path()));
+
+        // PATH に存在しない場合は標準インストール先候補へフォールバックすること
+        let empty_dir = base.join("empty_bin");
+        std::fs::create_dir_all(&empty_dir).unwrap();
+        let only_empty = std::env::join_paths([PathBuf::from("."), empty_dir]).unwrap();
+        let resolved_fallback = resolve_git_executable_from(
+            Some(only_empty.as_os_str()),
+            std::slice::from_ref(&fallback_exe),
+            exe_name,
+        );
+        assert_eq!(resolved_fallback.as_deref(), Some(fallback_exe.as_path()));
+
+        // どこにも存在しない場合は None を返すこと（"." フォールバックしない）
+        let missing = resolve_git_executable_from(
+            Some(std::ffi::OsStr::new(".")),
+            &[base.join("nonexistent_git")],
+            exe_name,
+        );
+        assert_eq!(missing, None);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_resolve_git_executable_returns_absolute_path_and_version() {
+        let exe = resolve_git_executable().expect("git executable should be resolved");
+        assert!(exe.is_absolute());
+        let ver = get_git_version();
+        assert!(ver.starts_with("git version "), "unexpected version: {ver}");
     }
 }

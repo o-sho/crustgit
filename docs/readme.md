@@ -68,6 +68,15 @@ CrustGit/
 - **設定**: `%APPDATA%\CrustGit\settings.json`（言語・テーマ・Diff/Merge ツール設定）
 - **ログ**: `crustgit.exe` と同階層の `crustgit.log`（書き込み不可時は `%TEMP%\crustgit\crustgit.log`、4MB で自動ローテーション）。About 画面の `[Open Log Folder]` から開けます。
 
+## セキュリティ上の注意
+
+- **信頼できないリポジトリを開く際のリスク**:
+  CrustGit は `libgit2` ではなく OS 上の `git.exe` を直接呼び出す **Git CLI ラッパー**です。悪意ある第三者から取得した信頼できないリポジトリを開いたり操作したりした場合、Git 本体の仕様によりリポジトリ内の設定やスクリプト（`.git/config` の `core.fsmonitor`・`core.sshCommand`・外部 diff/merge/filter ドライバ、`.git/hooks` 等）が実行されるリスクがあります。信頼できるリポジトリのみを開いてください。
+- **`dubious ownership` (`safe.directory`) 保護**:
+  所有者が異なるリポジトリに対して Git が `dubious ownership` エラーを返した場合、CrustGit はこれをバイパスせず画面に案内を表示します。`safe.directory` への登録は内容を確認した安全なリポジトリに対してのみ行ってください。
+- **`git.exe` 探索パスの固定**:
+  CrustGit は起動時に `PATH`（`.` や相対パスを除外）および Windows 標準インストール先（`Program Files\Git\...` 等）から正規の `git.exe` の絶対パスを解決・固定して実行し、対象リポジトリ内の偽装 `git.exe` が誤って実行されるリスクを低減しています。
+
 ## トラブルシューティング
 
 - **`dubious ownership` エラーが出る場合**:
