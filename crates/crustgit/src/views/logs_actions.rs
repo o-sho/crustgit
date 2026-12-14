@@ -1074,12 +1074,13 @@ impl LogsActionController {
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
-                let tmp_dir = std::env::temp_dir().join("crustgit");
-                if let Err(e) = std::fs::create_dir_all(&tmp_dir) {
-                    return LogsActionOutcome::Error(e.to_string());
+                let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed) as usize;
+                let tmp_path = crate::temp_files::edit_msg_temp_path(std::process::id(), seq);
+                if let Some(tmp_dir) = tmp_path.parent() {
+                    if let Err(e) = std::fs::create_dir_all(tmp_dir) {
+                        return LogsActionOutcome::Error(e.to_string());
+                    }
                 }
-                let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-                let tmp_path = tmp_dir.join(format!("edit_msg_{}_{}.txt", std::process::id(), seq));
                 if let Err(e) = std::fs::write(&tmp_path, new_message.as_bytes()) {
                     return LogsActionOutcome::Error(e.to_string());
                 }

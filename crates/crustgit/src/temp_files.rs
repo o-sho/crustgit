@@ -23,6 +23,18 @@ pub fn export_root_dir() -> PathBuf {
     std::env::temp_dir().join("crustgit_export")
 }
 
+/// Reword（コミットメッセージ編集）用の一時ファイルパスを返します。
+pub fn edit_msg_temp_path(pid: u32, seq: usize) -> PathBuf {
+    std::env::temp_dir()
+        .join("crustgit")
+        .join(format!("edit_msg_{pid}_{seq}.txt"))
+}
+
+/// Sparse Checkout パス一覧受け渡し用の一時ファイルパスを返します。
+pub fn sparse_paths_temp_path(pid: u32) -> PathBuf {
+    std::env::temp_dir().join(format!("crustgit_sparse_paths_{pid}.txt"))
+}
+
 /// リポジトリ相対パスにパストラバーサル（`..`）や絶対パス要素が含まれていないか検証します。
 ///
 /// 安全な相対パスであれば正規化済み `PathBuf` を返し、不正な場合はエラーを返します。
@@ -261,8 +273,16 @@ mod tests {
         fs::create_dir_all(&export_dir).unwrap();
 
         let log_file = crustgit_dir.join("crustgit.log");
-        let edit_msg_file = crustgit_dir.join("edit_msg_123_0.txt");
-        let sparse_file = root.join("crustgit_sparse_paths_123.txt");
+        let edit_msg_name = edit_msg_temp_path(123, 0)
+            .file_name()
+            .unwrap()
+            .to_os_string();
+        let sparse_name = sparse_paths_temp_path(123)
+            .file_name()
+            .unwrap()
+            .to_os_string();
+        let edit_msg_file = crustgit_dir.join(edit_msg_name);
+        let sparse_file = root.join(sparse_name);
         let diff_file = diff_tmp.join("left_1_0_a.rs");
         let merge_file = merge_tmp.join("base_1_0_b.rs");
         let export_file = export_dir.join("secret.txt");

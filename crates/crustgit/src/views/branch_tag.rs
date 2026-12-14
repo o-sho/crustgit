@@ -872,9 +872,23 @@ impl BranchTagView {
                 if let Some(item) = self.snapshot.local.iter().find(|b| b.name == name) {
                     if let Some(up) = &item.upstream {
                         if let Some((remote, remote_branch)) = up.split_once('/') {
+                            if let Err(e) = crate::git_runner::validate_remote_name(remote) {
+                                self.error_dialog = Some(e.to_string());
+                                return Task::none();
+                            }
+                            if let Err(e) = crate::git_runner::validate_git_ref_name(remote_branch)
+                            {
+                                self.error_dialog = Some(e.to_string());
+                                return Task::none();
+                            }
+                            if let Err(e) = crate::git_runner::validate_git_ref_name(&name) {
+                                self.error_dialog = Some(e.to_string());
+                                return Task::none();
+                            }
                             return self.run_light_action(
                                 vec![
                                     "fetch".to_string(),
+                                    "--".to_string(),
                                     remote.to_string(),
                                     format!("{remote_branch}:{name}"),
                                 ],

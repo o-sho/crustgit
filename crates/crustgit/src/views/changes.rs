@@ -2402,37 +2402,51 @@ impl ChangesApp {
         let _lang = self.lang();
         // モーダル種別ごとのカード中身を構築
         let card_content: Element<'a, Message> = match modal {
-            ActiveModal::DeleteConfirm(state) => column![
-                text("Confirm Delete").size(16),
-                text(format!(
-                    "Delete selected {} file(s)?",
-                    state.paths.len()
-                ))
-                .size(13),
-                row![
-                    space::horizontal(),
-                    button(text(tr(self.lang(), TextKey::DeleteButton))).on_press(Message::ConfirmDelete),
-                    button(text(tr(self.lang(), TextKey::CancelButton))).on_press(Message::CloseModal),
+            ActiveModal::DeleteConfirm(state) => {
+                return crate::views::message_modal(
+                    crate::views::ModalSeverity::Warning,
+                    "Confirm Delete",
+                    text(format!(
+                        "Delete selected {} file(s)?",
+                        state.paths.len()
+                    ))
+                    .size(13),
+                    420.0,
+                    None,
+                    vec![
+                        button(text(tr(self.lang(), TextKey::DeleteButton)))
+                            .on_press(Message::ConfirmDelete)
+                            .into(),
+                        button(text(tr(self.lang(), TextKey::CancelButton)))
+                            .on_press(Message::CloseModal)
+                            .into(),
+                    ],
+                    Message::NoOp,
+                );
+            }
+            ActiveModal::RevertConfirm { paths, .. } => {
+                let body = column![
+                    text(tr(self.lang(), TextKey::ConfirmRevertMessage)).size(13),
+                    text(format!("{} file(s)", paths.len())).size(12),
                 ]
-                .spacing(8),
-            ]
-            .spacing(12)
-            .width(420.0)
-            .into(),
-            ActiveModal::RevertConfirm { paths, .. } => column![
-                text(tr(self.lang(), TextKey::ConfirmRevertTitle)).size(16),
-                text(tr(self.lang(), TextKey::ConfirmRevertMessage)).size(13),
-                text(format!("{} file(s)", paths.len())).size(12),
-                row![
-                    space::horizontal(),
-                    button(text(tr(self.lang(), TextKey::RevertButton))).on_press(Message::ConfirmRevert),
-                    button(text(tr(self.lang(), TextKey::CancelButton))).on_press(Message::CloseModal),
-                ]
-                .spacing(8),
-            ]
-            .spacing(12)
-            .width(420.0)
-            .into(),
+                .spacing(8);
+                return crate::views::message_modal(
+                    crate::views::ModalSeverity::Warning,
+                    tr(self.lang(), TextKey::ConfirmRevertTitle),
+                    body,
+                    420.0,
+                    None,
+                    vec![
+                        button(text(tr(self.lang(), TextKey::RevertButton)))
+                            .on_press(Message::ConfirmRevert)
+                            .into(),
+                        button(text(tr(self.lang(), TextKey::CancelButton)))
+                            .on_press(Message::CloseModal)
+                            .into(),
+                    ],
+                    Message::NoOp,
+                );
+            }
             ActiveModal::RevertSubmoduleConfirm {
                 paths,
                 dirty_submodules,
@@ -2441,48 +2455,57 @@ impl ChangesApp {
                 let joined = dirty_submodules.join(", ");
                 let msg = tr(self.lang(), TextKey::ConfirmRevertSubmoduleDiscard)
                     .replace("{path}", &joined);
-                column![
-                    text(tr(self.lang(), TextKey::ConfirmRevertTitle)).size(16),
+                let body = column![
                     text(msg).size(13),
                     text(format!("{} file(s)", paths.len())).size(12),
-                    row![
-                        space::horizontal(),
+                ]
+                .spacing(8);
+                return crate::views::message_modal(
+                    crate::views::ModalSeverity::Warning,
+                    tr(self.lang(), TextKey::ConfirmRevertTitle),
+                    body,
+                    500.0,
+                    None,
+                    vec![
                         button(text(tr(self.lang(), TextKey::RevertParentOnlyButton)))
                             .on_press(Message::ConfirmRevertSubmodule {
                                 discard_inside: false,
-                            }),
+                            })
+                            .into(),
                         button(text(tr(self.lang(), TextKey::RevertDiscardBothButton)))
                             .on_press(Message::ConfirmRevertSubmodule {
                                 discard_inside: true,
-                            }),
+                            })
+                            .into(),
                         button(text(tr(self.lang(), TextKey::CancelButton)))
-                            .on_press(Message::CloseModal),
-                    ]
-                    .spacing(8),
-                ]
-                .spacing(12)
-                .width(500.0)
-                .into()
+                            .on_press(Message::CloseModal)
+                            .into(),
+                    ],
+                    Message::NoOp,
+                );
             }
-            ActiveModal::AbortConfirm(status) => column![
-                text(tr(self.lang(), TextKey::ConfirmAbortTitle)).size(16),
-                text(crate::i18n::tr_confirm_abort_special_status(
-                    self.lang(),
-                    *status
-                ))
-                .size(13),
-                row![
-                    space::horizontal(),
-                    button(text(tr(self.lang(), TextKey::AbortButton)))
-                        .on_press(Message::AbortSpecialState),
-                    button(text(tr(self.lang(), TextKey::CancelButton)))
-                        .on_press(Message::CloseModal),
-                ]
-                .spacing(8),
-            ]
-            .spacing(12)
-            .width(440.0)
-            .into(),
+            ActiveModal::AbortConfirm(status) => {
+                return crate::views::message_modal(
+                    crate::views::ModalSeverity::Warning,
+                    tr(self.lang(), TextKey::ConfirmAbortTitle),
+                    text(crate::i18n::tr_confirm_abort_special_status(
+                        self.lang(),
+                        *status,
+                    ))
+                    .size(13),
+                    440.0,
+                    None,
+                    vec![
+                        button(text(tr(self.lang(), TextKey::AbortButton)))
+                            .on_press(Message::AbortSpecialState)
+                            .into(),
+                        button(text(tr(self.lang(), TextKey::CancelButton)))
+                            .on_press(Message::CloseModal)
+                            .into(),
+                    ],
+                    Message::NoOp,
+                );
+            }
             ActiveModal::RemoveIndexLockConfirm(path) => {
                 let body = column![
                     text(tr(self.lang(), TextKey::ConfirmIndexLockExists)).size(13),

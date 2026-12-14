@@ -162,10 +162,7 @@ fn run_console_dispatch(
             cmd.arg("--no-cone");
         }
         if !paths.is_empty() {
-            let tmp_path = std::env::temp_dir().join(format!(
-                "crustgit_sparse_paths_{}.txt",
-                std::process::id()
-            ));
+            let tmp_path = crate::temp_files::sparse_paths_temp_path(std::process::id());
             if let Err(e) = std::fs::write(&tmp_path, paths.join("\n")) {
                 return DispatchResult {
                     error: Some(format!("Failed to write temporary paths file: {e}")),
