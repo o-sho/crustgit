@@ -119,6 +119,8 @@ pub enum ActiveModal {
     },
     /// 特殊状態（Merge/Rebase 等）の中止確認ダイアログ。
     AbortConfirm(SpecialStatus),
+    /// `index.lock` 削除の確認ダイアログ。
+    RemoveIndexLockConfirm(PathBuf),
     /// 過去のコミットメッセージ履歴選択モーダル。
     CommitHistory,
     /// Stash 作成モーダル。
@@ -221,6 +223,8 @@ pub enum Message {
     NewBranchNameChanged(String),
     /// Commit 実行。
     Commit { push_after: bool },
+    /// `index.lock` 解除確認モーダル表示要求。
+    RequestRemoveIndexLock,
     /// `index.lock` 解除。
     RemoveIndexLock,
     /// 特殊状態 Abort 確認モーダル表示要求。
@@ -798,12 +802,31 @@ impl ChangesApp {
                 self.pending_commit_message = Some(msg);
                 return self.spawn_git_commands(cmds, push_after);
             }
+            Message::RequestRemoveIndexLock => {
+                if self.busy {
+                    return Task::none();
+                }
+                let lock_path = self
+                    .snapshot
+                    .index_lock_path
+                    .clone()
+                    .or_else(|| resolve_git_dir(&self.working_dir).map(|d| d.join("index.lock")));
+                if let Some(lock_path) = lock_path.filter(|p| p.exists()) {
+                    self.active_modal = Some(ActiveModal::RemoveIndexLockConfirm(lock_path));
+                }
+            }
             Message::RemoveIndexLock => {
+                self.active_modal = None;
                 if let Some(git_dir) = resolve_git_dir(&self.working_dir) {
                     let lock = git_dir.join("index.lock");
                     if lock.exists() {
                         if let Err(e) = fs::remove_file(&lock) {
-                            self.active_modal = Some(ActiveModal::Error(e.to_string()));
+                            self.active_modal = Some(ActiveModal::Error(
+                                crate::i18n::tr_failed_remove_index_lock(
+                                    self.lang(),
+                                    &e.to_string(),
+                                ),
+                            ));
                             return Task::none();
                         }
                     }
@@ -1465,13 +1488,16 @@ impl ChangesApp {
                         .align_y(Alignment::Center),
                         crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeErrorBg),
                     ))
-                    .push(
-                        button(
+                    .push({
+                        let mut unlock_btn = button(
                             text(crate::i18n::tr(lang, crate::i18n::TextKey::UnlockButton)).size(12),
                         )
-                        .padding([2, 6])
-                        .on_press(Message::RemoveIndexLock),
-                    );
+                        .padding([2, 6]);
+                        if !self.busy {
+                            unlock_btn = unlock_btn.on_press(Message::RequestRemoveIndexLock);
+                        }
+                        unlock_btn
+                    });
             }
 
             header_col = header_col.push(status_row);
@@ -2418,6 +2444,25 @@ impl ChangesApp {
             ]
             .spacing(12)
             .width(440.0)
+            .into(),
+            ActiveModal::RemoveIndexLockConfirm(path) => column![
+                text(tr(self.lang(), TextKey::ConfirmIndexLockTitle)).size(16),
+                text(tr(self.lang(), TextKey::ConfirmIndexLockExists)).size(13),
+                text(path.display().to_string())
+                    .font(crate::fonts::mono_font())
+                    .size(12),
+                text(tr(self.lang(), TextKey::ConfirmIndexLock)).size(13),
+                row![
+                    space::horizontal(),
+                    button(text(tr(self.lang(), TextKey::UnlockButton)))
+                        .on_press(Message::RemoveIndexLock),
+                    button(text(tr(self.lang(), TextKey::CancelButton)))
+                        .on_press(Message::CloseModal),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12)
+            .width(460.0)
             .into(),
             ActiveModal::CommitHistory => {
                 let mut list = Column::new().spacing(4).width(Length::Fill);
