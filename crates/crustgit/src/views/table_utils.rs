@@ -369,9 +369,12 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for EllipsizedText {
         } else {
             -1
         };
-        let key = (self.content.clone(), quantized_w, self.size.0.to_bits());
+        let size_bits = self.size.0.to_bits();
+        let cache_hit = state.last_key.as_ref().is_some_and(|(s, w, sz)| {
+            s.as_str() == self.content.as_str() && *w == quantized_w && *sz == size_bits
+        });
 
-        if state.last_key.as_ref() != Some(&key) {
+        if !cache_hit {
             let fitted = if max_w.is_finite() {
                 fit_text_with_ellipsis(&self.content, max_w, font, self.size)
             } else {
@@ -389,7 +392,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for EllipsizedText {
                     shaping: adv_text::Shaping::Advanced,
                     wrapping: text::Wrapping::None,
                 });
-            state.last_key = Some(key);
+            state.last_key = Some((self.content.clone(), quantized_w, size_bits));
         }
 
         let resolved = limits.resolve(self.width, Length::Shrink, state.paragraph.min_bounds());

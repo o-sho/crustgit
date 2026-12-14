@@ -260,10 +260,14 @@ pub enum Message {
     MenuCopyFullPath(Vec<String>),
     /// コンテキストメニュー操作: Stage。
     MenuStage(Vec<String>),
+    /// セクション見出し操作: Unstaged をすべて Stage。
+    MenuStageAll,
     /// コンテキストメニュー操作: Force Stage (Ignored)。
     MenuForceStage(Vec<String>),
     /// コンテキストメニュー操作: Unstage。
     MenuUnstage(Vec<String>),
+    /// セクション見出し操作: Staged をすべて Unstage。
+    MenuUnstageAll,
     /// コンテキストメニュー操作: Revert。
     MenuRevert {
         section: ContextSection,
@@ -332,9 +336,14 @@ pub struct ChangesApp {
     list_scroll_id: Id,
     /// 仮想スクロール用にフラット化した表示行キャッシュ。
     cached_rows: Vec<CachedRow>,
+    /// 仮想スクロール用の累積 Y 座標配列（長さ `cached_rows.len() + 1`）。
+    row_offsets: Vec<f32>,
+    /// 直近の `trigger_refresh()` 実行時刻（`WindowFocused` デバウンス用）。
+    last_refresh_at: Option<std::time::Instant>,
 
     // --- 選択・マウス・キーボード状態 ---
-    selected_paths: HashSet<(ContextSection, String)>,
+    selected_section: Option<ContextSection>,
+    selected_paths: HashSet<String>,
     last_selected_path: Option<(ContextSection, String)>,
     modifiers: Modifiers,
     cursor_position: Point,
@@ -382,6 +391,9 @@ impl ChangesApp {
             viewport_height: 600.0,
             list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
+            row_offsets: Vec::new(),
+            last_refresh_at: None,
+            selected_section: None,
             selected_paths: HashSet::new(),
             last_selected_path: None,
             modifiers: Modifiers::empty(),
@@ -413,6 +425,7 @@ impl ChangesApp {
     /// スナップショットの非同期再読み込みを開始します。
     fn trigger_refresh(&mut self) -> Task<Message> {
         self.loading = true;
+        self.last_refresh_at = Some(std::time::Instant::now());
         self.request_id = self.request_id.wrapping_add(1);
         let req_id = self.request_id;
         let dir = self.working_dir.clone();
@@ -538,6 +551,7 @@ impl ChangesApp {
             Message::FilterChanged(v) => {
                 self.filter_text = v;
                 self.scroll_offset_y = 0.0;
+                self.selected_section = None;
                 self.selected_paths.clear();
                 self.last_selected_path = None;
                 self.context_menu = None;
@@ -582,9 +596,11 @@ impl ChangesApp {
                 self.last_click = Some((section, path.clone(), now));
 
                 let ordered = self.visible_paths_for_section(section);
-                let key = (section, path.clone());
+                if self.selected_section != Some(section) {
+                    self.selected_paths.clear();
+                    self.selected_section = Some(section);
+                }
                 if self.modifiers.shift() {
-                    self.selected_paths.retain(|(s, _)| *s == section);
                     if let Some((anchor_sec, anchor_path)) = &self.last_selected_path {
                         if *anchor_sec == section {
                             if let (Some(a), Some(b)) = (
@@ -596,32 +612,34 @@ impl ChangesApp {
                                 }
                                 let (s, e) = if a <= b { (a, b) } else { (b, a) };
                                 for p in &ordered[s..=e] {
-                                    self.selected_paths.insert((section, p.clone()));
+                                    self.selected_paths.insert(p.clone());
                                 }
                             } else {
                                 if !self.modifiers.control() {
                                     self.selected_paths.clear();
                                 }
-                                self.selected_paths.insert(key.clone());
+                                self.selected_paths.insert(path.clone());
                             }
                         } else {
                             self.selected_paths.clear();
-                            self.selected_paths.insert(key.clone());
+                            self.selected_paths.insert(path.clone());
                         }
                     } else {
                         self.selected_paths.clear();
-                        self.selected_paths.insert(key.clone());
+                        self.selected_paths.insert(path.clone());
                     }
                 } else if self.modifiers.control() {
-                    self.selected_paths.retain(|(s, _)| *s == section);
-                    if !self.selected_paths.remove(&key) {
-                        self.selected_paths.insert(key.clone());
+                    if !self.selected_paths.remove(&path) {
+                        self.selected_paths.insert(path.clone());
+                    }
+                    if self.selected_paths.is_empty() {
+                        self.selected_section = None;
                     }
                 } else {
                     self.selected_paths.clear();
-                    self.selected_paths.insert(key.clone());
+                    self.selected_paths.insert(path.clone());
                 }
-                self.last_selected_path = Some(key);
+                self.last_selected_path = Some((section, path));
             }
             Message::RowDoubleClicked { section, path } => {
                 match section {
@@ -647,17 +665,16 @@ impl ChangesApp {
                 }
             }
             Message::RowRightClicked { section, path } => {
-                let key = (section, path.clone());
-                self.selected_paths.retain(|(s, _)| *s == section);
-                if !self.selected_paths.contains(&key) {
+                if self.selected_section != Some(section) || !self.selected_paths.contains(&path) {
+                    self.selected_section = Some(section);
                     self.selected_paths.clear();
-                    self.selected_paths.insert(key.clone());
-                    self.last_selected_path = Some(key);
+                    self.selected_paths.insert(path.clone());
+                    self.last_selected_path = Some((section, path.clone()));
                 }
                 let visible = self.visible_paths_for_section(section);
                 let mut paths: Vec<String> = visible
                     .into_iter()
-                    .filter(|p| self.selected_paths.contains(&(section, p.clone())))
+                    .filter(|p| self.selected_paths.contains(p.as_str()))
                     .collect();
                 if paths.is_empty() {
                     paths.push(path);
@@ -698,11 +715,18 @@ impl ChangesApp {
                 });
             }
             Message::ClearSelection => {
+                self.selected_section = None;
                 self.selected_paths.clear();
                 self.last_selected_path = None;
                 self.context_menu = None;
             }
             Message::CursorMoved(pos) => {
+                if !self.dragging_editor_splitter
+                    && (self.cursor_position.x - pos.x).abs() < 0.5
+                    && (self.cursor_position.y - pos.y).abs() < 0.5
+                {
+                    return Task::none();
+                }
                 self.cursor_position = pos;
                 if self.dragging_editor_splitter {
                     let delta = self.drag_start_y - pos.y;
@@ -947,6 +971,18 @@ impl ChangesApp {
                 cmd.extend(paths);
                 return self.spawn_git_commands(vec![cmd], false);
             }
+            Message::MenuStageAll => {
+                let paths: Vec<String> = self
+                    .snapshot
+                    .unstaged
+                    .iter()
+                    .map(|f| f.path.clone())
+                    .collect();
+                if paths.is_empty() {
+                    return Task::none();
+                }
+                return self.update(Message::MenuStage(paths));
+            }
             Message::MenuForceStage(paths) => {
                 self.context_menu = None;
                 if self.busy {
@@ -966,6 +1002,18 @@ impl ChangesApp {
                 });
                 let cmd = build_unstage_cmd(self.snapshot.branch.is_unborn, expanded);
                 return self.spawn_git_commands(vec![cmd], false);
+            }
+            Message::MenuUnstageAll => {
+                let paths: Vec<String> = self
+                    .snapshot
+                    .staged
+                    .iter()
+                    .map(|f| f.path.clone())
+                    .collect();
+                if paths.is_empty() {
+                    return Task::none();
+                }
+                return self.update(Message::MenuUnstage(paths));
             }
             Message::MenuRevert { section, paths } => {
                 self.context_menu = None;
@@ -1192,7 +1240,12 @@ impl ChangesApp {
                 self.window_size = size;
             }
             Message::WindowFocused => {
-                if !self.loading && !self.busy {
+                if !self.loading
+                    && !self.busy
+                    && !self
+                        .last_refresh_at
+                        .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(800))
+                {
                     return self.trigger_refresh();
                 }
             }
@@ -1230,19 +1283,16 @@ impl ChangesApp {
         let list = self.view_file_list();
         let footer = self.view_footer();
 
-        // ベース画面全体（カーソル位置追跡用の mouse_area でラップ）
-        let base = mouse_area(
-            container(
-                column![header, list, footer]
-                    .spacing(12)
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-            )
-            .padding(12)
-            .width(Length::Fill)
-            .height(Length::Fill),
+        // ベース画面全体
+        let base = container(
+            column![header, list, footer]
+                .spacing(12)
+                .width(Length::Fill)
+                .height(Length::Fill),
         )
-        .on_move(Message::CursorMoved);
+        .padding(12)
+        .width(Length::Fill)
+        .height(Length::Fill);
 
         // オーバーレイ層: コンテキストメニューとモーダルを必要に応じて重ねる
         let mut layers: Vec<Element<'_, Message>> = vec![base.into()];
@@ -1522,6 +1572,17 @@ impl ChangesApp {
                 self.collapsed_ignored,
             );
         }
+        self.row_offsets.clear();
+        self.row_offsets.reserve(self.cached_rows.len() + 1);
+        let mut y = 0.0_f32;
+        self.row_offsets.push(y);
+        for row in &self.cached_rows {
+            y += match row {
+                CachedRow::Header { .. } => HEADER_ROW_HEIGHT,
+                CachedRow::File { .. } => ROW_HEIGHT,
+            };
+            self.row_offsets.push(y);
+        }
     }
 
     /// 仮想スクロール対応の変更ファイル一覧を描画します。
@@ -1552,20 +1613,16 @@ impl ChangesApp {
             .into();
         }
 
-        // 仮想スクロール: 可変行高さ（見出し 28px / データ行 24px）を累積して描画対象範囲を算出
+        // 仮想スクロール: 事前計算済みの累積 Y 座標配列から O(log N) で描画対象範囲を算出
         let is_filtering = !self.filter_text.trim().is_empty();
-        let total_rows = self.cached_rows.len();
         let overscan = 6usize;
-        let (start, end, top_spacer, bottom_spacer) = crate::views::compute_virtual_window_variable(
-            total_rows,
-            (self.scroll_offset_y - LIST_VERTICAL_PADDING).max(0.0),
-            self.viewport_height,
-            overscan,
-            |i| match &self.cached_rows[i] {
-                CachedRow::Header { .. } => HEADER_ROW_HEIGHT,
-                CachedRow::File { .. } => ROW_HEIGHT,
-            },
-        );
+        let (start, end, top_spacer, bottom_spacer) =
+            crate::views::compute_virtual_window_from_offsets(
+                &self.row_offsets,
+                (self.scroll_offset_y - LIST_VERTICAL_PADDING).max(0.0),
+                self.viewport_height,
+                overscan,
+            );
 
         let mut content = Column::new().width(Length::Fill);
         if top_spacer > 0.0 {
@@ -1630,31 +1687,23 @@ impl ChangesApp {
                         .align_y(Alignment::Center);
 
                     if *section == ContextSection::Staged {
-                        let paths: Vec<String> =
-                            self.snapshot.staged.iter().map(|f| f.path.clone()).collect();
                         let mut btn = button(
                             text(icons::MINUS.to_string()).font(ICON_FONT).size(13),
                         )
                         .padding([0, 6])
                         .style(section_action_button_style);
-                        if !is_filtering && !paths.is_empty() {
-                            btn = btn.on_press(Message::MenuUnstage(paths));
+                        if !is_filtering && !self.snapshot.staged.is_empty() {
+                            btn = btn.on_press(Message::MenuUnstageAll);
                         }
                         header_row = header_row.push(btn);
                     } else if *section == ContextSection::Unstaged {
-                        let paths: Vec<String> = self
-                            .snapshot
-                            .unstaged
-                            .iter()
-                            .map(|f| f.path.clone())
-                            .collect();
                         let mut btn = button(
                             text(icons::PLUS.to_string()).font(ICON_FONT).size(13),
                         )
                         .padding([0, 6])
                         .style(section_action_button_style);
-                        if !is_filtering && !paths.is_empty() {
-                            btn = btn.on_press(Message::MenuStage(paths));
+                        if !is_filtering && !self.snapshot.unstaged.is_empty() {
+                            btn = btn.on_press(Message::MenuStageAll);
                         }
                         header_row = header_row.push(btn);
                     }
@@ -1796,7 +1845,8 @@ impl ChangesApp {
         is_even: bool,
     ) -> Element<'a, Message> {
         let lang = self.lang();
-        let selected = self.selected_paths.contains(&(section, fc.path.clone()));
+        let selected = self.selected_section == Some(section)
+            && self.selected_paths.contains(fc.path.as_str());
         let code_color = status_code_color(&fc.status_code);
         let theme = crate::theme::current_resolved_theme();
         let text_primary = crate::theme::color(theme, crate::theme::ColorKey::TextPrimary);
@@ -3452,6 +3502,9 @@ mod tests {
             viewport_height: 600.0,
             list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
+            row_offsets: Vec::new(),
+            last_refresh_at: None,
+            selected_section: None,
             selected_paths: HashSet::new(),
             last_selected_path: None,
             modifiers: Modifiers::empty(),
@@ -3477,8 +3530,9 @@ mod tests {
             section: ContextSection::Staged,
             path: "a.rs".to_string(),
         });
+        assert_eq!(app.selected_section, Some(ContextSection::Staged));
         assert_eq!(app.selected_paths.len(), 1);
-        assert!(app.selected_paths.contains(&(ContextSection::Staged, "a.rs".to_string())));
+        assert!(app.selected_paths.contains("a.rs"));
 
         // 2. Ctrl+クリックで他セクション (Unstaged: c.rs) をクリックしても Staged の選択は破棄される
         app.modifiers = Modifiers::CTRL;
@@ -3486,8 +3540,9 @@ mod tests {
             section: ContextSection::Unstaged,
             path: "c.rs".to_string(),
         });
+        assert_eq!(app.selected_section, Some(ContextSection::Unstaged));
         assert_eq!(app.selected_paths.len(), 1);
-        assert!(app.selected_paths.contains(&(ContextSection::Unstaged, "c.rs".to_string())));
+        assert!(app.selected_paths.contains("c.rs"));
         assert_eq!(
             app.last_selected_path,
             Some((ContextSection::Unstaged, "c.rs".to_string()))
@@ -3499,8 +3554,9 @@ mod tests {
             section: ContextSection::Staged,
             path: "b.rs".to_string(),
         });
+        assert_eq!(app.selected_section, Some(ContextSection::Staged));
         assert_eq!(app.selected_paths.len(), 1);
-        assert!(app.selected_paths.contains(&(ContextSection::Staged, "b.rs".to_string())));
+        assert!(app.selected_paths.contains("b.rs"));
         assert_eq!(
             app.last_selected_path,
             Some((ContextSection::Staged, "b.rs".to_string()))
@@ -3512,9 +3568,10 @@ mod tests {
             section: ContextSection::Staged,
             path: "a.rs".to_string(),
         });
+        assert_eq!(app.selected_section, Some(ContextSection::Staged));
         assert_eq!(app.selected_paths.len(), 2);
-        assert!(app.selected_paths.contains(&(ContextSection::Staged, "a.rs".to_string())));
-        assert!(app.selected_paths.contains(&(ContextSection::Staged, "b.rs".to_string())));
+        assert!(app.selected_paths.contains("a.rs"));
+        assert!(app.selected_paths.contains("b.rs"));
 
         // 5. 他セクションを右クリックしたら Staged の選択は破棄される
         app.modifiers = Modifiers::empty();
@@ -3522,8 +3579,9 @@ mod tests {
             section: ContextSection::Unstaged,
             path: "d.rs".to_string(),
         });
+        assert_eq!(app.selected_section, Some(ContextSection::Unstaged));
         assert_eq!(app.selected_paths.len(), 1);
-        assert!(app.selected_paths.contains(&(ContextSection::Unstaged, "d.rs".to_string())));
+        assert!(app.selected_paths.contains("d.rs"));
     }
 }
 

@@ -272,6 +272,8 @@ pub struct BranchTagView {
     filtered_remote: Vec<usize>,
     filtered_tags: Vec<usize>,
     cached_rows: Vec<FlatRow>,
+    row_offsets: Vec<f32>,
+    last_refresh_at: Option<std::time::Instant>,
 }
 
 impl BranchTagView {
@@ -307,6 +309,8 @@ impl BranchTagView {
             filtered_remote: Vec::new(),
             filtered_tags: Vec::new(),
             cached_rows: Vec::new(),
+            row_offsets: Vec::new(),
+            last_refresh_at: None,
         };
         // 初回スナップショット取得
         let task = view.trigger_refresh();
@@ -392,17 +396,22 @@ impl BranchTagView {
                 }
             }
         }
+        self.row_offsets.clear();
+        self.row_offsets.reserve(self.cached_rows.len() + 1);
+        let mut y = 0.0_f32;
+        self.row_offsets.push(y);
+        for r in &self.cached_rows {
+            y += match r {
+                FlatRow::SectionHeader(_) => HEADER_ROW_HEIGHT,
+                FlatRow::Item(_, _, _) => ROW_HEIGHT,
+            };
+            self.row_offsets.push(y);
+        }
     }
 
     /// 現在の `cached_rows` の総高さ（px）を返します。
     fn total_cached_height(&self) -> f32 {
-        self.cached_rows
-            .iter()
-            .map(|r| match r {
-                FlatRow::SectionHeader(_) => HEADER_ROW_HEIGHT,
-                FlatRow::Item(_, _, _) => ROW_HEIGHT,
-            })
-            .sum()
+        self.row_offsets.last().copied().unwrap_or(0.0)
     }
 
     /// マウス移動・ウィンドウ移動/リサイズ/クローズ/フォーカス等のグローバルイベントを購読します。
@@ -426,6 +435,7 @@ impl BranchTagView {
         self.request_id += 1;
         let req_id = self.request_id;
         self.loading = true;
+        self.last_refresh_at = Some(std::time::Instant::now());
         let dir = self.working_dir.clone();
 
         Task::perform(
@@ -794,6 +804,12 @@ impl BranchTagView {
                 self.context_menu = None;
             }
             Message::CursorMoved(pos) => {
+                if self.hovered_tooltip.is_none()
+                    && (self.cursor_position.x - pos.x).abs() < 0.5
+                    && (self.cursor_position.y - pos.y).abs() < 0.5
+                {
+                    return Task::none();
+                }
                 self.cursor_position = pos;
             }
             Message::ListScrolled(vp) => {
@@ -811,7 +827,11 @@ impl BranchTagView {
                 self.window_size = size;
             }
             Message::WindowFocused => {
-                if !self.loading {
+                if !self.loading
+                    && !self
+                        .last_refresh_at
+                        .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(800))
+                {
                     return self.trigger_refresh();
                 }
             }
@@ -1132,23 +1152,20 @@ impl BranchTagView {
             .spacing(8)
             .align_y(Alignment::Center);
 
-        // ベースパネル（背景色・パディング付き）を mouse_area で包み、カーソル座標を追跡
-        let main_content = mouse_area(
-            container(
-                column![header, central, footer]
-                    .spacing(10)
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-            )
-            .padding(12)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::SurfacePanelBg.from_iced(theme))),
-                ..Default::default()
-            }),
+        // ベースパネル（背景色・パディング付き）
+        let main_content = container(
+            column![header, central, footer]
+                .spacing(10)
+                .width(Length::Fill)
+                .height(Length::Fill),
         )
-        .on_move(Message::CursorMoved);
+        .padding(12)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(|theme| container::Style {
+            background: Some(Background::Color(crate::theme::ColorKey::SurfacePanelBg.from_iced(theme))),
+            ..Default::default()
+        });
 
         // オーバーレイレイヤーの積み上げ（ベース -> 単一ツールチップ -> コンテキストメニュー -> モーダル）
         let mut layers: Vec<Element<'_, Message>> = vec![main_content.into()];
@@ -1351,15 +1368,11 @@ impl BranchTagView {
         let vp_h = self.list_viewport_height.max(100.0);
         let scroll_offset = self.current_scroll_offset();
         let (first_idx, last_idx, top_spacer, bottom_spacer) =
-            crate::views::compute_virtual_window_variable(
-                total,
+            crate::views::compute_virtual_window_from_offsets(
+                &self.row_offsets,
                 (scroll_offset - LIST_VERTICAL_PADDING).max(0.0),
                 vp_h,
                 6,
-                |i| match self.cached_rows[i] {
-                    FlatRow::SectionHeader(_) => HEADER_ROW_HEIGHT,
-                    FlatRow::Item(_, _, _) => ROW_HEIGHT,
-                },
             );
 
         let mut content = Column::new().width(Length::Fill);
@@ -2697,6 +2710,8 @@ mod tests {
             filtered_remote: Vec::new(),
             filtered_tags: Vec::new(),
             cached_rows: Vec::new(),
+            row_offsets: Vec::new(),
+            last_refresh_at: None,
         }
     }
 

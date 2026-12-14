@@ -1705,6 +1705,13 @@ impl LogsViewApp {
                 self.modifiers = m;
             }
             Message::CursorMoved(p) => {
+                if self.dragging.is_none()
+                    && self.files_table_cols.dragging.is_none()
+                    && (self.cursor_pos.x - p.x).abs() < 0.5
+                    && (self.cursor_pos.y - p.y).abs() < 0.5
+                {
+                    return Task::none();
+                }
                 self.cursor_pos = p;
                 // スプリッタードラッグ中であれば、カーソル座標から各ペイン高さを計算してクランプ
                 if let Some(drag) = self.dragging {
@@ -1836,17 +1843,18 @@ impl LogsViewApp {
         .on_press(Message::SplitterPressed(DragTarget::SplitMidBottom));
 
         // ベースとなる縦積みレイアウト（ヘッダー + 3ペイン）
+        let selected_commits = self.selected_commits_oldest_to_newest();
         let main_col = column![
             header,
             container(self.view_commits_pane())
                 .height(Length::Fixed(self.top_pane_height))
                 .width(Length::Fill),
             splitter_top,
-            container(self.view_detail_pane())
+            container(self.view_detail_pane(&selected_commits))
                 .height(Length::Fixed(self.mid_pane_height))
                 .width(Length::Fill),
             splitter_mid,
-            container(self.view_files_pane())
+            container(self.view_files_pane(&selected_commits))
                 .height(Length::Fill)
                 .width(Length::Fill),
         ]
@@ -2323,8 +2331,7 @@ impl LogsViewApp {
     }
 
     /// 中段ペイン（選択中コミットの詳細情報：ハッシュ・作成者・タグ/リモート・メッセージ・マージ内訳）を構築します。
-    fn view_detail_pane(&self) -> Element<'_, Message> {
-        let selected = self.selected_commits_oldest_to_newest();
+    fn view_detail_pane<'a>(&'a self, selected: &[&'a CommitEntry]) -> Element<'a, Message> {
         let content: Element<'_, Message> = if selected.is_empty() {
             container(text(tr(self.lang, TextKey::NoCommitSelected)).size(13))
                 .padding(8)
@@ -2468,8 +2475,7 @@ impl LogsViewApp {
     /// 下段ペイン（変更ファイル一覧のフィルタバー・列ヘッダー・ファイルリスト）を構築します。
     ///
     /// 行の左クリックで選択（ダブルクリックで Diff 起動）、右クリックでファイル用コンテキストメニューを表示します。
-    fn view_files_pane(&self) -> Element<'_, Message> {
-        let selected_commits = self.selected_commits_oldest_to_newest();
+    fn view_files_pane(&self, selected_commits: &[&CommitEntry]) -> Element<'_, Message> {
         let is_single_merge = selected_commits.len() == 1 && selected_commits[0].is_merge();
 
         let mut filter_row = Row::new().spacing(8).align_y(Alignment::Center);
@@ -2479,7 +2485,7 @@ impl LogsViewApp {
                 .on_input(Message::FileFilterChanged)
                 .size(13)
                 .padding([3, 8])
-                .width(Length::Fixed(220.0)),
+                .width(Length::Fixed(180.0)),
         );
         filter_row = filter_row.push(
             button(text("x").size(12))
@@ -2496,7 +2502,7 @@ impl LogsViewApp {
                 crate::theme::ColorKey::TextSecondary,
             )
         } else {
-            ("[- ~ -]".to_string(), crate::theme::ColorKey::TextMuted)
+            ("- ~ -".to_string(), crate::theme::ColorKey::TextMuted)
         };
         let range_color =
             crate::theme::color(crate::theme::current_resolved_theme(), range_color_key);

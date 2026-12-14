@@ -325,6 +325,39 @@ where
     (start, end, top_spacer, bottom_spacer)
 }
 
+/// 事前計算済みの累積 Y 座標配列 `row_offsets`（長さ `row_count + 1`、`row_offsets[0] == 0.0`）から
+/// 仮想スクロールの描画範囲 `(start, end, top_spacer, bottom_spacer)` を `O(log N)` で算出します。
+#[allow(dead_code)]
+pub fn compute_virtual_window_from_offsets(
+    row_offsets: &[f32],
+    scroll_offset_y: f32,
+    viewport_height: f32,
+    overscan: usize,
+) -> (usize, usize, f32, f32) {
+    let row_count = row_offsets.len().saturating_sub(1);
+    if row_count == 0 {
+        return (0, 0, 0.0, 0.0);
+    }
+    let vp_h = viewport_height.max(1.0);
+    let offset = scroll_offset_y.max(0.0);
+    let view_bottom = offset + vp_h;
+
+    let next_ys = &row_offsets[1..];
+    let first_visible = next_ys
+        .partition_point(|&next_y| next_y <= offset)
+        .min(row_count - 1);
+    let last_visible = (next_ys.partition_point(|&next_y| next_y < view_bottom) + 1).min(row_count);
+
+    let start = first_visible.saturating_sub(overscan);
+    let end = (last_visible + overscan).min(row_count);
+
+    let total_height = row_offsets[row_count];
+    let top_spacer = row_offsets[start];
+    let bottom_spacer = (total_height - row_offsets[end]).max(0.0);
+
+    (start, end, top_spacer, bottom_spacer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,6 +389,69 @@ mod tests {
         assert_eq!(top2, 100.0);
         assert_eq!(e2, 6);
         assert_eq!(bot2, 48.0);
+    }
+
+    #[test]
+    fn test_compute_virtual_window_from_offsets_matches_variable() {
+        // 空配列 / 1要素配列（row_count == 0）
+        assert_eq!(
+            compute_virtual_window_from_offsets(&[], 0.0, 100.0, 2),
+            compute_virtual_window_variable(0, 0.0, 100.0, 2, |_| 24.0)
+        );
+        assert_eq!(
+            compute_virtual_window_from_offsets(&[0.0], 20.0, 100.0, 2),
+            compute_virtual_window_variable(0, 20.0, 100.0, 2, |_| 24.0)
+        );
+
+        // 混在高さ
+        let heights = [28.0, 24.0, 24.0, 32.0, 28.0, 24.0, 18.0, 24.0, 28.0, 24.0];
+        let mut offsets = Vec::with_capacity(heights.len() + 1);
+        let mut acc = 0.0_f32;
+        offsets.push(acc);
+        for &h in &heights {
+            acc += h;
+            offsets.push(acc);
+        }
+
+        let scroll_offsets = [-10.0, 0.0, 27.5, 28.0, 40.0, 100.0, 150.0, 240.0, 500.0];
+        let viewports = [0.0, 1.0, 20.0, 50.0, 60.0, 120.0, 400.0];
+        let overscans = [0, 1, 3, 20];
+
+        for &scroll_y in &scroll_offsets {
+            for &vp_h in &viewports {
+                for &overscan in &overscans {
+                    let expected = compute_virtual_window_variable(
+                        heights.len(),
+                        scroll_y,
+                        vp_h,
+                        overscan,
+                        |i| heights[i],
+                    );
+                    let actual =
+                        compute_virtual_window_from_offsets(&offsets, scroll_y, vp_h, overscan);
+                    assert_eq!(
+                        actual.0, expected.0,
+                        "start mismatch: scroll={scroll_y}, vp={vp_h}, overscan={overscan}"
+                    );
+                    assert_eq!(
+                        actual.1, expected.1,
+                        "end mismatch: scroll={scroll_y}, vp={vp_h}, overscan={overscan}"
+                    );
+                    assert!(
+                        (actual.2 - expected.2).abs() < 1e-4,
+                        "top_spacer mismatch: actual={}, expected={}",
+                        actual.2,
+                        expected.2
+                    );
+                    assert!(
+                        (actual.3 - expected.3).abs() < 1e-4,
+                        "bottom_spacer mismatch: actual={}, expected={}",
+                        actual.3,
+                        expected.3
+                    );
+                }
+            }
+        }
     }
 }
 
