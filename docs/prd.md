@@ -341,7 +341,7 @@
   - 通常時は `Status: Normal` 行を省略。
   - 特殊状態時は警告バッジと `[Open Changes]` ボタンを表示し、リスト上の右クリック操作を一括ロックする。
   - Detached HEAD 時は Codicons `WARNING` アイコン付き `Detached HEAD (<tag / hash>)` と `[Create branch here...]` ボタンを表示する。
-- **リスト領域（2 タブ構成・`creatordate` 降順・仮想スクロール）**:
+- **リスト領域（2 タブ構成・名前昇順（ローカルはデフォルトブランチ先頭）・仮想スクロール）**:
   - **Branches タブ**（折りたたみ可能な `Local Branches` / `Remote Branches` の 2 セクション、`origin/HEAD` 等のシンボリック Ref は除外）と **Tags タブ**（`Tags` 一覧）の 2 タブ構成。
   - マーカー: 現在ブランチは `CHECK` ＋青（`rgb(15, 95, 200)`）＋太字、リモートは `GLOBE`、タグは `TAG`（いずれも Codicons）。
   - ローカル限定タグ: ローカル一覧を先行描画し、既定リモートへ `git ls-remote` をサイレント実行（認証ダイアログ抑止）して事後的に `[local only]` バッジを付与する。

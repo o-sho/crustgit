@@ -2463,7 +2463,7 @@ pub fn load_branch_tag_snapshot(working_dir: &Path) -> Result<BranchTagSnapshot,
     let mut cmd = new_git_command(working_dir, false);
     cmd.args([
         "for-each-ref",
-        "--sort=-creatordate",
+        "--sort=refname",
         "--format=%(HEAD)%1f%(refname)%1f%(if)%(*objectname)%(then)%(*objectname:short)%(else)%(objectname:short)%(end)%1f%(if)%(*committerdate)%(then)%(*committerdate:format-local:%Y/%m/%d %H:%M:%S)%(else)%(committerdate:format-local:%Y/%m/%d %H:%M:%S)%(end)%1f%(upstream:short)%1f%(upstream:track)%1f%(symref:short)%1f%(objecttype)%1f%(taggername)%1f%(taggerdate:format-local:%Y/%m/%d %H:%M:%S)%1f%(contents)%1e",
         "--",
         "refs/heads",
@@ -2485,6 +2485,7 @@ pub fn load_branch_tag_snapshot(working_dir: &Path) -> Result<BranchTagSnapshot,
     snap.detached_head_label = detect_detached_head(working_dir, &snap);
     snap.init_default_branch = read_init_default_branch(working_dir);
     snap.default_remote = default_remote_name(working_dir);
+    sort_snapshot_refs(&mut snap);
     Ok(snap)
 }
 
@@ -2627,7 +2628,78 @@ pub fn parse_for_each_ref(output: &str) -> BranchTagSnapshot {
             });
         }
     }
+    sort_snapshot_refs(&mut snap);
     snap
+}
+
+/// 参照名を大文字・小文字非区別の昇順（同値時は元の文字列順）で比較します。
+fn cmp_ref_name(a: &str, b: &str) -> std::cmp::Ordering {
+    a.to_ascii_lowercase()
+        .cmp(&b.to_ascii_lowercase())
+        .then_with(|| a.cmp(b))
+}
+
+/// `snap.local` の先頭に配置するデフォルトブランチ名を判定します。
+///
+/// 優先順:
+/// 1. `<default_remote>/HEAD`（`protected_remote_branches`）の参照先
+/// 2. `init.defaultBranch`
+/// 3. `main` / `master`
+fn resolve_default_local_branch(snap: &BranchTagSnapshot) -> Option<String> {
+    let has_local = |name: &str| snap.local.iter().any(|b| b.name == name);
+
+    if let Some(remote) = &snap.default_remote {
+        let prefix = format!("{remote}/");
+        let mut candidates: Vec<&str> = snap
+            .protected_remote_branches
+            .iter()
+            .filter_map(|r| r.strip_prefix(&prefix))
+            .filter(|name| has_local(name))
+            .collect();
+        candidates.sort_by(|a, b| cmp_ref_name(a, b));
+        if let Some(found) = candidates.first() {
+            return Some((*found).to_string());
+        }
+    }
+
+    let mut fallback_remote_heads: Vec<&str> = snap
+        .protected_remote_branches
+        .iter()
+        .filter_map(|r| r.split_once('/').map(|(_, branch)| branch))
+        .filter(|name| has_local(name))
+        .collect();
+    fallback_remote_heads.sort_by(|a, b| cmp_ref_name(a, b));
+    if let Some(found) = fallback_remote_heads.first() {
+        return Some((*found).to_string());
+    }
+
+    if let Some(init_def) = &snap.init_default_branch {
+        if has_local(init_def) {
+            return Some(init_def.clone());
+        }
+    }
+
+    for candidate in ["main", "master"] {
+        if has_local(candidate) {
+            return Some(candidate.to_string());
+        }
+    }
+
+    None
+}
+
+/// `BranchTagSnapshot` 内のローカル（デフォルトブランチ先頭＋名前順）・リモート（名前順）・タグ（名前順）をソートします。
+fn sort_snapshot_refs(snap: &mut BranchTagSnapshot) {
+    let default_local = resolve_default_local_branch(snap);
+    snap.local.sort_by(|a, b| {
+        let a_def = default_local.as_deref() == Some(a.name.as_str());
+        let b_def = default_local.as_deref() == Some(b.name.as_str());
+        b_def
+            .cmp(&a_def)
+            .then_with(|| cmp_ref_name(&a.name, &b.name))
+    });
+    snap.remote.sort_by(|a, b| cmp_ref_name(&a.name, &b.name));
+    snap.tags.sort_by(|a, b| cmp_ref_name(&a.name, &b.name));
 }
 
 /// 注釈付きタグのタガー名・日時・メッセージ本文をツールチップ表示用に整形します（最大12行）。
@@ -2849,14 +2921,61 @@ mod tests {
         );
         let snap = parse_for_each_ref(sample);
         assert_eq!(snap.tags.len(), 2);
-        assert_eq!(snap.tags[0].name, "v2.0.0");
-        assert_eq!(snap.tags[0].short_hash, "deadbee");
-        assert_eq!(snap.tags[0].date, "2026/12/01 10:00:00");
-        let ann = snap.tags[0].annotation.as_deref().unwrap();
+        assert_eq!(snap.tags[0].name, "light");
+        assert!(snap.tags[0].annotation.is_none());
+        assert_eq!(snap.tags[1].name, "v2.0.0");
+        assert_eq!(snap.tags[1].short_hash, "deadbee");
+        assert_eq!(snap.tags[1].date, "2026/12/01 10:00:00");
+        let ann = snap.tags[1].annotation.as_deref().unwrap();
         assert!(ann.contains("Tagger: Alice (2026/12/01 10:05:00)"));
         assert!(ann.contains("Release v2.0.0"));
         assert!(ann.contains("Second line"));
-        assert!(snap.tags[1].annotation.is_none());
+    }
+
+    #[test]
+    fn test_parse_for_each_ref_sorts_default_branch_first_then_by_name() {
+        // 1. リモート HEAD (origin/develop) がある場合はカレントブランチ (topic) ではなく develop が先頭
+        let sample = concat!(
+            " \x1frefs/heads/zeta\x1f1111111\x1f2026/12/01 10:00:00\x1f\x1f\x1f\x1e",
+            " \x1frefs/heads/Alpha\x1f2222222\x1f2026/12/02 10:00:00\x1f\x1f\x1f\x1e",
+            "*\x1frefs/heads/topic\x1f3333333\x1f2026/12/03 10:00:00\x1f\x1f\x1f\x1e",
+            " \x1frefs/heads/develop\x1f4444444\x1f2026/12/04 10:00:00\x1f\x1f\x1f\x1e",
+            " \x1frefs/heads/beta\x1f5555555\x1f2026/12/05 10:00:00\x1f\x1f\x1f\x1e",
+            " \x1frefs/remotes/origin/HEAD\x1f4444444\x1f2026/12/04 10:00:00\x1f\x1f\x1forigin/develop\x1e",
+            " \x1frefs/remotes/origin/z-branch\x1f5555555\x1f2026/12/01 10:00:00\x1f\x1f\x1f\x1e",
+            " \x1frefs/remotes/origin/Alpha\x1f6666666\x1f2026/12/02 10:00:00\x1f\x1f\x1f\x1e",
+            " \x1frefs/tags/v2.0\x1f7777777\x1f2026/12/02 10:00:00\x1f\x1f\x1f\x1e",
+            " \x1frefs/tags/Release-1\x1f8888888\x1f2026/12/01 10:00:00\x1f\x1f\x1f\x1e",
+        );
+        let snap = parse_for_each_ref(sample);
+        let local_names: Vec<&str> = snap.local.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(local_names, vec!["develop", "Alpha", "beta", "topic", "zeta"]);
+
+        let remote_names: Vec<&str> = snap.remote.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(remote_names, vec!["origin/Alpha", "origin/z-branch"]);
+
+        let tag_names: Vec<&str> = snap.tags.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(tag_names, vec!["Release-1", "v2.0"]);
+
+        // 2. リモート HEAD が無く init_default_branch がある場合はそちらが先頭
+        let mut snap2 = parse_for_each_ref(concat!(
+            "*\x1frefs/heads/feature\x1f1111111\x1f2026/12/01 10:00:00\x1f\x1f\x1f\x1e",
+            " \x1frefs/heads/trunk\x1f2222222\x1f2026/12/02 10:00:00\x1f\x1f\x1f\x1e",
+            " \x1frefs/heads/alpha\x1f3333333\x1f2026/12/03 10:00:00\x1f\x1f\x1f\x1e",
+        ));
+        snap2.init_default_branch = Some("trunk".to_string());
+        sort_snapshot_refs(&mut snap2);
+        let local_names2: Vec<&str> = snap2.local.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(local_names2, vec!["trunk", "alpha", "feature"]);
+
+        // 3. いずれも無い場合は main (または master) が先頭
+        let snap3 = parse_for_each_ref(concat!(
+            "*\x1frefs/heads/feature\x1f1111111\x1f2026/12/01 10:00:00\x1f\x1f\x1f\x1e",
+            " \x1frefs/heads/main\x1f2222222\x1f2026/12/02 10:00:00\x1f\x1f\x1f\x1e",
+            " \x1frefs/heads/alpha\x1f3333333\x1f2026/12/03 10:00:00\x1f\x1f\x1f\x1e",
+        ));
+        let local_names3: Vec<&str> = snap3.local.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(local_names3, vec!["main", "alpha", "feature"]);
     }
 
     fn make_dummy_item(name: &str) -> RefItem {
