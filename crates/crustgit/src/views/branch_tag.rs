@@ -28,6 +28,7 @@ use crate::i18n::{
 };
 use crate::logger;
 use crate::settings::AppSettings;
+use crate::views::table_utils::ellipsized_text;
 use crate::views::{badge_container, filter_ascii_ref, icon_menu_button};
 
 /// Branch / Tag 画面のデフォルトウィンドウ幅（`docs/ui.md` 0.1節準拠）。
@@ -391,11 +392,6 @@ impl BranchTagView {
             ActiveTab::Branches => self.branches_scroll_offset = offset,
             ActiveTab::Tags => self.tags_scroll_offset = offset,
         }
-    }
-
-    /// ウィンドウ幅に応じたブランチ名・タグ名の最大表示文字数を算出します。
-    fn max_name_chars(&self) -> usize {
-        ((self.window_size.width - 280.0).max(160.0) / 7.2) as usize
     }
 
     /// 現在の `search_query` に基づいてローカル・リモート・タグのフィルタ済みインデックス配列を再構築します。
@@ -1621,9 +1617,9 @@ impl BranchTagView {
             Space::new().width(18.0).into()
         };
 
-        let name_text = text(middle_ellipsis(&item.name, self.max_name_chars()))
-            .size(13)
-            .wrapping(text::Wrapping::None)
+        let name_text = ellipsized_text(&item.name)
+            .size(13.0)
+            .width(Length::Fill)
             .color(if item.is_current {
                 crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BranchCurrent)
             } else {
@@ -1632,6 +1628,7 @@ impl BranchTagView {
 
         let mut left = row![icon_el, name_text]
             .spacing(6)
+            .width(Length::Fill)
             .align_y(Alignment::Center);
 
         if item.is_gone {
@@ -1668,7 +1665,8 @@ impl BranchTagView {
         }
 
         ref_row_container(
-            row![left, space::horizontal(), row_meta(item)]
+            row![left, row_meta(item)]
+                .spacing(8)
                 .align_y(Alignment::Center)
                 .width(Length::Fill),
             is_selected,
@@ -1700,16 +1698,18 @@ impl BranchTagView {
             )
             .width(18.0)
             .center_x(18.0),
-            text(middle_ellipsis(&item.name, self.max_name_chars()))
-                .size(13)
-                .wrapping(text::Wrapping::None)
+            ellipsized_text(&item.name)
+                .size(13.0)
+                .width(Length::Fill)
                 .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextPrimary)),
         ]
         .spacing(6)
+        .width(Length::Fill)
         .align_y(Alignment::Center);
 
         ref_row_container(
-            row![left, space::horizontal(), row_meta(item)]
+            row![left, row_meta(item)]
+                .spacing(8)
                 .align_y(Alignment::Center)
                 .width(Length::Fill),
             is_selected,
@@ -1741,12 +1741,13 @@ impl BranchTagView {
             )
             .width(18.0)
             .center_x(18.0),
-            text(middle_ellipsis(&item.name, self.max_name_chars()))
-                .size(13)
-                .wrapping(text::Wrapping::None)
+            ellipsized_text(&item.name)
+                .size(13.0)
+                .width(Length::Fill)
                 .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextPrimary)),
         ]
         .spacing(6)
+        .width(Length::Fill)
         .align_y(Alignment::Center);
 
         if item.annotation.is_some() {
@@ -1779,7 +1780,8 @@ impl BranchTagView {
             ));
         }
 
-        let row_content: Element<'a, Message> = row![left, space::horizontal(), row_meta(item)]
+        let row_content: Element<'a, Message> = row![left, row_meta(item)]
+            .spacing(8)
             .align_y(Alignment::Center)
             .width(Length::Fill)
             .into();
@@ -3333,19 +3335,6 @@ mod tests {
         assert_eq!(middle_ellipsis("日本語ブランチ", 7), Cow::Borrowed("日本語ブランチ"));
         assert_eq!(middle_ellipsis("abcdefghijklmnop", 11), Cow::Owned::<str>("abcd...mnop".to_string()));
         assert_eq!(middle_ellipsis("日本語ブランチテスト長い名前", 9), Cow::Owned::<str>("日本語...い名前".to_string()));
-    }
-
-    #[test]
-    fn test_max_name_chars_dynamic() {
-        let mut view = make_test_view();
-        let default_chars = view.max_name_chars();
-        assert_eq!(default_chars, 50);
-
-        view.window_size = Size::new(1200.0, 720.0);
-        assert!(view.max_name_chars() > default_chars);
-
-        view.window_size = Size::new(300.0, 420.0);
-        assert_eq!(view.max_name_chars(), (160.0_f32 / 7.2) as usize);
     }
 
     #[test]
