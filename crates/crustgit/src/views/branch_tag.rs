@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 use iced::futures::channel::oneshot;
@@ -44,6 +45,52 @@ const ROW_HEIGHT: f32 = 24.0;
 const HEADER_ROW_HEIGHT: f32 = 28.0;
 /// リスト上下の内側余白（px、スクロールクリップ境界を外枠と一致させるため内側に配置）。
 const LIST_VERTICAL_PADDING: f32 = 6.0;
+
+/// 描画ごとのヒープアロケーションを避けるための Codicons `&'static str` 定数群。
+const ICON_GIT_BRANCH: &str = "\u{ec6f}";
+const ICON_CLOUD_DOWNLOAD: &str = "\u{ec1d}";
+const ICON_REFRESH: &str = "\u{eb37}";
+const ICON_WARNING: &str = "\u{ea6c}";
+const ICON_TAG: &str = "\u{ea66}";
+const ICON_CHECK: &str = "\u{eba4}";
+const ICON_GLOBE: &str = "\u{ebaa}";
+const ICON_INFO: &str = "\u{ea74}";
+const ICON_CARET_DOWN: &str = "\u{eab4}";
+const ICON_CARET_RIGHT: &str = "\u{eab6}";
+
+/// 未設定を示すセンチネル値（`u64::MAX` は通常の `f32` ビット列と衝突しない）。
+const CURSOR_UNSET: u64 = u64::MAX;
+/// 通常時の `CursorMoved` による `view()` 再構築を抑止しつつ最新カーソル座標を保持するための共有スロット。
+static LAST_CURSOR_PACKED: AtomicU64 = AtomicU64::new(CURSOR_UNSET);
+
+#[inline]
+fn pack_point(p: Point) -> u64 {
+    let x = p.x.to_bits() as u64;
+    let y = p.y.to_bits() as u64;
+    let packed = x | (y << 32);
+    if packed == CURSOR_UNSET {
+        packed ^ 1
+    } else {
+        packed
+    }
+}
+
+#[inline]
+fn store_last_cursor(p: Point) {
+    LAST_CURSOR_PACKED.store(pack_point(p), Ordering::Relaxed);
+}
+
+#[inline]
+fn load_last_cursor() -> Option<Point> {
+    let packed = LAST_CURSOR_PACKED.load(Ordering::Relaxed);
+    if packed == CURSOR_UNSET {
+        None
+    } else {
+        let x = f32::from_bits(packed as u32);
+        let y = f32::from_bits((packed >> 32) as u32);
+        Some(Point::new(x, y))
+    }
+}
 
 /// Branch / Tag ウィンドウを起動します。
 pub fn run_branch_tag_view(working_dir: PathBuf) {
@@ -188,13 +235,13 @@ enum Message {
     SwitchTab(ActiveTab),
     ToggleLocal,
     ToggleRemote,
-    RowClicked(RefSection, String),
-    RowRightClicked(RefSection, String),
+    RowClicked(RefSection, usize),
+    RowRightClicked(RefSection, usize),
     ClearSelection,
     CloseContextMenu,
     CursorMoved(Point),
     ListScrolled(scrollable::Viewport),
-    ShowTooltip(String),
+    ShowTooltip(RefSection, usize),
     HideTooltip,
     WindowResized(Size),
     WindowFocused,
@@ -248,6 +295,7 @@ enum Message {
 /// Branch / Tag ビュー構造体。
 pub struct BranchTagView {
     working_dir: PathBuf,
+    working_dir_display: String,
     lang: Lang,
     window_size: Size,
     search_query: String,
@@ -283,8 +331,10 @@ impl BranchTagView {
     fn new(working_dir: PathBuf) -> (Self, Task<Message>) {
         // 設定から言語を読み込む
         let settings = AppSettings::load();
+        let working_dir_display = working_dir.to_string_lossy().into_owned();
         let mut view = Self {
             working_dir,
+            working_dir_display,
             lang: settings.language,
             window_size: Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             search_query: String::new(),
@@ -358,7 +408,7 @@ impl BranchTagView {
                 items
                     .iter()
                     .enumerate()
-                    .filter(|(_, item)| item.name.to_lowercase().contains(&query))
+                    .filter(|(_, item)| contains_ignore_case(&item.name, &query))
                     .map(|(idx, _)| idx)
                     .collect()
             }
@@ -417,17 +467,16 @@ impl BranchTagView {
     }
 
     /// マウス移動・ウィンドウ移動/リサイズ/クローズ/フォーカス等のグローバルイベントを購読します。
+    ///
+    /// ツールチップ表示中のみ `CursorMoved` メッセージを発火してオーバーレイを追従させ、
+    /// 通常時・スクロール時は最新座標を `LAST_CURSOR_PACKED` に記録するだけに留めて
+    /// 不要な `update()` / `view()` 再構築を抑止します。
     fn subscription(&self) -> iced::Subscription<Message> {
-        iced::event::listen_with(|event, _status, _id| match event {
-            iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-                Some(Message::CursorMoved(position))
-            }
-            iced::Event::Window(iced::window::Event::Resized(size)) => {
-                Some(Message::WindowResized(size))
-            }
-            iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
-            _ => None,
-        })
+        if self.hovered_tooltip.is_some() {
+            iced::event::listen_with(listen_events_with_cursor)
+        } else {
+            iced::event::listen_with(listen_events_without_cursor)
+        }
     }
 
     /// バックグラウンドスレッドで `load_branch_tag_snapshot` を実行し、最新の一覧を非同期取得します。
@@ -662,6 +711,15 @@ impl BranchTagView {
         )
     }
 
+    /// `RefSection` とインデックスから対応する `RefItem` を参照します。
+    fn resolve_ref_item(&self, section: RefSection, idx: usize) -> Option<&RefItem> {
+        match section {
+            RefSection::Local => self.snapshot.local.get(idx),
+            RefSection::Remote => self.snapshot.remote.get(idx),
+            RefSection::Tag => self.snapshot.tags.get(idx),
+        }
+    }
+
     /// UI イベント・非同期タスク完了結果を受け取り、状態更新と次の非同期タスク発行を行います。
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
@@ -790,18 +848,25 @@ impl BranchTagView {
                     iced::widget::operation::AbsoluteOffset { x: 0.0, y: clamped },
                 );
             }
-            Message::RowClicked(sec, name) => {
-                self.selected_ref = Some((sec, name));
+            Message::RowClicked(sec, idx) => {
+                if let Some(item) = self.resolve_ref_item(sec, idx) {
+                    self.selected_ref = Some((sec, item.name.clone()));
+                }
                 self.context_menu = None;
             }
-            Message::RowRightClicked(sec, name) => {
-                self.selected_ref = Some((sec, name.clone()));
-                self.hovered_tooltip = None;
-                self.context_menu = Some(ContextMenuState {
-                    position: self.cursor_position,
-                    section: sec,
-                    item_name: name,
-                });
+            Message::RowRightClicked(sec, idx) => {
+                if let Some(item) = self.resolve_ref_item(sec, idx) {
+                    let name = item.name.clone();
+                    self.selected_ref = Some((sec, name.clone()));
+                    self.hovered_tooltip = None;
+                    let position = load_last_cursor().unwrap_or(self.cursor_position);
+                    self.cursor_position = position;
+                    self.context_menu = Some(ContextMenuState {
+                        position,
+                        section: sec,
+                        item_name: name,
+                    });
+                }
             }
             Message::ClearSelection => {
                 self.selected_ref = None;
@@ -811,6 +876,7 @@ impl BranchTagView {
                 self.context_menu = None;
             }
             Message::CursorMoved(pos) => {
+                store_last_cursor(pos);
                 if self.hovered_tooltip.is_none()
                     && (self.cursor_position.x - pos.x).abs() < 0.5
                     && (self.cursor_position.y - pos.y).abs() < 0.5
@@ -824,8 +890,24 @@ impl BranchTagView {
                 self.list_viewport_height = vp.bounds().height;
                 self.hovered_tooltip = None;
             }
-            Message::ShowTooltip(tip) => {
-                self.hovered_tooltip = Some(tip);
+            Message::ShowTooltip(sec, idx) => {
+                if let Some(pos) = load_last_cursor() {
+                    self.cursor_position = pos;
+                }
+                let tip = match sec {
+                    RefSection::Local => self
+                        .snapshot
+                        .local
+                        .get(idx)
+                        .and_then(|item| item.upstream.clone()),
+                    RefSection::Tag => self
+                        .snapshot
+                        .tags
+                        .get(idx)
+                        .and_then(|item| item.annotation.clone()),
+                    RefSection::Remote => None,
+                };
+                self.hovered_tooltip = tip;
             }
             Message::HideTooltip => {
                 self.hovered_tooltip = None;
@@ -1275,15 +1357,14 @@ impl BranchTagView {
         locked: bool,
     ) -> Element<'_, Message> {
         // タイトル行
-        let path_str = self.working_dir.to_string_lossy().to_string();
         let title_row = row![
-            text(icons::GIT_BRANCH.to_string())
+            text(ICON_GIT_BRANCH)
                 .font(ICON_FONT)
                 .size(16)
                 .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderIcon)),
             text("Branch / Tag").size(16),
             text("|").size(14).color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderSeparator)),
-            text(path_str)
+            text(&self.working_dir_display)
                 .size(14)
                 .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderPath)),
         ]
@@ -1293,7 +1374,7 @@ impl BranchTagView {
         let fetch_btn = {
             let b = button(
                 row![
-                    text(icons::CLOUD_DOWNLOAD.to_string())
+                    text(ICON_CLOUD_DOWNLOAD)
                         .font(ICON_FONT)
                         .size(12),
                     text("Fetch").size(12),
@@ -1310,7 +1391,7 @@ impl BranchTagView {
         };
 
         let refresh_btn = {
-            let b = button(text(icons::REFRESH.to_string()).font(ICON_FONT).size(13))
+            let b = button(text(ICON_REFRESH).font(ICON_FONT).size(13))
                 .padding([3, 8]);
             if self.loading {
                 b
@@ -1343,7 +1424,7 @@ impl BranchTagView {
             let banner = row![
                 badge_container(
                     row![
-                        text(icons::WARNING.to_string()).font(ICON_FONT).size(12),
+                        text(ICON_WARNING).font(ICON_FONT).size(12),
                         text(warn).size(12),
                     ]
                     .spacing(4)
@@ -1364,7 +1445,7 @@ impl BranchTagView {
             let banner = row![
                 badge_container(
                     row![
-                        text(icons::WARNING.to_string()).font(ICON_FONT).size(12),
+                        text(ICON_WARNING).font(ICON_FONT).size(12),
                         text(format!("Detached HEAD ({detached})")).size(12),
                     ]
                     .spacing(4)
@@ -1385,13 +1466,13 @@ impl BranchTagView {
         }
 
         let branches_tab = tab_button(
-            icons::GIT_BRANCH,
+            ICON_GIT_BRANCH,
             format!("Branches ({branches_count})"),
             self.active_tab == ActiveTab::Branches,
             Message::SwitchTab(ActiveTab::Branches),
         );
         let tags_tab = tab_button(
-            icons::TAG,
+            ICON_TAG,
             format!("Tags ({tags_count})"),
             self.active_tab == ActiveTab::Tags,
             Message::SwitchTab(ActiveTab::Tags),
@@ -1436,7 +1517,7 @@ impl BranchTagView {
                 &self.row_offsets,
                 (scroll_offset - LIST_VERTICAL_PADDING).max(0.0),
                 vp_h,
-                6,
+                3,
             );
 
         let mut content = Column::new().width(Length::Fill);
@@ -1460,22 +1541,23 @@ impl BranchTagView {
                         ),
                         RefSection::Tag => continue,
                     };
-                    content = content.push(section_header(&title, open, msg));
+                    content = content.push(section_header(title, open, msg));
                 }
                 FlatRow::Item(section, idx, is_even) => match section {
                     RefSection::Local => {
                         content = content.push(
-                            self.view_local_row(&self.snapshot.local[*idx], *is_even),
+                            self.view_local_row(*idx, &self.snapshot.local[*idx], *is_even),
                         );
                     }
                     RefSection::Remote => {
                         content = content.push(
-                            self.view_remote_row(&self.snapshot.remote[*idx], *is_even),
+                            self.view_remote_row(*idx, &self.snapshot.remote[*idx], *is_even),
                         );
                     }
                     RefSection::Tag => {
-                        content =
-                            content.push(self.view_tag_row(&self.snapshot.tags[*idx], *is_even));
+                        content = content.push(
+                            self.view_tag_row(*idx, &self.snapshot.tags[*idx], *is_even),
+                        );
                     }
                 },
             }
@@ -1516,13 +1598,18 @@ impl BranchTagView {
     /// 左側: チェックアイコン（現在ブランチのみ） / ブランチ名 / `remote deleted` バッジ /
     ///       アップストリームツールチップ付き地球アイコン / ahead・behind バッジ
     /// 右側: コミット短縮ハッシュと日時（`row_meta`）
-    fn view_local_row<'a>(&'a self, item: &'a RefItem, is_even: bool) -> Element<'a, Message> {
+    fn view_local_row<'a>(
+        &'a self,
+        idx: usize,
+        item: &'a RefItem,
+        is_even: bool,
+    ) -> Element<'a, Message> {
         let is_selected =
             matches!(&self.selected_ref, Some((RefSection::Local, name)) if name == &item.name);
 
         let icon_el: Element<'a, Message> = if item.is_current {
             container(
-                text(icons::CHECK.to_string())
+                text(ICON_CHECK)
                     .font(ICON_FONT)
                     .size(13)
                     .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BranchCurrent)),
@@ -1552,14 +1639,14 @@ impl BranchTagView {
                 text("remote deleted").size(11),
                 crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
             ));
-        } else if let Some(up) = &item.upstream {
+        } else if item.upstream.is_some() {
             let globe = mouse_area(
-                text(icons::GLOBE.to_string())
+                text(ICON_GLOBE)
                     .font(ICON_FONT)
                     .size(12)
                     .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitRenamed)),
             )
-            .on_enter(Message::ShowTooltip(up.clone()))
+            .on_enter(Message::ShowTooltip(RefSection::Local, idx))
             .on_exit(Message::HideTooltip);
             left = left.push(globe);
             if item.ahead > 0 || item.behind > 0 {
@@ -1587,7 +1674,7 @@ impl BranchTagView {
             is_selected,
             is_even,
             RefSection::Local,
-            item.name.clone(),
+            idx,
         )
     }
 
@@ -1595,13 +1682,18 @@ impl BranchTagView {
     ///
     /// 左側: 地球アイコン / リモートブランチ名
     /// 右側: コミット短縮ハッシュと日時（`row_meta`）
-    fn view_remote_row<'a>(&'a self, item: &'a RefItem, is_even: bool) -> Element<'a, Message> {
+    fn view_remote_row<'a>(
+        &'a self,
+        idx: usize,
+        item: &'a RefItem,
+        is_even: bool,
+    ) -> Element<'a, Message> {
         let is_selected =
             matches!(&self.selected_ref, Some((RefSection::Remote, name)) if name == &item.name);
 
         let left = row![
             container(
-                text(icons::GLOBE.to_string())
+                text(ICON_GLOBE)
                     .font(ICON_FONT)
                     .size(13)
                     .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitRenamed)),
@@ -1623,7 +1715,7 @@ impl BranchTagView {
             is_selected,
             is_even,
             RefSection::Remote,
-            item.name.clone(),
+            idx,
         )
     }
 
@@ -1631,13 +1723,18 @@ impl BranchTagView {
     ///
     /// 左側: タグアイコン / タグ名 / 注釈付きタグの場合は `i` アイコン（ホバーでツールチップ表示） / 未プッシュタグの場合は `local only` バッジ
     /// 右側: コミット短縮ハッシュと日時（`row_meta`）
-    fn view_tag_row<'a>(&'a self, item: &'a RefItem, is_even: bool) -> Element<'a, Message> {
+    fn view_tag_row<'a>(
+        &'a self,
+        idx: usize,
+        item: &'a RefItem,
+        is_even: bool,
+    ) -> Element<'a, Message> {
         let is_selected =
             matches!(&self.selected_ref, Some((RefSection::Tag, name)) if name == &item.name);
 
         let mut left = row![
             container(
-                text(icons::TAG.to_string())
+                text(ICON_TAG)
                     .font(ICON_FONT)
                     .size(13)
                     .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
@@ -1652,10 +1749,10 @@ impl BranchTagView {
         .spacing(6)
         .align_y(Alignment::Center);
 
-        if let Some(ann) = &item.annotation {
+        if item.annotation.is_some() {
             let info_tip = container(
                 mouse_area(
-                    text(icons::INFO.to_string())
+                    text(ICON_INFO)
                         .font(ICON_FONT)
                         .size(13)
                         .color(crate::theme::color(
@@ -1663,7 +1760,7 @@ impl BranchTagView {
                             crate::theme::ColorKey::TextMuted,
                         )),
                 )
-                .on_enter(Message::ShowTooltip(ann.clone()))
+                .on_enter(Message::ShowTooltip(RefSection::Tag, idx))
                 .on_exit(Message::HideTooltip),
             )
             .padding(iced::Padding {
@@ -1692,7 +1789,7 @@ impl BranchTagView {
             is_selected,
             is_even,
             RefSection::Tag,
-            item.name.clone(),
+            idx,
         )
     }
 
@@ -2052,7 +2149,7 @@ impl BranchTagView {
         if let Some((upstream, behind)) = &d.behind_upstream {
             col = col.push(badge_container(
                 row![
-                    text(icons::WARNING.to_string()).font(ICON_FONT).size(12),
+                    text(ICON_WARNING).font(ICON_FONT).size(12),
                     text(tr_behind_warning(self.lang, &d.base_ref, *behind)).size(12),
                 ]
                 .spacing(4)
@@ -2229,16 +2326,54 @@ impl BranchTagView {
     }
 }
 
+/// ツールチップ表示中のみ `CursorMoved` メッセージを発火するイベントフィルタ。
+fn listen_events_with_cursor(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _id: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+            store_last_cursor(position);
+            Some(Message::CursorMoved(position))
+        }
+        iced::Event::Window(iced::window::Event::Resized(size)) => {
+            Some(Message::WindowResized(size))
+        }
+        iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
+        _ => None,
+    }
+}
+
+/// 通常時（ツールチップ非表示中）は `CursorMoved` を状態保存のみに留めて再描画を抑止するイベントフィルタ。
+fn listen_events_without_cursor(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _id: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+            store_last_cursor(position);
+            None
+        }
+        iced::Event::Window(iced::window::Event::Resized(size)) => {
+            Some(Message::WindowResized(size))
+        }
+        iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
+        _ => None,
+    }
+}
+
 /// タブバー用の切り替えボタンを構築します（アクティブ状態に応じて背景色・枠線を変更）。
 fn tab_button<'a>(
-    icon: char,
+    icon: &'static str,
     label: String,
     active: bool,
     on_press: Message,
 ) -> Element<'a, Message> {
     button(
         row![
-            text(icon.to_string()).font(ICON_FONT).size(13),
+            text(icon).font(ICON_FONT).size(13),
             text(label).size(13),
         ]
         .spacing(6)
@@ -2312,16 +2447,16 @@ fn menu_item<'a>(
 }
 
 /// 折りたたみ可能なセクションヘッダー行（Local Branches / Remote Branches）を構築します。
-fn section_header<'a>(title: &str, open: bool, on_toggle: Message) -> Element<'a, Message> {
+fn section_header<'a>(title: String, open: bool, on_toggle: Message) -> Element<'a, Message> {
     let icon = if open {
-        icons::CARET_DOWN
+        ICON_CARET_DOWN
     } else {
-        icons::CARET_RIGHT
+        ICON_CARET_RIGHT
     };
     let toggle_btn = button(
         row![
-            text(icon.to_string()).font(ICON_FONT).size(11),
-            text(title.to_string()).size(13).font(crate::fonts::ui_bold_font()),
+            text(icon).font(ICON_FONT).size(11),
+            text(title).size(13).font(crate::fonts::ui_bold_font()),
         ]
         .spacing(6)
         .align_y(Alignment::Center)
@@ -2391,7 +2526,7 @@ fn ref_row_container<'a>(
     selected: bool,
     is_even: bool,
     section: RefSection,
-    name: String,
+    idx: usize,
 ) -> Element<'a, Message> {
     let row_btn = button(content)
         .width(Length::Fill)
@@ -2400,9 +2535,9 @@ fn ref_row_container<'a>(
         .style(move |theme, status| {
             crate::views::table_row_button_style(theme, status, selected, is_even)
         })
-        .on_press(Message::RowClicked(section, name.clone()));
+        .on_press(Message::RowClicked(section, idx));
     mouse_area(row_btn)
-        .on_right_press(Message::RowRightClicked(section, name))
+        .on_right_press(Message::RowRightClicked(section, idx))
         .into()
 }
 
@@ -2543,93 +2678,110 @@ fn read_init_default_branch(working_dir: &Path) -> Option<String> {
 /// `git for-each-ref` 出力をパースして `BranchTagSnapshot` を構築します。
 pub fn parse_for_each_ref(output: &str) -> BranchTagSnapshot {
     let mut snap = BranchTagSnapshot::default();
-    let records: Box<dyn Iterator<Item = &str>> = if output.contains('\x1e') {
-        Box::new(output.split('\x1e'))
+    if output.contains('\x1e') {
+        for line in output.split('\x1e') {
+            parse_for_each_ref_record(line, &mut snap);
+        }
     } else {
-        Box::new(output.lines())
-    };
-    for line in records {
-        let line = line.trim_matches(|c| c == '\r' || c == '\n');
-        if line.trim().is_empty() {
-            continue;
-        }
-        let parts: Vec<&str> = line.split('\x1f').collect();
-        if parts.len() < 4 {
-            continue;
-        }
-        let is_current = parts[0].trim() == "*";
-        let full_ref = parts[1].trim();
-        let short_hash = parts[2].trim().to_string();
-        let date = parts[3].trim().to_string();
-        let upstream_raw = parts.get(4).map(|s| s.trim()).unwrap_or("");
-        let track_raw = parts.get(5).map(|s| s.trim()).unwrap_or("");
-
-        let is_gone = track_raw.contains("[gone]");
-        let upstream = if upstream_raw.is_empty() || is_gone {
-            None
-        } else {
-            Some(upstream_raw.to_string())
-        };
-        let (ahead, behind) = parse_track_counts(track_raw);
-
-        if let Some(name) = full_ref.strip_prefix("refs/heads/") {
-            snap.local.push(RefItem {
-                name: name.to_string(),
-                short_hash,
-                date,
-                is_current,
-                upstream,
-                is_gone,
-                ahead,
-                behind,
-                is_unpushed_tag: false,
-                annotation: None,
-            });
-        } else if let Some(name) = full_ref.strip_prefix("refs/remotes/") {
-            if name.ends_with("/HEAD") {
-                if let Some(symref) = parts.get(6).map(|s| s.trim()).filter(|s| !s.is_empty()) {
-                    snap.protected_remote_branches.insert(symref.to_string());
-                }
-                continue;
-            }
-            snap.remote.push(RefItem {
-                name: name.to_string(),
-                short_hash,
-                date,
-                is_current: false,
-                upstream: None,
-                is_gone: false,
-                ahead: 0,
-                behind: 0,
-                is_unpushed_tag: false,
-                annotation: None,
-            });
-        } else if let Some(name) = full_ref.strip_prefix("refs/tags/") {
-            let obj_type = parts.get(7).map(|s| s.trim()).unwrap_or("");
-            let annotation = if obj_type == "tag" {
-                let tagger = parts.get(8).map(|s| s.trim()).unwrap_or("");
-                let tagger_date = parts.get(9).map(|s| s.trim()).unwrap_or("");
-                let contents = parts.get(10).map(|s| s.trim()).unwrap_or("");
-                format_tag_annotation(tagger, tagger_date, contents)
-            } else {
-                None
-            };
-            snap.tags.push(RefItem {
-                name: name.to_string(),
-                short_hash,
-                date,
-                is_current: false,
-                upstream: None,
-                is_gone: false,
-                ahead: 0,
-                behind: 0,
-                is_unpushed_tag: false,
-                annotation,
-            });
+        for line in output.lines() {
+            parse_for_each_ref_record(line, &mut snap);
         }
     }
     sort_snapshot_refs(&mut snap);
     snap
+}
+
+/// `git for-each-ref` の単一レコードをイテレータ走査でパースし、`Vec` アロケーションなしで `snap` に追加します。
+fn parse_for_each_ref_record(record: &str, snap: &mut BranchTagSnapshot) {
+    let line = record.trim_matches(|c| c == '\r' || c == '\n');
+    if line.trim().is_empty() {
+        return;
+    }
+    let mut parts = line.split('\x1f');
+    let Some(head_raw) = parts.next() else {
+        return;
+    };
+    let Some(full_ref_raw) = parts.next() else {
+        return;
+    };
+    let Some(short_hash_raw) = parts.next() else {
+        return;
+    };
+    let Some(date_raw) = parts.next() else {
+        return;
+    };
+
+    let is_current = head_raw.trim() == "*";
+    let full_ref = full_ref_raw.trim();
+    let short_hash = short_hash_raw.trim().to_string();
+    let date = date_raw.trim().to_string();
+    let upstream_raw = parts.next().map(str::trim).unwrap_or("");
+    let track_raw = parts.next().map(str::trim).unwrap_or("");
+    let symref_raw = parts.next().map(str::trim).unwrap_or("");
+    let obj_type = parts.next().map(str::trim).unwrap_or("");
+    let tagger = parts.next().map(str::trim).unwrap_or("");
+    let tagger_date = parts.next().map(str::trim).unwrap_or("");
+    let contents = parts.next().map(str::trim).unwrap_or("");
+
+    let is_gone = track_raw.contains("[gone]");
+    let upstream = if upstream_raw.is_empty() || is_gone {
+        None
+    } else {
+        Some(upstream_raw.to_string())
+    };
+    let (ahead, behind) = parse_track_counts(track_raw);
+
+    if let Some(name) = full_ref.strip_prefix("refs/heads/") {
+        snap.local.push(RefItem {
+            name: name.to_string(),
+            short_hash,
+            date,
+            is_current,
+            upstream,
+            is_gone,
+            ahead,
+            behind,
+            is_unpushed_tag: false,
+            annotation: None,
+        });
+    } else if let Some(name) = full_ref.strip_prefix("refs/remotes/") {
+        if name.ends_with("/HEAD") {
+            if !symref_raw.is_empty() {
+                snap.protected_remote_branches.insert(symref_raw.to_string());
+            }
+            return;
+        }
+        snap.remote.push(RefItem {
+            name: name.to_string(),
+            short_hash,
+            date,
+            is_current: false,
+            upstream: None,
+            is_gone: false,
+            ahead: 0,
+            behind: 0,
+            is_unpushed_tag: false,
+            annotation: None,
+        });
+    } else if let Some(name) = full_ref.strip_prefix("refs/tags/") {
+        let annotation = if obj_type == "tag" {
+            format_tag_annotation(tagger, tagger_date, contents)
+        } else {
+            None
+        };
+        snap.tags.push(RefItem {
+            name: name.to_string(),
+            short_hash,
+            date,
+            is_current: false,
+            upstream: None,
+            is_gone: false,
+            ahead: 0,
+            behind: 0,
+            is_unpushed_tag: false,
+            annotation,
+        });
+    }
 }
 
 /// 参照名を自然順（Natural Sort）＋大文字・小文字非区別の昇順（同値時は元の文字列順）で比較します。
@@ -2817,16 +2969,45 @@ fn format_git_failure_message(
     crate::git_runner::format_git_output_error(stderr, stdout, exit_code, cmd_str)
 }
 
+/// 大文字・小文字を区別しない部分一致検索（`needle_lower` は事前小文字化済み）。
+///
+/// 双方 ASCII の場合はヒープアロケーションなしで比較し、非 ASCII を含む場合のみ `to_lowercase()` へフォールバックします。
+#[inline]
+fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let h = haystack.as_bytes();
+        let n = needle_lower.as_bytes();
+        if n.len() > h.len() {
+            return false;
+        }
+        return h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n));
+    }
+    haystack.to_lowercase().contains(needle_lower)
+}
+
 /// 指定文字数を超える文字列を中央省略（`head...tail`）形式に整形します。
 fn middle_ellipsis(s: &str, max_chars: usize) -> Cow<'_, str> {
-    if max_chars < 5 || s.chars().count() <= max_chars {
+    // UTF-8 の文字数は常にバイト長以下であるため、s.len() <= max_chars なら全文字走査不要
+    if max_chars < 5 || s.len() <= max_chars {
         return Cow::Borrowed(s);
     }
-    let chars: Vec<char> = s.chars().collect();
+    let char_count = s.chars().count();
+    if char_count <= max_chars {
+        return Cow::Borrowed(s);
+    }
     let keep = (max_chars - 3) / 2;
-    let head: String = chars[..keep].iter().collect();
-    let tail: String = chars[chars.len() - keep..].iter().collect();
-    Cow::Owned(format!("{head}...{tail}"))
+    let head_end = s
+        .char_indices()
+        .nth(keep)
+        .map_or(s.len(), |(idx, _)| idx);
+    let tail_start = s
+        .char_indices()
+        .nth(char_count - keep)
+        .map_or(s.len(), |(idx, _)| idx);
+    Cow::Owned(format!("{}...{}", &s[..head_end], &s[tail_start..]))
 }
 
 #[cfg(test)]
@@ -2836,6 +3017,7 @@ mod tests {
     fn make_test_view() -> BranchTagView {
         BranchTagView {
             working_dir: PathBuf::from("."),
+            working_dir_display: ".".to_string(),
             lang: Lang::En,
             window_size: Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             search_query: String::new(),
@@ -3082,23 +3264,75 @@ mod tests {
     #[test]
     fn test_tooltip_state_lifecycle() {
         let mut view = make_test_view();
-        let _ = view.update(Message::ShowTooltip("origin/main".to_string()));
+        let mut local_item = make_dummy_item("main");
+        local_item.upstream = Some("origin/main".to_string());
+        view.snapshot.local.push(local_item);
+
+        let mut tag_item = make_dummy_item("v1.0.0");
+        tag_item.annotation = Some("tag note".to_string());
+        view.snapshot.tags.push(tag_item);
+
+        let _ = view.update(Message::ShowTooltip(RefSection::Local, 0));
         assert_eq!(view.hovered_tooltip.as_deref(), Some("origin/main"));
 
         let _ = view.update(Message::HideTooltip);
         assert!(view.hovered_tooltip.is_none());
 
-        let _ = view.update(Message::ShowTooltip("tag note".to_string()));
+        let _ = view.update(Message::ShowTooltip(RefSection::Tag, 0));
+        assert_eq!(view.hovered_tooltip.as_deref(), Some("tag note"));
         let _ = view.update(Message::SwitchTab(ActiveTab::Tags));
         assert!(view.hovered_tooltip.is_none());
 
-        let _ = view.update(Message::ShowTooltip("tag note".to_string()));
+        let _ = view.update(Message::ShowTooltip(RefSection::Tag, 0));
         let _ = view.update(Message::SearchChanged("v1".to_string()));
         assert!(view.hovered_tooltip.is_none());
 
-        let _ = view.update(Message::ShowTooltip("tag note".to_string()));
-        let _ = view.update(Message::RowRightClicked(RefSection::Tag, "v1.0.0".to_string()));
+        let _ = view.update(Message::ShowTooltip(RefSection::Tag, 0));
+        let _ = view.update(Message::RowRightClicked(RefSection::Tag, 0));
         assert!(view.hovered_tooltip.is_none());
+        assert_eq!(
+            view.selected_ref,
+            Some((RefSection::Tag, "v1.0.0".to_string()))
+        );
+        assert_eq!(
+            view.context_menu.as_ref().map(|m| m.item_name.as_str()),
+            Some("v1.0.0")
+        );
+    }
+
+    #[test]
+    fn test_icon_str_constants_match_icons_mod() {
+        assert_eq!(ICON_GIT_BRANCH.chars().next(), Some(icons::GIT_BRANCH));
+        assert_eq!(ICON_CLOUD_DOWNLOAD.chars().next(), Some(icons::CLOUD_DOWNLOAD));
+        assert_eq!(ICON_REFRESH.chars().next(), Some(icons::REFRESH));
+        assert_eq!(ICON_WARNING.chars().next(), Some(icons::WARNING));
+        assert_eq!(ICON_TAG.chars().next(), Some(icons::TAG));
+        assert_eq!(ICON_CHECK.chars().next(), Some(icons::CHECK));
+        assert_eq!(ICON_GLOBE.chars().next(), Some(icons::GLOBE));
+        assert_eq!(ICON_INFO.chars().next(), Some(icons::INFO));
+        assert_eq!(ICON_CARET_DOWN.chars().next(), Some(icons::CARET_DOWN));
+        assert_eq!(ICON_CARET_RIGHT.chars().next(), Some(icons::CARET_RIGHT));
+    }
+
+    #[test]
+    fn test_contains_ignore_case() {
+        assert!(contains_ignore_case("Feature/Login-UI", ""));
+        assert!(contains_ignore_case("Feature/Login-UI", "login"));
+        assert!(contains_ignore_case("Feature/Login-UI", "feature/login-ui"));
+        assert!(!contains_ignore_case("main", "feature"));
+        assert!(!contains_ignore_case("a", "ab"));
+        // 非 ASCII フォールバック
+        assert!(contains_ignore_case("リリース-Alpha", "リリース-alpha"));
+    }
+
+    #[test]
+    fn test_middle_ellipsis() {
+        assert_eq!(middle_ellipsis("main", 10), Cow::Borrowed("main"));
+        assert_eq!(middle_ellipsis("feature/abc", 4), Cow::Borrowed("feature/abc"));
+        // マルチバイト文字でも文字数ベースで高速パス・省略が動作すること
+        assert_eq!(middle_ellipsis("日本語ブランチ", 7), Cow::Borrowed("日本語ブランチ"));
+        assert_eq!(middle_ellipsis("abcdefghijklmnop", 11), Cow::Owned::<str>("abcd...mnop".to_string()));
+        assert_eq!(middle_ellipsis("日本語ブランチテスト長い名前", 9), Cow::Owned::<str>("日本語...い名前".to_string()));
     }
 
     #[test]
