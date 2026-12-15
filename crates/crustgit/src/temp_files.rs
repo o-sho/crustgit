@@ -18,11 +18,6 @@ pub fn merge_tmp_dir() -> PathBuf {
     std::env::temp_dir().join("crustgit").join("merge_tmp")
 }
 
-/// Logs Export 用のルートディレクトリ (`%TEMP%\crustgit_export`) を返します。
-pub fn export_root_dir() -> PathBuf {
-    std::env::temp_dir().join("crustgit_export")
-}
-
 /// Reword（コミットメッセージ編集）用の一時ファイルパスを返します。
 pub fn edit_msg_temp_path(pid: u32, seq: usize) -> PathBuf {
     std::env::temp_dir()

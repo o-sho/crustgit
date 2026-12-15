@@ -293,7 +293,7 @@ enum ViewState<T> {
   - `Edit Message`: 表示対象 `Target` が `HEAD` または現在のブランチであること（カレント外ブランチ閲覧時は非活性）かつ `HEAD` の祖先・非マージのみ有効。空欄時は `[Save]` 非活性、別 Author 時はアンバー注意バッジ表示。一時ファイルへ書き出し、`HEAD` は `git commit --amend --only -F <tmp_msg>`、過去コミットは未コミット変更なし・範囲内マージなしを検証後、`CRUSTGIT_EDIT_MSG_FILE=<tmp_msg>` ＋ `git rebase -i <hash>^`（初回は `--root`）＋自動 `reword` を実行（途中失敗で `rebase-merge/` 残留時は自動 `git rebase --abort`）。
   - `Create new branch...`: 単一選択・特殊状態外のみ有効（`Detached HEAD` 時も可）。共通の `Create New Branch` ダイアログを起動し、「作成後に切り替える」ON 時は `git switch -c <branch> <hash>` を実行して `Target` を新ブランチへ切り替えてリフレッシュ（未コミット変更による上書きエラー時は `SwitchOverwriteLocalChanges` 案内を付加）、OFF 時は `git branch <branch> <hash>` を実行してリフレッシュ。
   - `Delete Tag`: 1 件は確認ダイアログ、複数件は画面内モーダルオーバーレイ（`stack!`）で選択削除。
-  - `Export` / `Restore to this commit` / `Diff`: 複数コミット選択時は `newest` を対象（`D` は Export・Restore 非活性）。`Export` は `git show <hash>:<rel_path>` で `%TEMP%\crustgit_export\<short_hash>\` 配下へ非同期でエクスポートし（相対パスに `..` や絶対パス要素が含まれる場合はパストラバーサル防止のため拒否）、完了後にエクスポート先フォルダを OS 標準ファイラで開く（単一選択時は直下にファイル名のみ、複数選択時は相対ディレクトリ構造を保持して保存して同名ファイル上書きを防止。`Export` 先のファイルは自動削除されないため不要時は `Settings` 画面から手動削除可能）、`Restore to this commit`（`git checkout <hash> -- <file>`）完了後は `Changes` 画面を別プロセス起動、`Diff` は `<oldest>^` vs `<newest>`（「マージ時の手動修正のみ表示」ON 時はマージ元先端 `<hash>^2` vs マージ結果 `<hash>`、Submodule は `--internal-submodule-diff`）。
+  - `Export` / `Restore to this commit` / `Diff`: 複数コミット選択時は `newest` を対象（`D` は Export・Restore 非活性）。`Export` は OS ネイティブのフォルダ選択ダイアログで保存先フォルダを選択し（キャンセル時は中断）、`git show <hash>:<rel_path>` で `working_dir` からの相対ディレクトリ構造を維持したまま非同期でエクスポートする（単一選択時もフォルダ構造を保持。相対パスに `..` や絶対パス要素が含まれる場合はパストラバーサル防止のため拒否。Windows 環境では `\\?\` 拡張長パスによる `MAX_PATH` 回避および `MAX_PATH`/予約デバイス名/禁止文字/大文字・小文字衝突/ロック・権限エラー等の詳細ハンドリングを実施）。完了後にエクスポート先フォルダを OS 標準ファイラで開く。`Restore to this commit`（`git checkout <hash> -- <file>`）完了後は `Changes` 画面を別プロセス起動、`Diff` は `<oldest>^` vs `<newest>`（「マージ時の手動修正のみ表示」ON 時はマージ元先端 `<hash>^2` vs マージ結果 `<hash>`、Submodule は `--internal-submodule-diff`）。
 
 ---
 
@@ -358,7 +358,7 @@ enum ViewState<T> {
 - **一時ファイルの生成・寿命管理・クリーンアップ (`temp_files.rs`)**:
   - **外部 Diff / Merge 用一時ファイル**: コミット間・Staged・Stash の Diff 時は `%TEMP%\crustgit\diff_tmp\`、3-way 外部 Merge 時は `%TEMP%\crustgit\merge_tmp\` へ一時ファイルを書き出して渡す（初回・新規・削除時は 0 バイト空ファイル、ファイル名は制御文字・パス区切りを無害化し、作業ツリー結合時は `..` や絶対パスを拒否）。WinMerge タブ結合等の即終了対策として終了待ち削除は行わず、次回起動時に 24 時間以上経過したファイルをベストエフォートで削除する。
   - **Reword / Sparse Checkout 用一時ファイル**: `Edit Message` 実行時は `%TEMP%\crustgit\edit_msg_<pid>_<seq>.txt`（完了・エラー時に即削除、強制終了時のみ残存し得る）、`Sparse Checkout` 実行時は `%TEMP%\crustgit_sparse_paths_<pid>.txt`（完了時に即削除）を使用する。
-  - **Export 先・手動削除導線**: `Logs` の `Export` 先（`%TEMP%\crustgit_export\<short_hash>\`）を含め、これらの一時ファイルは `%TEMP%` 配下に平文で残存し得るため、機密ファイル等を扱った後に即座に削除できるよう **`Settings` 画面に `[一時ファイルを削除]` (`Clear Temp Files`) ボタン** を配置する（運用ログ `%TEMP%\crustgit\crustgit.log` は保護し削除対象外とする）。
+  - **手動削除導線**: これらの一時ファイル（および旧バージョンの `crustgit_export` 残留ファイル）は `%TEMP%` 配下に平文で残存し得るため、機密ファイル等を扱った後に即座に削除できるよう **`Settings` 画面に `[一時ファイルを削除]` (`Clear Temp Files`) ボタン** を配置する（運用ログ `%TEMP%\crustgit\crustgit.log` は保護し削除対象外とする）。
 - **About 画面**: アプリ名・バージョン・ライセンス、`git --version` 結果、使用中ログフォルダを開く `[Open Log Folder]` を配置する。
 - **共通サブダイアログ**:
   - 対象: `Create Tag`, `Create New Branch`, `Create Stash`, `Stash Manager`, `Rename`, `Delete` 確認（`-D` 再確認・Submodule Revert 確認含む）, `Delete Tag` 複数選択, `Cherry-pick` 確認, `Edit Message`, エラー表示（`stderr`＋コピー）。

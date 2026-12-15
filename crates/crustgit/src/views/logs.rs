@@ -289,8 +289,14 @@ pub enum Message {
     OpenActionDeleteTag,
     /// 選択ファイルの復元アクションモーダルを開く。
     OpenActionRestoreFiles,
-    /// 選択ファイルを一時ディレクトリへエクスポートして OS で開く。
+    /// 選択ファイルをユーザが指定したフォルダへエクスポートする。
     ExportSelectedFiles,
+    /// エクスポート先フォルダ選択ダイアログの結果通知。
+    ExportFolderPicked {
+        full_hash: String,
+        paths: Vec<String>,
+        dest_dir: Option<PathBuf>,
+    },
     /// 非同期エクスポート処理の完了通知。
     ExportFinished(Result<ExportSummary, String>),
     /// 選択ファイルの親ディレクトリを OS のファイラで開く。
@@ -1581,21 +1587,33 @@ impl LogsViewApp {
                         .map(|f| f.path.clone())
                         .collect();
                     if !paths.is_empty() {
-                        let wd = self.working_dir.clone();
+                        let initial_dir = crate::git_runner::strip_unc_prefix(&self.working_dir);
+                        let title = tr(self.lang, TextKey::ExportSelectFolderTitle).to_string();
                         let full_hash = newest.full_hash.clone();
-                        let safe_short_hash = crate::temp_files::sanitize_temp_file_name(
-                            &newest.short_hash,
-                            "export",
-                        );
-                        let dest_dir = crate::temp_files::export_root_dir().join(safe_short_hash);
                         return Task::perform(
-                            async move {
-                                export_commit_files_sync(&wd, &full_hash, &dest_dir, &paths)
+                            async move { pick_export_folder(&initial_dir, &title) },
+                            move |dest_dir| Message::ExportFolderPicked {
+                                full_hash: full_hash.clone(),
+                                paths: paths.clone(),
+                                dest_dir,
                             },
-                            Message::ExportFinished,
                         );
                     }
                 }
+            }
+            Message::ExportFolderPicked {
+                full_hash,
+                paths,
+                dest_dir,
+            } => {
+                let Some(dest_dir) = dest_dir else {
+                    return Task::none();
+                };
+                let wd = self.working_dir.clone();
+                return Task::perform(
+                    async move { export_commit_files_sync(&wd, &full_hash, &dest_dir, &paths) },
+                    Message::ExportFinished,
+                );
             }
             Message::ExportFinished(result) => match result {
                 Ok(summary) => {
@@ -3268,25 +3286,198 @@ fn resolve_log_diff_revisions(
     })
 }
 
+/// OS ネイティブのフォルダ選択ダイアログを開き、ユーザが選択したフォルダを返します。
+fn pick_export_folder(initial_dir: &std::path::Path, title: &str) -> Option<PathBuf> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut dialog = rfd::FileDialog::new().set_title(title);
+        if initial_dir.exists() {
+            dialog = dialog.set_directory(initial_dir);
+        }
+        dialog.pick_folder()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let initial_str = initial_dir.to_string_lossy();
+        let zenity_arg = format!("{}/", initial_str.trim_end_matches('/'));
+        if let Ok(out) = std::process::Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--directory",
+                "--title",
+                title,
+                "--filename",
+                &zenity_arg,
+            ])
+            .output()
+        {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !s.is_empty() {
+                    return Some(PathBuf::from(s));
+                }
+            }
+            return None;
+        }
+        if let Ok(out) = std::process::Command::new("kdialog")
+            .args(["--getexistingdirectory", &initial_str, "--title", title])
+            .output()
+        {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !s.is_empty() {
+                    return Some(PathBuf::from(s));
+                }
+            }
+            return None;
+        }
+        crate::logger::log_line(
+            "ERROR",
+            "Failed to open folder picker: neither zenity nor kdialog is available",
+        );
+        None
+    }
+}
+
 /// Export 時の保存先ファイルパスを決定します。
 ///
 /// 相対パスに `..` や絶対パス要素が含まれる場合はパストラバーサル防止のためエラーを返します。
-/// 単一ファイル選択時は `dest_dir` 直下にファイル名のみ保存し、
-/// 複数ファイル選択時は相対ディレクトリ階層を保持して保存します（`docs/architecture.md` 3.2節準拠）。
+/// 単一・複数選択にかかわらず、常に `working_dir` からの相対ディレクトリ構造を保持して保存します。
 fn resolve_export_target_path(
     dest_dir: &std::path::Path,
     rel_path: &str,
-    is_single: bool,
 ) -> Result<PathBuf, String> {
     let safe_rel = crate::temp_files::validate_safe_rel_path(rel_path)?;
-    if is_single {
-        let file_name = safe_rel
-            .file_name()
-            .ok_or_else(|| format!("Missing file name in relative path: {rel_path}"))?;
-        Ok(dest_dir.join(file_name))
-    } else {
-        Ok(dest_dir.join(safe_rel))
+    Ok(dest_dir.join(safe_rel))
+}
+
+/// Windows ファイルシステムにおける予約デバイス名・禁止文字・末尾空白/ドット・セグメント長を検証します。
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn validate_windows_rel_path(rel_path: &std::path::Path) -> Result<(), String> {
+    const RESERVED_NAMES: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    for comp in rel_path.components() {
+        let std::path::Component::Normal(os_seg) = comp else {
+            return Err(format!(
+                "Invalid path component for Windows: {}",
+                rel_path.display()
+            ));
+        };
+        let seg = os_seg.to_string_lossy();
+        if seg.encode_utf16().count() > 255 {
+            return Err(format!(
+                "Path segment exceeds Windows 255-character limit: {seg}"
+            ));
+        }
+        if seg.ends_with(' ') || seg.ends_with('.') {
+            return Err(format!(
+                "Path segment ends with trailing space or dot (invalid on Windows): '{seg}'"
+            ));
+        }
+        if seg
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
+        {
+            return Err(format!(
+                "Path segment contains characters forbidden on Windows: '{seg}'"
+            ));
+        }
+        let stem = seg.split('.').next().unwrap_or("");
+        if RESERVED_NAMES
+            .iter()
+            .any(|r| stem.eq_ignore_ascii_case(r))
+        {
+            return Err(format!(
+                "Path segment uses a Windows reserved device name: '{seg}'"
+            ));
+        }
     }
+    Ok(())
+}
+
+/// 絶対パス文字列（`/` または `\` 区切り）を Windows 拡張長パス（`\\?\...` / `\\?\UNC\...`）形式へ変換します。
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn format_windows_long_path_str(abs_path: &str) -> String {
+    let normalized = abs_path.replace('/', "\\");
+    if normalized.starts_with(r"\\?\") {
+        return normalized;
+    }
+    if let Some(unc_tail) = normalized.strip_prefix(r"\\") {
+        format!(r"\\?\UNC\{unc_tail}")
+    } else {
+        format!(r"\\?\{normalized}")
+    }
+}
+
+/// Windows 上で `MAX_PATH` (260文字) 制限を回避するため、必要に応じて絶対化・`\\?\` プレフィックス付与を行います。
+#[cfg(target_os = "windows")]
+fn to_windows_fs_path(path: &std::path::Path) -> PathBuf {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    let clean = crate::git_runner::strip_unc_prefix(&abs);
+    PathBuf::from(format_windows_long_path_str(&clean.to_string_lossy()))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn to_windows_fs_path(path: &std::path::Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+/// Export 時の I/O エラー（`MAX_PATH`・共有違反・アクセス拒否・容量不足など）を判別して詳細メッセージを整形します。
+fn format_export_io_error_detail(
+    display_path: &std::path::Path,
+    action: &str,
+    raw_os_error: Option<i32>,
+    kind: std::io::ErrorKind,
+    err_display: &str,
+) -> String {
+    let path_str = display_path.display().to_string();
+    let path_char_len = path_str.encode_utf16().count();
+    match raw_os_error {
+        Some(206) => format!(
+            "Path exceeds Windows MAX_PATH (260 chars) or filename length limit (255 chars) while attempting to {action} {path_str}: {err_display}"
+        ),
+        Some(3) | Some(123) if path_char_len >= 248 => format!(
+            "Path may exceed Windows MAX_PATH (260 chars) limit (length={path_char_len}) while attempting to {action} {path_str}; try choosing a shallower destination folder: {err_display}"
+        ),
+        Some(32) | Some(33) => format!(
+            "File is in use or locked by another process ({path_str}): {err_display}"
+        ),
+        Some(112) | Some(39) => format!(
+            "Insufficient disk space at {path_str}: {err_display}"
+        ),
+        Some(19) => format!(
+            "Destination drive is write-protected ({path_str}): {err_display}"
+        ),
+        Some(5) => format!(
+            "Access denied (check folder permissions or read-only attribute) for {path_str}: {err_display}"
+        ),
+        _ if kind == std::io::ErrorKind::PermissionDenied => format!(
+            "Access denied (check folder permissions or read-only attribute) for {path_str}: {err_display}"
+        ),
+        _ => format!("Failed to {action} {path_str}: {err_display}"),
+    }
+}
+
+fn format_export_io_error(
+    display_path: &std::path::Path,
+    action: &str,
+    err: &std::io::Error,
+) -> String {
+    format_export_io_error_detail(
+        display_path,
+        action,
+        err.raw_os_error(),
+        err.kind(),
+        &err.to_string(),
+    )
 }
 
 /// 指定コミットから選択ファイルをエクスポート先ディレクトリへ書き出します（バックグラウンド実行用）。
@@ -3296,10 +3487,10 @@ fn export_commit_files_sync(
     dest_dir: &std::path::Path,
     paths: &[String],
 ) -> Result<ExportSummary, String> {
-    let is_single = paths.len() == 1;
     let mut exported_count = 0usize;
     let mut failed_count = 0usize;
     let mut first_error: Option<String> = None;
+    let mut seen_paths_ci: HashSet<String> = HashSet::new();
 
     let mut record_error = |rel: &str, err: String| {
         failed_count += 1;
@@ -3308,7 +3499,41 @@ fn export_commit_files_sync(
         }
     };
 
+    let clean_dest_dir = crate::git_runner::strip_unc_prefix(dest_dir);
+
     for rel in paths {
+        let target_path = match resolve_export_target_path(&clean_dest_dir, rel) {
+            Ok(p) => p,
+            Err(e) => {
+                record_error(rel, e);
+                continue;
+            }
+        };
+
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(safe_rel) = crate::temp_files::validate_safe_rel_path(rel) {
+                if let Err(e) = validate_windows_rel_path(&safe_rel) {
+                    record_error(rel, e);
+                    continue;
+                }
+            }
+            let normalized_ci = rel.replace('\\', "/").to_lowercase();
+            if !seen_paths_ci.insert(normalized_ci) {
+                record_error(
+                    rel,
+                    format!(
+                        "Case-insensitive path collision on Windows (would overwrite earlier exported file): {rel}"
+                    ),
+                );
+                continue;
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = &mut seen_paths_ci;
+        }
+
         let out = match crate::git_runner::new_git_command(working_dir, false)
             .args(["show", &format!("{full_hash}:{rel}")])
             .output()
@@ -3326,28 +3551,17 @@ fn export_commit_files_sync(
             continue;
         }
 
-        let target_path = match resolve_export_target_path(dest_dir, rel, is_single) {
-            Ok(p) => p,
-            Err(e) => {
-                record_error(rel, e);
-                continue;
-            }
-        };
+        let fs_target_path = to_windows_fs_path(&target_path);
         if let Some(parent) = target_path.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                record_error(
-                    rel,
-                    format!("Failed to create directory {}: {e}", parent.display()),
-                );
+            let fs_parent = fs_target_path.parent().unwrap_or(parent);
+            if let Err(e) = std::fs::create_dir_all(fs_parent) {
+                record_error(rel, format_export_io_error(parent, "create directory", &e));
                 continue;
             }
         }
 
-        if let Err(e) = std::fs::write(&target_path, &out.stdout) {
-            record_error(
-                rel,
-                format!("Failed to write {}: {e}", target_path.display()),
-            );
+        if let Err(e) = std::fs::write(&fs_target_path, &out.stdout) {
+            record_error(rel, format_export_io_error(&target_path, "write", &e));
             continue;
         }
 
@@ -3363,7 +3577,7 @@ fn export_commit_files_sync(
     }
 
     Ok(ExportSummary {
-        dest_dir: dest_dir.to_path_buf(),
+        dest_dir: clean_dest_dir,
         exported_count,
         failed_count,
         first_error,
@@ -3559,20 +3773,106 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn test_resolve_export_target_path_single_and_multiple() {
-        let dest = Path::new("/tmp/export/abc1234");
+    fn test_resolve_export_target_path_preserves_structure() {
+        let dest = Path::new("/tmp/export/selected");
         assert_eq!(
-            resolve_export_target_path(dest, "src/views/logs.rs", true).unwrap(),
-            dest.join("logs.rs")
-        );
-        assert_eq!(
-            resolve_export_target_path(dest, "src/views/logs.rs", false).unwrap(),
+            resolve_export_target_path(dest, "src/views/logs.rs").unwrap(),
             dest.join("src/views/logs.rs")
         );
-        assert!(resolve_export_target_path(dest, "../secret.txt", true).is_err());
-        assert!(resolve_export_target_path(dest, "src/../../secret.txt", false).is_err());
-        assert!(resolve_export_target_path(dest, "/etc/passwd", false).is_err());
-        assert!(resolve_export_target_path(dest, "C:\\Windows\\win.ini", false).is_err());
+        assert_eq!(
+            resolve_export_target_path(dest, "README.md").unwrap(),
+            dest.join("README.md")
+        );
+        assert!(resolve_export_target_path(dest, "../secret.txt").is_err());
+        assert!(resolve_export_target_path(dest, "src/../../secret.txt").is_err());
+        assert!(resolve_export_target_path(dest, "/etc/passwd").is_err());
+        assert!(resolve_export_target_path(dest, "C:\\Windows\\win.ini").is_err());
+    }
+
+    #[test]
+    fn test_validate_windows_rel_path() {
+        assert!(validate_windows_rel_path(Path::new("src/views/logs.rs")).is_ok());
+        assert!(validate_windows_rel_path(Path::new("CON.txt")).is_err());
+        assert!(validate_windows_rel_path(Path::new("dir/nul")).is_err());
+        assert!(validate_windows_rel_path(Path::new("dir/LPT1.log")).is_err());
+        assert!(validate_windows_rel_path(Path::new("dir/file?.txt")).is_err());
+        assert!(validate_windows_rel_path(Path::new("dir/file:1.txt")).is_err());
+        assert!(validate_windows_rel_path(Path::new("dir/trailing.")).is_err());
+        assert!(validate_windows_rel_path(Path::new("dir/trailing ")).is_err());
+        let long_seg = "a".repeat(256);
+        assert!(validate_windows_rel_path(Path::new(&long_seg)).is_err());
+    }
+
+    #[test]
+    fn test_format_windows_long_path_str() {
+        assert_eq!(
+            format_windows_long_path_str(r"C:\Users\sho\export\a.txt"),
+            r"\\?\C:\Users\sho\export\a.txt"
+        );
+        assert_eq!(
+            format_windows_long_path_str("C:/Users/sho/export/a.txt"),
+            r"\\?\C:\Users\sho\export\a.txt"
+        );
+        assert_eq!(
+            format_windows_long_path_str(r"\\server\share\export\a.txt"),
+            r"\\?\UNC\server\share\export\a.txt"
+        );
+        assert_eq!(
+            format_windows_long_path_str(r"\\?\C:\already\prefixed.txt"),
+            r"\\?\C:\already\prefixed.txt"
+        );
+    }
+
+    #[test]
+    fn test_format_export_io_error_detail() {
+        let short_path = Path::new(r"C:\out\a.txt");
+        let long_str = format!(r"C:\{}", "a/".repeat(130));
+        let long_path = Path::new(&long_str);
+
+        let err_206 = format_export_io_error_detail(
+            short_path,
+            "write",
+            Some(206),
+            std::io::ErrorKind::Other,
+            "filename too long",
+        );
+        assert!(err_206.contains("MAX_PATH"));
+
+        let err_3_long = format_export_io_error_detail(
+            long_path,
+            "create directory",
+            Some(3),
+            std::io::ErrorKind::NotFound,
+            "path not found",
+        );
+        assert!(err_3_long.contains("MAX_PATH"));
+
+        let err_32 = format_export_io_error_detail(
+            short_path,
+            "write",
+            Some(32),
+            std::io::ErrorKind::Other,
+            "sharing violation",
+        );
+        assert!(err_32.contains("locked"));
+
+        let err_112 = format_export_io_error_detail(
+            short_path,
+            "write",
+            Some(112),
+            std::io::ErrorKind::Other,
+            "disk full",
+        );
+        assert!(err_112.contains("disk space"));
+
+        let err_perm = format_export_io_error_detail(
+            short_path,
+            "write",
+            Some(5),
+            std::io::ErrorKind::PermissionDenied,
+            "access denied",
+        );
+        assert!(err_perm.contains("Access denied"));
     }
 
     #[test]
@@ -3612,7 +3912,7 @@ mod tests {
         run_git(&["commit", "-m", "initial"]);
         let head = run_git(&["rev-parse", "HEAD"]);
 
-        // 1. 単一ファイル選択: dest_dir 直下にファイル名のみ保存されること
+        // 1. 単一ファイル選択: working_dir からの相対ディレクトリ階層を保持して保存されること
         let dest_single = root.join("out_single");
         let summary = export_commit_files_sync(
             &repo_dir,
@@ -3625,10 +3925,10 @@ mod tests {
         assert_eq!(summary.failed_count, 0);
         assert_eq!(summary.first_error, None);
         assert_eq!(
-            std::fs::read_to_string(dest_single.join("hello.txt")).unwrap(),
+            std::fs::read_to_string(dest_single.join("sub/dir/hello.txt")).unwrap(),
             "hello world\n"
         );
-        assert!(!dest_single.join("sub/dir/hello.txt").exists());
+        assert!(!dest_single.join("hello.txt").exists());
 
         // 2. 複数ファイル選択: 相対ディレクトリ階層を保持して保存されること
         let dest_multi = root.join("out_multi");

@@ -327,7 +327,7 @@
 | 操作 | 単一 | 複数 | 制約・実行内容 |
 |---|---|---|---|
 | `Diff`（ダブルクリック可） | ON | OFF | 内蔵ビューア時はバイナリ不可（外部ツール時は起動可）。複数コミット選択時は `<oldest>^` vs `<newest>`（「マージ時の手動修正のみ表示」ON 時は内蔵ビューア・外部ツールともに `git show --remerge-diff` による自動マージ結果とマージ結果 `<hash>` の差分を表示）。Submodule は専用画面を起動。 |
-| `Export` | ON | ON | 削除ファイル `D`・Submodule は対象外（不可）。最新選択コミット（`<newest>`）時点のファイルを `%TEMP%\crustgit_export\<short_hash>\` 配下へ非同期でエクスポートし（`..` や絶対パス要素を含む相対パスはパストラバーサル防止のため拒否）、完了後にエクスポート先フォルダを OS 標準ファイラで開く（単一選択時は直下にファイル名のみ、複数選択時は相対ディレクトリ構造を保持して保存。自動削除はされないため不要時は `Settings` から手動削除可能）。 |
+| `Export` | ON | ON | 削除ファイル `D`・Submodule は対象外（不可）。OS ネイティブのフォルダ選択ダイアログでユーザが保存先フォルダを選択し（キャンセル時は中断）、最新選択コミット（`<newest>`）時点のファイルを `working_dir` からの相対ディレクトリ構造を維持して非同期でエクスポートする（`..` や絶対パス要素を含む相対パスはパストラバーサル防止のため拒否。Windows では `\\?\` 拡張長パス対応および `MAX_PATH`・予約デバイス名・禁止文字・大文字/小文字衝突・ロック/権限エラーの判別を実施）。完了後にエクスポート先フォルダを OS 標準ファイラで開く。 |
 | `Restore` | ON | ON | 削除ファイル `D`・Submodule・特殊状態時は対象外（不可）。`git checkout <newest> -- <file>` を実行し、完了後に `Changes` 画面を起動。 |
 | `Copy Relative Path` / `Copy Full Path` | ON | ON | クリップボードへコピー。 |
 | `Log` | ON | OFF | 対象ファイル単体の履歴へ絞り込み。 |
@@ -404,7 +404,7 @@
     - `( ) VS Code`（`Code.exe` を自動検出しパス表示。未検出時は選択不可）
     - `( ) WinMerge`（`WinMergeU.exe` を自動検出しパス表示。未検出時は選択不可）
   - 外部ツール選択時は最適な CLI 引数を自動付与して直接起動する（コミット間・Staged・Stash の Diff は `%TEMP%\crustgit\diff_tmp\`、3-way Merge は `%TEMP%\crustgit\merge_tmp\` へ一時ファイルを書き出して渡す。Submodule は常に専用画面）。
-  - `Temporary Files`: `[一時ファイルを削除]` (`[Clear Temp Files]`) ボタンを配置し、外部 Diff/Merge 用（`diff_tmp` / `merge_tmp`）、`Export` 先（`crustgit_export`）、強制終了等で残留した Reword / Sparse Checkout 用一時ファイルを即座に削除できる（運用ログ `crustgit.log` は保持）。
+  - `Temporary Files`: `[一時ファイルを削除]` (`[Clear Temp Files]`) ボタンを配置し、外部 Diff/Merge 用（`diff_tmp` / `merge_tmp`）、強制終了等で残留した Reword / Sparse Checkout 用一時ファイル、および旧バージョンの `crustgit_export` 残留ファイルを即座に削除できる（運用ログ `crustgit.log` は保持）。
 - **About 画面**: アプリ名・バージョン・ライセンス表記、`git --version` 結果、使用中のログフォルダをエクスプローラーで開く `[Open Log Folder]` ボタンを配置する。
 
 ### 4.7. 内蔵簡易 Diff ビュー / 簡易 Merge ビュー / Submodule Diff 専用画面 (専用 UI)

@@ -186,6 +186,7 @@ pub enum TextKey {
     ConfirmRevertBranch,
     ConfirmRevertMergeCommit,
     ConfirmRestoreFiles,
+    ExportSelectFolderTitle,
     MergeResolutionOnly,
     NoMergeResolutionChanges,
     IncludeDiffFromPrevCommit,
@@ -341,10 +342,10 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::Ja, TextKey::SettingsClearTempFilesButton) => "一時ファイルを削除",
         (Lang::En, TextKey::SettingsClearTempFilesButton) => "Clear Temp Files",
         (Lang::Ja, TextKey::SettingsClearTempFilesNote) => {
-            "外部 Diff / Merge や Export で %TEMP% に作成された一時ファイルを削除します（ログは保持）。"
+            "外部 Diff / Merge 等で %TEMP% に作成された一時ファイルを削除します（ログは保持）。"
         }
         (Lang::En, TextKey::SettingsClearTempFilesNote) => {
-            "Deletes temporary files in %TEMP% created by external Diff/Merge and Export (logs are kept)."
+            "Deletes temporary files in %TEMP% created by external Diff/Merge, etc. (logs are kept)."
         }
         (Lang::Ja, TextKey::SettingsTempFilesNone) => "削除対象の一時ファイルはありません。",
         (Lang::En, TextKey::SettingsTempFilesNone) => "No temporary files to delete.",
@@ -936,6 +937,8 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::ConfirmRestoreFiles) => {
             "Restore {n} file(s) to commit {hash}?"
         }
+        (Lang::Ja, TextKey::ExportSelectFolderTitle) => "エクスポート先フォルダを選択",
+        (Lang::En, TextKey::ExportSelectFolderTitle) => "Select Export Destination Folder",
         // Submodule Diff
         (Lang::Ja, TextKey::SubmoduleChangesButton) => "Submodule 変更",
         (Lang::En, TextKey::SubmoduleChangesButton) => "Submodule Changes",
