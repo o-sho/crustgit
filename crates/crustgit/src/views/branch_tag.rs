@@ -2632,11 +2632,56 @@ pub fn parse_for_each_ref(output: &str) -> BranchTagSnapshot {
     snap
 }
 
-/// 参照名を大文字・小文字非区別の昇順（同値時は元の文字列順）で比較します。
+/// 参照名を自然順（Natural Sort）＋大文字・小文字非区別の昇順（同値時は元の文字列順）で比較します。
+///
+/// - 連続する ASCII 数字列（`0`–`9`）は先頭ゼロを除いた桁数・辞書順で数値比較するため、
+///   `u64` / `u128` を超える長い数字列でもオーバーフローせず安全に比較できます。
+/// - 非数値文字は `to_ascii_lowercase()` で大文字・小文字を区別せず比較します。
 fn cmp_ref_name(a: &str, b: &str) -> std::cmp::Ordering {
-    a.to_ascii_lowercase()
-        .cmp(&b.to_ascii_lowercase())
-        .then_with(|| a.cmp(b))
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Token<'a> {
+        Num(&'a str),
+        Char(char),
+    }
+
+    fn next_token<'a>(s: &'a str) -> Option<(Token<'a>, &'a str)> {
+        let first = s.chars().next()?;
+        if first.is_ascii_digit() {
+            let num_end = s
+                .char_indices()
+                .find(|&(_, c)| !c.is_ascii_digit())
+                .map_or(s.len(), |(idx, _)| idx);
+            let digits = &s[..num_end];
+            let trimmed = digits.trim_start_matches('0');
+            Some((Token::Num(trimmed), &s[num_end..]))
+        } else {
+            let next_idx = first.len_utf8();
+            Some((Token::Char(first.to_ascii_lowercase()), &s[next_idx..]))
+        }
+    }
+
+    let mut rem_a = a;
+    let mut rem_b = b;
+    loop {
+        match (next_token(rem_a), next_token(rem_b)) {
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (Some((tok_a, rest_a)), Some((tok_b, rest_b))) => {
+                let ord = match (tok_a, tok_b) {
+                    (Token::Num(na), Token::Num(nb)) => na.len().cmp(&nb.len()).then_with(|| na.cmp(nb)),
+                    (Token::Char(ca), Token::Char(cb)) => ca.cmp(&cb),
+                    (Token::Num(_), Token::Char(cb)) => '0'.cmp(&cb),
+                    (Token::Char(ca), Token::Num(_)) => ca.cmp(&'0'),
+                };
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+                rem_a = rest_a;
+                rem_b = rest_b;
+            }
+        }
+    }
 }
 
 /// `snap.local` の先頭に配置するデフォルトブランチ名を判定します。
@@ -2688,7 +2733,7 @@ fn resolve_default_local_branch(snap: &BranchTagSnapshot) -> Option<String> {
     None
 }
 
-/// `BranchTagSnapshot` 内のローカル（デフォルトブランチ先頭＋名前順）・リモート（名前順）・タグ（名前順）をソートします。
+/// `BranchTagSnapshot` 内のローカル（デフォルトブランチ先頭＋自然順昇順）・リモート（自然順昇順）・タグ（自然順降順）をソートします。
 fn sort_snapshot_refs(snap: &mut BranchTagSnapshot) {
     let default_local = resolve_default_local_branch(snap);
     snap.local.sort_by(|a, b| {
@@ -2699,7 +2744,7 @@ fn sort_snapshot_refs(snap: &mut BranchTagSnapshot) {
             .then_with(|| cmp_ref_name(&a.name, &b.name))
     });
     snap.remote.sort_by(|a, b| cmp_ref_name(&a.name, &b.name));
-    snap.tags.sort_by(|a, b| cmp_ref_name(&a.name, &b.name));
+    snap.tags.sort_by(|a, b| cmp_ref_name(&b.name, &a.name));
 }
 
 /// 注釈付きタグのタガー名・日時・メッセージ本文をツールチップ表示用に整形します（最大12行）。
@@ -2921,15 +2966,16 @@ mod tests {
         );
         let snap = parse_for_each_ref(sample);
         assert_eq!(snap.tags.len(), 2);
-        assert_eq!(snap.tags[0].name, "light");
-        assert!(snap.tags[0].annotation.is_none());
-        assert_eq!(snap.tags[1].name, "v2.0.0");
-        assert_eq!(snap.tags[1].short_hash, "deadbee");
-        assert_eq!(snap.tags[1].date, "2026/12/01 10:00:00");
-        let ann = snap.tags[1].annotation.as_deref().unwrap();
+        // タグは自然順・降順でソートされる
+        assert_eq!(snap.tags[0].name, "v2.0.0");
+        assert_eq!(snap.tags[0].short_hash, "deadbee");
+        assert_eq!(snap.tags[0].date, "2026/12/01 10:00:00");
+        let ann = snap.tags[0].annotation.as_deref().unwrap();
         assert!(ann.contains("Tagger: Alice (2026/12/01 10:05:00)"));
         assert!(ann.contains("Release v2.0.0"));
         assert!(ann.contains("Second line"));
+        assert_eq!(snap.tags[1].name, "light");
+        assert!(snap.tags[1].annotation.is_none());
     }
 
     #[test]
@@ -2955,7 +3001,7 @@ mod tests {
         assert_eq!(remote_names, vec!["origin/Alpha", "origin/z-branch"]);
 
         let tag_names: Vec<&str> = snap.tags.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(tag_names, vec!["Release-1", "v2.0"]);
+        assert_eq!(tag_names, vec!["v2.0", "Release-1"]);
 
         // 2. リモート HEAD が無く init_default_branch がある場合はそちらが先頭
         let mut snap2 = parse_for_each_ref(concat!(
@@ -3066,5 +3112,97 @@ mod tests {
 
         view.window_size = Size::new(300.0, 420.0);
         assert_eq!(view.max_name_chars(), (160.0_f32 / 7.2) as usize);
+    }
+
+    #[test]
+    fn test_cmp_ref_name_natural_sort() {
+        use std::cmp::Ordering;
+
+        // セマンティックバージョン / 数値列の自然順比較
+        let mut versions = vec!["v1.10.0", "v2.0", "v1.2.0", "v1.2.10", "v1.2.2"];
+        versions.sort_by(|a, b| cmp_ref_name(a, b));
+        assert_eq!(
+            versions,
+            vec!["v1.2.0", "v1.2.2", "v1.2.10", "v1.10.0", "v2.0"]
+        );
+
+        // ハイフン区切りブランチ名
+        let mut features = vec!["feature-10", "feature-2", "feature-1", "feature-20"];
+        features.sort_by(|a, b| cmp_ref_name(a, b));
+        assert_eq!(
+            features,
+            vec!["feature-1", "feature-2", "feature-10", "feature-20"]
+        );
+
+        // 先頭ゼロの扱い（数値として同値、タイブレークで元の文字列順）
+        assert_eq!(cmp_ref_name("v01", "v1"), Ordering::Less);
+        assert_eq!(cmp_ref_name("v1", "v01"), Ordering::Greater);
+        assert_eq!(cmp_ref_name("v0", "v00"), Ordering::Less);
+        assert_eq!(cmp_ref_name("v01", "v2"), Ordering::Less);
+        assert_eq!(cmp_ref_name("v010", "v2"), Ordering::Greater);
+
+        // 大文字・小文字混在（非数値は大文字・小文字非区別、同値時は元の文字列順）
+        let mut mixed = vec!["release-10", "Release-2", "release-2", "RELEASE-1"];
+        mixed.sort_by(|a, b| cmp_ref_name(a, b));
+        assert_eq!(
+            mixed,
+            vec!["RELEASE-1", "Release-2", "release-2", "release-10"]
+        );
+
+        // u128 を超える巨大数字列でもパニックせず桁数・値で安全に比較
+        let huge_small = "rel-9999999999999999999999999999999999999999"; // 40桁
+        let huge_large = "rel-10000000000000000000000000000000000000000"; // 41桁
+        let huge_zero_padded = "rel-00009999999999999999999999999999999999999999";
+        assert_eq!(cmp_ref_name(huge_small, huge_large), Ordering::Less);
+        assert_eq!(cmp_ref_name(huge_zero_padded, huge_small), Ordering::Less);
+        assert_eq!(cmp_ref_name(huge_zero_padded, huge_large), Ordering::Less);
+
+        // 推移律の検証（全ペアで矛盾がないこと）
+        let samples = [
+            "v01", "v1", "v01a", "v1a", "v1b", "v2", "v10", "v-1", "va", "V1",
+        ];
+        for &x in &samples {
+            assert_eq!(cmp_ref_name(x, x), Ordering::Equal);
+            for &y in &samples {
+                assert_eq!(cmp_ref_name(x, y), cmp_ref_name(y, x).reverse());
+                for &z in &samples {
+                    if cmp_ref_name(x, y) == Ordering::Less && cmp_ref_name(y, z) == Ordering::Less
+                    {
+                        assert_eq!(cmp_ref_name(x, z), Ordering::Less, "{x} < {y} < {z}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_sort_snapshot_refs_natural_and_tag_descending() {
+        let mut snap = BranchTagSnapshot::default();
+        for name in ["feature-10", "feature-2", "main", "alpha"] {
+            snap.local.push(make_dummy_item(name));
+        }
+        for name in ["origin/release-10", "origin/release-2", "origin/main"] {
+            snap.remote.push(make_dummy_item(name));
+        }
+        for name in ["v1.2.0", "v1.10.0", "v2.0", "v0.9.0", "v1.2.1"] {
+            snap.tags.push(make_dummy_item(name));
+        }
+
+        sort_snapshot_refs(&mut snap);
+
+        let local_names: Vec<&str> = snap.local.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(local_names, vec!["main", "alpha", "feature-2", "feature-10"]);
+
+        let remote_names: Vec<&str> = snap.remote.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(
+            remote_names,
+            vec!["origin/main", "origin/release-2", "origin/release-10"]
+        );
+
+        let tag_names: Vec<&str> = snap.tags.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(
+            tag_names,
+            vec!["v2.0", "v1.10.0", "v1.2.1", "v1.2.0", "v0.9.0"]
+        );
     }
 }

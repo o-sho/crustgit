@@ -321,7 +321,7 @@ enum ViewState<T> {
 
 - **データ取得 (`git for-each-ref`)**:
   - フォーマット: `git for-each-ref --sort=refname --format="%(HEAD)%1f%(refname)%1f%(if)%(*objectname)%(then)%(*objectname:short)%(else)%(objectname:short)%(end)%1f%(if)%(*committerdate)%(then)%(*committerdate:format:%Y/%m/%d %H:%M:%S)%(else)%(committerdate:format:%Y/%m/%d %H:%M:%S)%(end)%1f%(upstream:short)%1f%(upstream:track)%1f%(symref)"`
-  - パース後にローカルブランチはデフォルトブランチ（`<remote>/HEAD` → `init.defaultBranch` → `main` → `master`）を先頭に固定し、それ以外およびリモートブランチ・タグは参照名昇順（大文字・小文字非区別）でソートする。
+  - パース後にローカルブランチはデフォルトブランチ（`<remote>/HEAD` → `init.defaultBranch` → `main` → `master`）を先頭に固定し、それ以外およびリモートブランチは自然順ソート（Natural Sort）・昇順（大文字・小文字非区別）、タグは自然順ソート・降順（大文字・小文字非区別）でソートする。
   - 注釈付きタグはデリファレンス先（`*`）の対象コミット短縮ハッシュと日時を取得する。
   - `%(symref)` 非空または末尾 `/HEAD` のリモート Ref は除外する。
   - `refs/heads/` / `refs/remotes/` / `refs/tags/` で 3 リストへ振り分け、`%(upstream:track)` から `ahead` / `behind` / `[gone]` を抽出する。
