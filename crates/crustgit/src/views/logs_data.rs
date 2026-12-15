@@ -20,7 +20,7 @@ pub enum SearchKind {
     Message,
     /// 作成者（`--author`）。
     Author,
-    /// コミットハッシュ（前方一致・部分一致）。
+    /// コミットハッシュ（前方一致）。
     Hash,
 }
 
@@ -440,6 +440,78 @@ pub fn fetch_first_parent_hashes(
         .unwrap_or_default()
 }
 
+/// 4文字以上の16進数ハッシュプレフィックスを `git rev-parse` でフルハッシュへ解決します。
+///
+/// 同名のブランチ／タグ名への誤解決を防ぐため、解決されたフルハッシュが
+/// `needle_lower` で前方一致する場合のみ `Some` を返します。
+fn resolve_commit_hash_prefix(working_dir: &Path, needle_lower: &str) -> Option<String> {
+    if needle_lower.len() < 4 || !needle_lower.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let spec = format!("{needle_lower}^{{commit}}");
+    new_git_command(working_dir, false)
+        .args(["rev-parse", "--verify", "--quiet", &spec])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|h| !h.is_empty() && h.to_ascii_lowercase().starts_with(needle_lower))
+}
+
+/// `commit_hash` が `branch_ref` の履歴（祖先）に含まれているかを判定します。
+fn is_commit_ancestor_of(working_dir: &Path, commit_hash: &str, branch_ref: &str) -> bool {
+    new_git_command(working_dir, false)
+        .args(["merge-base", "--is-ancestor", commit_hash, branch_ref])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// 特定コミット1件を日付・パスフィルタ付き（`--no-walk`）で取得します。
+fn fetch_single_commit_log_with_filters(
+    working_dir: &Path,
+    resolved_full_hash: &str,
+    since_date: Option<&str>,
+    until_date: Option<&str>,
+    show_out_of_scope: bool,
+    rel_anchor_path: Option<&str>,
+) -> Result<Vec<CommitEntry>, String> {
+    let mut cmd = new_git_command(working_dir, false);
+    cmd.args([
+        "log",
+        "-z",
+        "--no-walk",
+        "-n",
+        "1",
+        "--pretty=format:%H%x1f%P%x1f%D%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%ad",
+        "--date=format-local:%Y/%m/%d %H:%M:%S",
+    ]);
+
+    if let Some(since) = since_date.map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.arg(format!("--since={since} 00:00:00"));
+    }
+    if let Some(until) = until_date.map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.arg(format!("--until={until} 23:59:59"));
+    }
+
+    cmd.arg(resolved_full_hash);
+
+    if !show_out_of_scope
+        && let Some(rel) = rel_anchor_path.map(str::trim).filter(|s| !s.is_empty() && *s != ".")
+    {
+        cmd.arg("--");
+        cmd.arg(rel);
+    }
+
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Failed to run git log (hash lookup): {e}"))?;
+    if !out.status.success() {
+        return Err(format_git_command_error(&out, "git log"));
+    }
+    Ok(parse_commit_log_output(&out.stdout))
+}
+
 /// 指定したリポジトリのコミット履歴を取得します。
 #[allow(clippy::too_many_arguments)]
 pub fn fetch_commit_logs(
@@ -453,6 +525,44 @@ pub fn fetch_commit_logs(
     show_out_of_scope: bool,
     rel_anchor_path: Option<&str>,
 ) -> Result<Vec<CommitEntry>, String> {
+    let target = if target_ref.trim().is_empty() {
+        "HEAD"
+    } else {
+        target_ref.trim()
+    };
+    if let Err(e) = crate::git_runner::validate_revision_arg(target) {
+        return Err(e.to_string());
+    }
+    let upstream = resolve_upstream_branch(working_dir, target);
+
+    let trimmed_query = search_query.trim();
+    if search_kind == SearchKind::Hash && !trimmed_query.is_empty() {
+        let needle = trimmed_query.to_ascii_lowercase();
+        if !needle.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(Vec::new());
+        }
+        // 4文字以上の16進数ハッシュは git rev-parse で直接解決を試み、
+        // limit（1000件）より古い履歴にあるコミットも取得できるようにする
+        if let Some(resolved_hash) = resolve_commit_hash_prefix(working_dir, &needle) {
+            let reachable = is_commit_ancestor_of(working_dir, &resolved_hash, target)
+                || upstream
+                    .as_deref()
+                    .filter(|u| *u != target)
+                    .is_some_and(|u| is_commit_ancestor_of(working_dir, &resolved_hash, u));
+            if !reachable {
+                return Ok(Vec::new());
+            }
+            return fetch_single_commit_log_with_filters(
+                working_dir,
+                &resolved_hash,
+                since_date,
+                until_date,
+                show_out_of_scope,
+                rel_anchor_path,
+            );
+        }
+    }
+
     let mut cmd = new_git_command(working_dir, false);
     cmd.args([
         "log",
@@ -470,7 +580,6 @@ pub fn fetch_commit_logs(
         cmd.arg(format!("--until={until} 23:59:59"));
     }
 
-    let trimmed_query = search_query.trim();
     if !trimmed_query.is_empty() {
         match search_kind {
             SearchKind::Message => {
@@ -482,22 +591,14 @@ pub fn fetch_commit_logs(
                 cmd.arg(format!("--author={trimmed_query}"));
             }
             SearchKind::Hash => {
-                // ハッシュ検索は取得結果の full_hash に対して前方一致・部分一致で絞り込む
+                // 短すぎる/曖昧なハッシュは取得結果の full_hash に対して前方一致で絞り込む
             }
         }
     }
 
-    let target = if target_ref.trim().is_empty() {
-        "HEAD"
-    } else {
-        target_ref.trim()
-    };
-    if let Err(e) = crate::git_runner::validate_revision_arg(target) {
-        return Err(e.to_string());
-    }
     cmd.arg(target);
     // ローカルブランチ表示時は追跡リモートも併せて渡し、Reset 後や未 Pull 時の分岐を可視化する
-    if let Some(upstream) = resolve_upstream_branch(working_dir, target) {
+    if let Some(upstream) = upstream {
         if upstream != target {
             cmd.arg(upstream);
         }
@@ -523,7 +624,7 @@ pub fn fetch_commit_logs(
     let mut entries = parse_commit_log_output(&out.stdout);
     if search_kind == SearchKind::Hash && !trimmed_query.is_empty() {
         let needle = trimmed_query.to_ascii_lowercase();
-        entries.retain(|e| e.full_hash.to_ascii_lowercase().contains(&needle));
+        entries.retain(|e| e.full_hash.to_ascii_lowercase().starts_with(&needle));
     }
 
     Ok(entries)
@@ -1458,5 +1559,140 @@ mod tests {
         assert!(fp_limited.contains(&m1));
         assert!(!fp_limited.contains(&c1));
         assert!(!fp_limited.contains(&f1));
+    }
+
+    #[test]
+    fn test_fetch_commit_logs_hash_search_prefix_and_beyond_limit() {
+        let unique = format!(
+            "crustgit_test_hash_search_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let repo_dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let out = crate::git_runner::new_bare_git_command()
+                .current_dir(&repo_dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.name", "Test User"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+
+        let mut hashes = Vec::new();
+        for i in 1..=5 {
+            std::fs::write(repo_dir.join("file.txt"), format!("v{i}\n")).unwrap();
+            run_git(&["add", "file.txt"]);
+            run_git(&["commit", "-m", &format!("commit {i}")]);
+            hashes.push(run_git(&["rev-parse", "HEAD"]));
+        }
+
+        // 別ブランチのみに存在するコミットを作成
+        run_git(&["checkout", "-b", "side"]);
+        std::fs::write(repo_dir.join("side.txt"), "side\n").unwrap();
+        run_git(&["add", "side.txt"]);
+        run_git(&["commit", "-m", "side only"]);
+        let side_hash = run_git(&["rev-parse", "HEAD"]);
+        run_git(&["checkout", "main"]);
+
+        // 1. limit=2 より古い初回コミットを短縮ハッシュ（7桁）とフルハッシュで検索できること
+        let oldest_full = &hashes[0];
+        let oldest_short = &oldest_full[..7];
+        let res_short = fetch_commit_logs(
+            &repo_dir,
+            "main",
+            2,
+            None,
+            None,
+            SearchKind::Hash,
+            oldest_short,
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(res_short.len(), 1);
+        assert_eq!(res_short[0].full_hash, *oldest_full);
+
+        let res_full = fetch_commit_logs(
+            &repo_dir,
+            "main",
+            2,
+            None,
+            None,
+            SearchKind::Hash,
+            oldest_full,
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(res_full.len(), 1);
+        assert_eq!(res_full[0].full_hash, *oldest_full);
+
+        // 2. ハッシュ途中の文字列（先頭不一致）ではヒットしないこと
+        let middle_slice = &hashes[4][8..15];
+        if !hashes.iter().any(|h| h.starts_with(middle_slice)) {
+            let res_mid = fetch_commit_logs(
+                &repo_dir,
+                "main",
+                10,
+                None,
+                None,
+                SearchKind::Hash,
+                middle_slice,
+                true,
+                None,
+            )
+            .unwrap();
+            assert!(
+                res_mid.is_empty(),
+                "middle substring {middle_slice} should not match"
+            );
+        }
+
+        // 3. 別ブランチのみのコミットは main からはヒットしないこと
+        let res_side = fetch_commit_logs(
+            &repo_dir,
+            "main",
+            10,
+            None,
+            None,
+            SearchKind::Hash,
+            &side_hash[..7],
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(res_side.is_empty());
+
+        // 4. 非16進数クエリではヒットしないこと
+        let res_non_hex = fetch_commit_logs(
+            &repo_dir,
+            "main",
+            10,
+            None,
+            None,
+            SearchKind::Hash,
+            "HEAD",
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(res_non_hex.is_empty());
+
+        let _ = std::fs::remove_dir_all(&repo_dir);
     }
 }
