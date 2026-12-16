@@ -1471,14 +1471,18 @@ impl ConsoleView {
                 no_commit,
                 squash,
             } => {
-                let mut ti = text_input("", target).width(Length::Fill);
+                let mut ti = text_input("", target)
+                    .size(13)
+                    .padding(5)
+                    .width(Length::Fill);
                 if !is_running {
                     ti = ti.on_input(Message::MergeTargetChanged);
                 }
                 col = col.push(
                     row![text("Source:").size(13), ti]
                         .spacing(8)
-                        .align_y(Alignment::Center),
+                        .align_y(Alignment::Center)
+                        .width(Length::Fill),
                 );
                 let mut ff_chk = checkbox(*ff_only)
                     .label(tr(lang, TextKey::FfOnlyLabel))
@@ -1497,11 +1501,7 @@ impl ConsoleView {
                     nc_chk = nc_chk.on_toggle(Message::MergeNoCommitToggled);
                     sq_chk = sq_chk.on_toggle(Message::MergeSquashToggled);
                 }
-                col = col.push(
-                    row![ff_chk, nc_chk, sq_chk]
-                        .spacing(12)
-                        .align_y(Alignment::Center),
-                );
+                col = col.push(column![ff_chk, nc_chk, sq_chk].spacing(6));
             }
             ConsoleMode::DeleteRemoteBranch { remote, branch } => {
                 let mut ri = text_input("origin", remote).width(140);
