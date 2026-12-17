@@ -315,9 +315,9 @@
 | **Unmerged** | `Merge`（ダブルクリック可） | 単一のみ（削除競合 `DU`/`UD`/`DD`・片側追加競合 `AU`/`UA`・Submodule 競合不可、内蔵ビューア時はバイナリ不可） | Settings 設定の内蔵 Merge ビューアまたは外部ツールを起動。 |
 | **Unmerged** | `Log` | 単一のみ | 対象ファイルの Logs 画面を起動。 |
 | **Unmerged** | `Open in Explorer` | 単一のみ | エクスプローラーで対象ファイルを選択して開く（削除済みで親フォルダも無い場合は警告ダイアログ）。 |
-| **Unmerged** | `Resolve Ours` | 単一 / 複数 | `--ours` ＋ `add`（Ours 側に実体がない `DU`/`DD`/`UA` は `git rm -f`）。 |
-| **Unmerged** | `Resolve Theirs` | 単一 / 複数 | `--theirs` ＋ `add`（Theirs 側に実体がない `UD`/`DD`/`AU` は `git rm -f`）。 |
-| **Unmerged** | `Resolve Current` | 単一 / 複数 | `git add`（作業ツリー上にファイルが存在しない `DD` / 手動削除済みの場合は `git rm -f`）。 |
+| **Unmerged** | `Resolve Ours` | 単一 / 複数 | `--ours` ＋ `add`（削除側は `git rm -f`）。Submodule はインデックスのみ更新し、実体 `HEAD` と異なる場合は `Submodule Update` の案内モーダルを表示。 |
+| **Unmerged** | `Resolve Theirs` | 単一 / 複数 | `--theirs` ＋ `add`（削除側は `git rm -f`）。Submodule はインデックスのみ更新し、実体 `HEAD` と異なる場合は `Submodule Update` の案内モーダルを表示。 |
+| **Unmerged** | `Resolve Current` | 単一 / 複数 | `git add`（作業ツリーに存在しない場合は `git rm -f`、Submodule は初期化済みのみ `add`）。 |
 | **Ignored** | `Open in Explorer` | 単一のみ | エクスプローラーで対象ファイル・フォルダを選択して開く（存在しない場合は警告ダイアログ）。 |
 | **Ignored** | `Stage (Force add)` | 単一 / 複数 | `git add -f <paths>` で強制ステージングして `Staged` へ移動。 |
 | **Ignored** | `Delete` | 単一 / 複数 | 確認ダイアログ後、ディスクから削除。 |
@@ -589,6 +589,7 @@
   - ポインタ変更あり時: `From`（赤帯）と `To`（緑帯）で、フルハッシュ・日時（`yyyy/MM/dd HH:mm:ss`）・更新ユーザー・コミット 1 行目の 3 行構成で表示する。
   - ポインタ変更なし時: フルハッシュ・日時・更新ユーザー・コミット 1 行目に加えて、変更なしを明示する。
   - Working Tree 比較時は内部の追跡変更・未追跡ファイル件数を状態バッジのみで表示する。
+  - 削除された Submodule（`From` のみ存在・`To` が空）の差分表示時は未初期化警告バナーを抑止する。
   - フッターから `[Submodule Changes]` / `[Submodule Logs]` を別プロセス起動できる。
 
 ### 4.8. Submodules 画面 (専用 UI)

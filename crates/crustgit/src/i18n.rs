@@ -156,6 +156,10 @@ pub enum TextKey {
     SubmoduleInitTooltip,
     SubmoduleUpdateTooltip,
     SubmoduleRecursiveLabel,
+    SubmoduleConflictResolvedTitle,
+    SubmoduleConflictResolvedHint,
+    SubmoduleUpdateRunButton,
+    KeepAsIsButton,
     // Sparse Checkout 画面
     SparseCustomPatternsWarning,
     SparseConeModeLabel,
@@ -944,6 +948,18 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::SubmoduleChangesButton) => "Submodule Changes",
         (Lang::Ja, TextKey::SubmoduleLogsButton) => "Submodule ログ",
         (Lang::En, TextKey::SubmoduleLogsButton) => "Submodule Logs",
+        (Lang::Ja, TextKey::SubmoduleConflictResolvedTitle) => "サブモジュールの競合を解消",
+        (Lang::En, TextKey::SubmoduleConflictResolvedTitle) => "Submodule Conflict Resolved",
+        (Lang::Ja, TextKey::SubmoduleConflictResolvedHint) => {
+            "インデックス上のサブモジュール参照を更新しました。サブモジュール実体（作業ツリー）は以前のコミットを指しているため、Unstaged に変更が残ります。\nサブモジュール実体も同期（git submodule update）しますか？"
+        }
+        (Lang::En, TextKey::SubmoduleConflictResolvedHint) => {
+            "Updated the submodule reference in the index. The submodule working tree still points to the previous commit and remains as an unstaged change.\nDo you want to synchronize the submodule working tree (git submodule update)?"
+        }
+        (Lang::Ja, TextKey::SubmoduleUpdateRunButton) => "Submodule Update を実行",
+        (Lang::En, TextKey::SubmoduleUpdateRunButton) => "Run Submodule Update",
+        (Lang::Ja, TextKey::KeepAsIsButton) => "そのままにする",
+        (Lang::En, TextKey::KeepAsIsButton) => "Keep As Is",
         // Stash
         (Lang::Ja, TextKey::CreateStashTitle) => "Stash の作成",
         (Lang::En, TextKey::CreateStashTitle) => "Create Stash",

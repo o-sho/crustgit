@@ -253,8 +253,8 @@ impl SubmoduleDiffViewApp {
         } else if let Some(data) = &self.data {
             let mut content = column![].spacing(8).width(Length::Fill);
 
-            // サブモジュール未初期化時の警告バナー
-            if !data.is_initialized {
+            // サブモジュール未初期化時の警告バナー（削除されたサブモジュールは除く）
+            if should_show_uninitialized_banner(data) {
                 let warn_banner = badge_container(
                     text(tr(self.lang, TextKey::SubmoduleNotInitialized))
                         .size(12)
@@ -502,6 +502,15 @@ fn render_full_width_band<'a>(bg: Color, fg: Color, content: String) -> Element<
 
 
 
+/// 未初期化（またはディレクトリ不在）の警告バナーを表示すべきか判定します。
+///
+/// 削除されたサブモジュール（`left_commit` があり `right_commit` が `None`）では
+/// ディレクトリ不在が正常な状態であるため、警告バナーを表示しません。
+fn should_show_uninitialized_banner(data: &SubmoduleDiffData) -> bool {
+    let is_deleted = data.left_commit.is_some() && data.right_commit.is_none();
+    !data.is_initialized && !is_deleted
+}
+
 /// 日時と更新ユーザーを結合したメタ情報行を整形します。
 fn format_meta_line(date: &str, author: &str) -> String {
     match (date.is_empty(), author.is_empty()) {
@@ -596,7 +605,7 @@ fn resolve_gitlink_hash(
     }
     // Working Tree はサブモジュール自身の HEAD を参照
     if rev == WORKING_TREE_REV {
-        if !submod_dir.is_dir() {
+        if !submod_dir.is_dir() || !submod_dir.join(".git").exists() {
             return None;
         }
         let out = new_git_command(submod_dir, false)
@@ -788,5 +797,52 @@ mod tests {
 
         let clean = parse_porcelain_counts("");
         assert_eq!(format_wt_badge_text(clean), "");
+    }
+
+    #[test]
+    fn test_should_show_uninitialized_banner() {
+        let make_commit = |hash: &str| SubmoduleCommitInfo {
+            full_hash: hash.to_string(),
+            short_hash: hash.chars().take(7).collect(),
+            author: String::new(),
+            date: String::new(),
+            subject: String::new(),
+        };
+
+        // 削除されたサブモジュール（left のみ存在・right が None）は未初期化バナーを抑止
+        let deleted = SubmoduleDiffData {
+            is_initialized: false,
+            left_commit: Some(make_commit("a1b2c3d4")),
+            right_commit: None,
+            wt_counts: WorkingTreeCounts::default(),
+        };
+        assert!(!should_show_uninitialized_banner(&deleted));
+
+        // 未初期化で追加されたサブモジュール（left が None・right のみ存在）は表示
+        let added_uninit = SubmoduleDiffData {
+            is_initialized: false,
+            left_commit: None,
+            right_commit: Some(make_commit("e4f5g6h7")),
+            wt_counts: WorkingTreeCounts::default(),
+        };
+        assert!(should_show_uninitialized_banner(&added_uninit));
+
+        // 未初期化でポインタ更新されたサブモジュール（両方存在）は表示
+        let modified_uninit = SubmoduleDiffData {
+            is_initialized: false,
+            left_commit: Some(make_commit("a1b2c3d4")),
+            right_commit: Some(make_commit("e4f5g6h7")),
+            wt_counts: WorkingTreeCounts::default(),
+        };
+        assert!(should_show_uninitialized_banner(&modified_uninit));
+
+        // 初期化済みなら常に非表示
+        let initialized = SubmoduleDiffData {
+            is_initialized: true,
+            left_commit: Some(make_commit("a1b2c3d4")),
+            right_commit: Some(make_commit("e4f5g6h7")),
+            wt_counts: WorkingTreeCounts::default(),
+        };
+        assert!(!should_show_uninitialized_banner(&initialized));
     }
 }

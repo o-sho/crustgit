@@ -326,8 +326,12 @@ enum ViewState<T> {
     - コミット成功後に `crustgit.exe push <working_dir> --exec` を別プロセス起動する。
 - **競合解決アクション**:
   - `Resolve Ours`: `git checkout --ours -- <paths>` ＋ `git add -- <paths>`（Ours 側に実体がない `DU` / `DD` / `UA` は `git rm -f -- <paths>`）。
+    - Submodule の採用側は `git ls-files -u` の stage 2 ハッシュを用いて `git update-index --cacheinfo 160000 <hash> <path>` で解決する。
   - `Resolve Theirs`: `git checkout --theirs -- <paths>` ＋ `git add -- <paths>`（Theirs 側に実体がない `UD` / `DD` / `AU` は `git rm -f -- <paths>`）。
-  - `Resolve Current`: `git add -- <paths>`。
+    - Submodule の採用側は `git ls-files -u` の stage 3 ハッシュを用いて `git update-index --cacheinfo 160000 <hash> <path>` で解決する。
+  - `Resolve Current`: `git add -- <paths>`（Submodule は `.git` が存在する初期化済みのみ対象とし、不在時は `git rm -f`）。
+  - **Submodule 解決後の同期案内**:
+    - 採用側で解決した Submodule の実体 `HEAD` が選択コミットと異なる場合、完了後に `Submodule Update` 実行を提案する案内モーダルを表示する。
   - `Merge`: 内蔵 Merge ビュー（`--internal-merge`）または外部ツールを起動する。
     - 単一選択かつ削除競合（`DU` / `UD` / `DD`）・片側追加競合（`AU` / `UA`）・Submodule 競合以外のみ有効（`BuiltIn` 時はバイナリ不可）。
   - **多重実行ガード**: Git コマンド実行中（`busy == true`）は変更系アクション（Stage / Unstage / Revert / Delete / Resolve）の実行をガードし、コンテキストメニュー上の変更系項目を非表示とする。
@@ -625,8 +629,9 @@ pub struct FileFormat {
   - Settings の Diff ツール設定に関わらず、Submodule（`160000`）の Diff 起動時に常に起動する。
 - **データ取得と表示**:
   - `Task::perform` で左右参照コミット（`git ls-tree` / `git ls-files -s` / `git -C <submod> rev-parse HEAD`）およびコミットメタ情報（`git -C <submod> log -1 --date=format:%Y/%m/%d %H:%M:%S --format=%an%x00%ad%x00%s <hash>`）を取得する。
+    - `WORKING_TREE` 参照時は `.git` 存在確認も必須とし、未初期化ディレクトリで親リポジトリの `HEAD` を誤取得しないようにする。
   - ポインタ変更あり時は `From`（赤帯）と `To`（緑帯）でフルハッシュ・日時・更新ユーザー・1 行目の 3 行構成を表示し、変更なし時は `(No pointer change)` を添えて表示する。
-  - `right_rev == WORKING_TREE` の場合のみ `git -C <submod> status --porcelain` で件数集計し、状態バッジ（Codicons 警告アイコン付き、例: `Modified: 2 / Untracked: 1`）を表示する（未初期化・不存在時は案内表示）。
+  - `right_rev == WORKING_TREE` の場合のみ `git -C <submod> status --porcelain` で件数集計し、状態バッジ（Codicons 警告アイコン付き、例: `Modified: 2 / Untracked: 1`）を表示する（未初期化・不存在時は案内表示、ただし削除された Submodule では抑止）。
 - **フッター**:
   - `[Submodule Changes]` / `[Submodule Logs]`（各々別プロセス起動、未初期化時は非活性）＋ `[Close]`。
 

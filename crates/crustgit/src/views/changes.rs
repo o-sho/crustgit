@@ -127,6 +127,8 @@ pub enum ActiveModal {
     CommitHistory,
     /// Stash 作成モーダル。
     CreateStash(crate::views::stash::CreateStashState),
+    /// Submodule コンフリクト解消後の同期案内モーダル。
+    SubmoduleConflictResolved(Vec<String>),
     /// エラーメッセージ表示モーダル。
     Error(String),
 }
@@ -303,6 +305,8 @@ pub enum Message {
         mode: ResolveMode,
         paths: Vec<String>,
     },
+    /// Submodule コンフリクト解消後の同期案内モーダルから `submodule-update` を起動。
+    RunSubmoduleUpdateForResolved(Vec<String>),
     /// ウィンドウリサイズ。
     WindowResized(iced::Size),
     /// ウィンドウがフォーカスを取り戻した時（別ウィンドウでの操作後の自動リフレッシュ）。
@@ -375,6 +379,8 @@ pub struct ChangesApp {
     preset_applied_for_special: bool,
     /// コミット成功後に履歴へ保存するための保留メッセージ。
     pending_commit_message: Option<String>,
+    /// コンフリクト解消成功後に同期案内モーダルを表示するサブモジュールパス一覧。
+    pending_resolved_submodules: Vec<String>,
     amend: bool,
     new_branch: bool,
     new_branch_name: String,
@@ -422,6 +428,7 @@ impl ChangesApp {
             drag_start_height: 180.0,
             preset_applied_for_special: false,
             pending_commit_message: None,
+            pending_resolved_submodules: Vec::new(),
             amend: false,
             new_branch: false,
             new_branch_name: String::new(),
@@ -578,11 +585,20 @@ impl ChangesApp {
                         if launch_push_after {
                             let wd = self.working_dir.to_string_lossy().to_string();
                             self.spawn_sub_exe(&["push", &wd, "--exec"]);
+                        } else {
+                            let resolved_submods =
+                                std::mem::take(&mut self.pending_resolved_submodules);
+                            if !resolved_submods.is_empty() {
+                                self.active_modal = Some(
+                                    ActiveModal::SubmoduleConflictResolved(resolved_submods),
+                                );
+                            }
                         }
                         return self.trigger_refresh();
                     }
                     Err(e) => {
                         self.pending_commit_message = None;
+                        self.pending_resolved_submodules.clear();
                         self.active_modal = Some(ActiveModal::Error(e));
                     }
                 }
@@ -1305,19 +1321,40 @@ impl ChangesApp {
                 if self.busy {
                     return Task::none();
                 }
-                let cmds = build_resolve_commands(
+                let plan = build_resolve_plan(
                     mode,
                     &paths,
                     |p| {
                         self.find_file(ContextSection::Unmerged, p)
-                            .map(|f| f.status_code.as_str())
+                            .map(|f| (f.status_code.as_str(), f.is_submodule))
                     },
                     |p| self.working_dir.join(p).exists(),
+                    |p| {
+                        let submod = self.working_dir.join(p);
+                        submod.is_dir() && submod.join(".git").exists()
+                    },
+                    |p, stage| fetch_submodule_stage_hash(&self.working_dir, p, stage),
+                    |p| fetch_submodule_head_hash(&self.working_dir, p),
                 );
-                if cmds.is_empty() {
+                if plan.commands.is_empty() {
                     return Task::none();
                 }
-                return self.spawn_git_commands(cmds, false);
+                self.pending_resolved_submodules = plan.resolved_submodules;
+                return self.spawn_git_commands(plan.commands, false);
+            }
+            Message::RunSubmoduleUpdateForResolved(paths) => {
+                self.active_modal = None;
+                if paths.is_empty() {
+                    return Task::none();
+                }
+                let wd = self.working_dir.to_string_lossy().into_owned();
+                let mut args = vec!["submodule-update".to_string(), wd, "--exec".to_string()];
+                for p in paths {
+                    args.push("--path".to_string());
+                    args.push(p);
+                }
+                let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                self.spawn_sub_exe(&arg_refs);
             }
             Message::WindowResized(size) => {
                 self.window_size = size;
@@ -2672,6 +2709,32 @@ impl ChangesApp {
                     Message::NoOp,
                 );
             }
+            ActiveModal::SubmoduleConflictResolved(paths) => {
+                let path_list = paths.join("\n");
+                let body = column![
+                    text(tr(self.lang(), TextKey::SubmoduleConflictResolvedHint)).size(13),
+                    text(path_list)
+                        .font(crate::fonts::mono_font())
+                        .size(12),
+                ]
+                .spacing(8);
+                return crate::views::message_modal(
+                    crate::views::ModalSeverity::Info,
+                    tr(self.lang(), TextKey::SubmoduleConflictResolvedTitle),
+                    body,
+                    460.0,
+                    None,
+                    vec![
+                        button(text(tr(self.lang(), TextKey::SubmoduleUpdateRunButton)))
+                            .on_press(Message::RunSubmoduleUpdateForResolved(paths.clone()))
+                            .into(),
+                        button(text(tr(self.lang(), TextKey::KeepAsIsButton)))
+                            .on_press(Message::CloseModal)
+                            .into(),
+                    ],
+                    Message::NoOp,
+                );
+            }
         };
 
         let card = container(card_content)
@@ -2903,24 +2966,88 @@ fn is_non_text_merge_conflict(fc: &FileChange) -> bool {
     fc.is_submodule || matches!(fc.status_code.as_str(), "DU" | "UD" | "DD" | "AU" | "UA")
 }
 
-/// 競合解決モードと対象ファイル情報から実行する Git コマンド列を構築します。
-fn build_resolve_commands<'a, F, G>(
+/// 競合解決の実行計画（Git コマンド列とインデックス解決されたサブモジュール一覧）。
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ResolvePlan {
+    commands: Vec<Vec<String>>,
+    resolved_submodules: Vec<String>,
+}
+
+/// `git ls-files -u -- <path>` の出力から指定ステージ（2: Ours, 3: Theirs）のハッシュを取得します。
+fn parse_unmerged_stage_hash(stdout: &str, target_stage: u8) -> Option<String> {
+    let target_stage_str = target_stage.to_string();
+    for line in stdout.lines() {
+        let meta = line.split('\t').next()?;
+        let mut parts = meta.split_whitespace();
+        let _mode = parts.next()?;
+        let hash = parts.next()?;
+        let stage = parts.next()?;
+        if stage == target_stage_str {
+            return Some(hash.to_string());
+        }
+    }
+    None
+}
+
+/// Unmerged 状態のサブモジュールについて、指定ステージ（2: Ours, 3: Theirs）のコミットハッシュを取得します。
+fn fetch_submodule_stage_hash(working_dir: &Path, path: &str, target_stage: u8) -> Option<String> {
+    let out = new_git_command(working_dir, false)
+        .args(["ls-files", "-u", "--", path])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_unmerged_stage_hash(
+        &crate::git_runner::decode_git_output(&out.stdout),
+        target_stage,
+    )
+}
+
+/// 初期化済みサブモジュールの現在の `HEAD` コミットハッシュを取得します。
+fn fetch_submodule_head_hash(working_dir: &Path, path: &str) -> Option<String> {
+    let submod_dir = working_dir.join(path);
+    if !submod_dir.is_dir() || !submod_dir.join(".git").exists() {
+        return None;
+    }
+    let out = new_git_command(&submod_dir, false)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let hash = crate::git_runner::decode_git_output(&out.stdout)
+        .trim()
+        .to_string();
+    (!hash.is_empty()).then_some(hash)
+}
+
+/// 競合解決モードと対象ファイル情報から実行する Git コマンド列と事後案内対象を構築します。
+fn build_resolve_plan<'a, F, G, H, I, J>(
     mode: ResolveMode,
     paths: &[String],
-    find_status: F,
+    find_info: F,
     path_exists: G,
-) -> Vec<Vec<String>>
+    submod_initialized: H,
+    find_stage_hash: I,
+    find_submod_head_hash: J,
+) -> ResolvePlan
 where
-    F: Fn(&str) -> Option<&'a str>,
+    F: Fn(&str) -> Option<(&'a str, bool)>,
     G: Fn(&str) -> bool,
+    H: Fn(&str) -> bool,
+    I: Fn(&str, u8) -> Option<String>,
+    J: Fn(&str) -> Option<String>,
 {
-    let mut cmds = Vec::new();
+    let mut plan = ResolvePlan::default();
     match mode {
         ResolveMode::Ours | ResolveMode::Theirs => {
+            let target_stage = if mode == ResolveMode::Ours { 2 } else { 3 };
             let mut rm_paths = Vec::new();
             let mut co_paths = Vec::new();
             for p in paths {
-                let status = find_status(p).unwrap_or("");
+                let (status, is_submodule) = find_info(p).unwrap_or(("", false));
                 let is_delete_side = match mode {
                     ResolveMode::Ours => matches!(status, "DU" | "DD" | "UA"),
                     ResolveMode::Theirs => matches!(status, "UD" | "DD" | "AU"),
@@ -2928,6 +3055,20 @@ where
                 };
                 if is_delete_side {
                     rm_paths.push(p.clone());
+                } else if is_submodule {
+                    if let Some(hash) = find_stage_hash(p, target_stage) {
+                        let needs_sync = find_submod_head_hash(p).as_deref() != Some(hash.as_str());
+                        plan.commands.push(vec![
+                            "update-index".into(),
+                            "--cacheinfo".into(),
+                            "160000".into(),
+                            hash,
+                            p.clone(),
+                        ]);
+                        if needs_sync {
+                            plan.resolved_submodules.push(p.clone());
+                        }
+                    }
                 } else {
                     co_paths.push(p.clone());
                 }
@@ -2935,7 +3076,7 @@ where
             if !rm_paths.is_empty() {
                 let mut rm = vec!["rm".into(), "-f".into(), "--".into()];
                 rm.extend(rm_paths);
-                cmds.push(rm);
+                plan.commands.push(rm);
             }
             if !co_paths.is_empty() {
                 let side_flag = match mode {
@@ -2945,17 +3086,24 @@ where
                 };
                 let mut co = vec!["checkout".into(), side_flag.into(), "--".into()];
                 co.extend(co_paths.clone());
-                cmds.push(co);
+                plan.commands.push(co);
                 let mut add = vec!["add".into(), "--".into()];
                 add.extend(co_paths);
-                cmds.push(add);
+                plan.commands.push(add);
             }
         }
         ResolveMode::Current => {
             let mut rm_paths = Vec::new();
             let mut add_paths = Vec::new();
             for p in paths {
-                if path_exists(p) {
+                let (_, is_submodule) = find_info(p).unwrap_or(("", false));
+                if is_submodule {
+                    if submod_initialized(p) {
+                        add_paths.push(p.clone());
+                    } else if !path_exists(p) {
+                        rm_paths.push(p.clone());
+                    }
+                } else if path_exists(p) {
                     add_paths.push(p.clone());
                 } else {
                     rm_paths.push(p.clone());
@@ -2964,16 +3112,16 @@ where
             if !rm_paths.is_empty() {
                 let mut rm = vec!["rm".into(), "-f".into(), "--".into()];
                 rm.extend(rm_paths);
-                cmds.push(rm);
+                plan.commands.push(rm);
             }
             if !add_paths.is_empty() {
                 let mut add = vec!["add".into(), "--".into()];
                 add.extend(add_paths);
-                cmds.push(add);
+                plan.commands.push(add);
             }
         }
     }
-    cmds
+    plan
 }
 
 /// Staged ファイルの Unstage 対象パス列を展開します（リネーム等で `orig_path` がある場合は移動元も含め、重複を排除します）。
@@ -3484,16 +3632,25 @@ mod tests {
         // Ours: DU / DD / UA -> git rm -f --; UU / AA / AU / UD -> git checkout --ours -- + git add --
         for st in statuses {
             let paths = vec!["conflict.txt".to_string()];
-            let cmds = build_resolve_commands(ResolveMode::Ours, &paths, |_| Some(st), |_| true);
+            let plan = build_resolve_plan(
+                ResolveMode::Ours,
+                &paths,
+                |_| Some((st, false)),
+                |_| true,
+                |_| false,
+                |_, _| None,
+                |_| None,
+            );
+            assert!(plan.resolved_submodules.is_empty());
             if matches!(st, "DU" | "DD" | "UA") {
                 assert_eq!(
-                    cmds,
+                    plan.commands,
                     vec![vec!["rm", "-f", "--", "conflict.txt"]],
                     "Ours failed for status {st}"
                 );
             } else {
                 assert_eq!(
-                    cmds,
+                    plan.commands,
                     vec![
                         vec!["checkout", "--ours", "--", "conflict.txt"],
                         vec!["add", "--", "conflict.txt"],
@@ -3506,16 +3663,25 @@ mod tests {
         // Theirs: UD / DD / AU -> git rm -f --; UU / AA / UA / DU -> git checkout --theirs -- + git add --
         for st in statuses {
             let paths = vec!["conflict.txt".to_string()];
-            let cmds = build_resolve_commands(ResolveMode::Theirs, &paths, |_| Some(st), |_| true);
+            let plan = build_resolve_plan(
+                ResolveMode::Theirs,
+                &paths,
+                |_| Some((st, false)),
+                |_| true,
+                |_| false,
+                |_, _| None,
+                |_| None,
+            );
+            assert!(plan.resolved_submodules.is_empty());
             if matches!(st, "UD" | "DD" | "AU") {
                 assert_eq!(
-                    cmds,
+                    plan.commands,
                     vec![vec!["rm", "-f", "--", "conflict.txt"]],
                     "Theirs failed for status {st}"
                 );
             } else {
                 assert_eq!(
-                    cmds,
+                    plan.commands,
                     vec![
                         vec!["checkout", "--theirs", "--", "conflict.txt"],
                         vec!["add", "--", "conflict.txt"],
@@ -3528,11 +3694,29 @@ mod tests {
         // Current: 存在するファイルは git add --、存在しないファイルは git rm -f --
         let paths = vec!["conflict.txt".to_string()];
         assert_eq!(
-            build_resolve_commands(ResolveMode::Current, &paths, |_| Some("UU"), |_| true),
+            build_resolve_plan(
+                ResolveMode::Current,
+                &paths,
+                |_| Some(("UU", false)),
+                |_| true,
+                |_| false,
+                |_, _| None,
+                |_| None,
+            )
+            .commands,
             vec![vec!["add", "--", "conflict.txt"]]
         );
         assert_eq!(
-            build_resolve_commands(ResolveMode::Current, &paths, |_| Some("DD"), |_| false),
+            build_resolve_plan(
+                ResolveMode::Current,
+                &paths,
+                |_| Some(("DD", false)),
+                |_| false,
+                |_| false,
+                |_, _| None,
+                |_| None,
+            )
+            .commands,
             vec![vec!["rm", "-f", "--", "conflict.txt"]]
         );
     }
@@ -3545,19 +3729,117 @@ mod tests {
             "also_exists.txt".to_string(),
             "manual_deleted.txt".to_string(),
         ];
-        let cmds = build_resolve_commands(
+        let plan = build_resolve_plan(
             ResolveMode::Current,
             &paths,
-            |_| Some("UU"),
+            |_| Some(("UU", false)),
             |p| matches!(p, "exists.txt" | "also_exists.txt"),
+            |_| false,
+            |_, _| None,
+            |_| None,
         );
         assert_eq!(
-            cmds,
+            plan.commands,
             vec![
                 vec!["rm", "-f", "--", "deleted_dd.txt", "manual_deleted.txt"],
                 vec!["add", "--", "exists.txt", "also_exists.txt"],
             ]
         );
+    }
+
+    #[test]
+    fn test_build_resolve_plan_submodule_and_parse_stage() {
+        let ls_u = "160000 1111111111111111111111111111111111111111 1\tlibs/sub\n\
+                    160000 2222222222222222222222222222222222222222 2\tlibs/sub\n\
+                    160000 3333333333333333333333333333333333333333 3\tlibs/sub\n";
+        assert_eq!(
+            parse_unmerged_stage_hash(ls_u, 2).as_deref(),
+            Some("2222222222222222222222222222222222222222")
+        );
+        assert_eq!(
+            parse_unmerged_stage_hash(ls_u, 3).as_deref(),
+            Some("3333333333333333333333333333333333333333")
+        );
+
+        let mixed = vec!["libs/sub".to_string(), "src/main.rs".to_string()];
+        let ours_plan = build_resolve_plan(
+            ResolveMode::Ours,
+            &mixed,
+            |p| match p {
+                "libs/sub" => Some(("UU", true)),
+                _ => Some(("UU", false)),
+            },
+            |_| true,
+            |_| true,
+            |p, stage| {
+                (p == "libs/sub" && stage == 2)
+                    .then(|| "2222222222222222222222222222222222222222".to_string())
+            },
+            |_| Some("1111111111111111111111111111111111111111".to_string()),
+        );
+        assert_eq!(
+            ours_plan.commands,
+            vec![
+                vec![
+                    "update-index",
+                    "--cacheinfo",
+                    "160000",
+                    "2222222222222222222222222222222222222222",
+                    "libs/sub",
+                ],
+                vec!["checkout", "--ours", "--", "src/main.rs"],
+                vec!["add", "--", "src/main.rs"],
+            ]
+        );
+        assert_eq!(ours_plan.resolved_submodules, vec!["libs/sub"]);
+
+        // すでにサブモジュール実体の HEAD が選択コミットと一致している場合はモーダル案内を抑止
+        let already_synced_plan = build_resolve_plan(
+            ResolveMode::Ours,
+            &["libs/sub".to_string()],
+            |_| Some(("UU", true)),
+            |_| true,
+            |_| true,
+            |_, _| Some("2222222222222222222222222222222222222222".to_string()),
+            |_| Some("2222222222222222222222222222222222222222".to_string()),
+        );
+        assert_eq!(already_synced_plan.commands.len(), 1);
+        assert!(already_synced_plan.resolved_submodules.is_empty());
+
+        let del_plan = build_resolve_plan(
+            ResolveMode::Ours,
+            &["libs/sub".to_string()],
+            |_| Some(("DU", true)),
+            |_| false,
+            |_| false,
+            |_, _| None,
+            |_| None,
+        );
+        assert_eq!(del_plan.commands, vec![vec!["rm", "-f", "--", "libs/sub"]]);
+        assert!(del_plan.resolved_submodules.is_empty());
+
+        let cur_paths = vec![
+            "sub_init".to_string(),
+            "sub_uninit_dir".to_string(),
+            "sub_deleted".to_string(),
+        ];
+        let cur_plan = build_resolve_plan(
+            ResolveMode::Current,
+            &cur_paths,
+            |_| Some(("UU", true)),
+            |p| p != "sub_deleted",
+            |p| p == "sub_init",
+            |_, _| None,
+            |_| None,
+        );
+        assert_eq!(
+            cur_plan.commands,
+            vec![
+                vec!["rm", "-f", "--", "sub_deleted"],
+                vec!["add", "--", "sub_init"],
+            ]
+        );
+        assert!(cur_plan.resolved_submodules.is_empty());
     }
 
     #[test]
@@ -3705,6 +3987,7 @@ mod tests {
             drag_start_height: 180.0,
             preset_applied_for_special: false,
             pending_commit_message: None,
+            pending_resolved_submodules: Vec::new(),
             amend: false,
             new_branch: false,
             new_branch_name: String::new(),
@@ -3807,6 +4090,7 @@ mod tests {
             drag_start_height: 180.0,
             preset_applied_for_special: false,
             pending_commit_message: None,
+            pending_resolved_submodules: Vec::new(),
             amend: true,
             new_branch: false,
             new_branch_name: String::new(),
@@ -3916,6 +4200,7 @@ mod tests {
             drag_start_height: 180.0,
             preset_applied_for_special: false,
             pending_commit_message: None,
+            pending_resolved_submodules: Vec::new(),
             amend: false,
             new_branch: false,
             new_branch_name: String::new(),
@@ -3978,6 +4263,7 @@ mod tests {
             drag_start_height: 400.0,
             preset_applied_for_special: false,
             pending_commit_message: None,
+            pending_resolved_submodules: Vec::new(),
             amend: false,
             new_branch: false,
             new_branch_name: String::new(),
