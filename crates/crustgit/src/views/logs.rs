@@ -390,6 +390,8 @@ pub struct LogsViewApp {
     multi_include_parent: bool,
     /// コミットログの非同期読み込み中フラグ。
     is_loading_logs: bool,
+    /// 変更ファイル一覧の非同期読み込み中フラグ。
+    is_loading_files: bool,
     /// コミットログ取得リクエストの世代 ID（古いレスポンス破棄用）。
     logs_req_id: u64,
     /// 変更ファイル取得リクエストの世代 ID（古いレスポンス破棄用）。
@@ -479,6 +481,7 @@ impl LogsViewApp {
             merge_manual_only: false,
             multi_include_parent: false,
             is_loading_logs: true,
+            is_loading_files: false,
             logs_req_id: 0,
             files_req_id: 0,
             action_ctrl: LogsActionController::new(),
@@ -806,6 +809,7 @@ impl LogsViewApp {
         let req_id = self.files_req_id;
         let selected = self.selected_commits_oldest_to_newest();
         if selected.is_empty() {
+            self.is_loading_files = false;
             self.commit_files.clear();
             self.cached_filtered_files.clear();
             self.merged_sub_commits.clear();
@@ -817,6 +821,7 @@ impl LogsViewApp {
         let manual_only = is_single_merge && self.merge_manual_only;
         let include_parent = self.multi_include_parent;
         let single_hash = selected[0].full_hash.clone();
+        self.is_loading_files = true;
 
         Task::perform(
             async move {
@@ -1009,6 +1014,8 @@ impl LogsViewApp {
                     }
                     return Task::batch(tasks);
                 } else {
+                    self.files_req_id += 1;
+                    self.is_loading_files = false;
                     self.ancestor_request_id += 1;
                 }
             }
@@ -1213,6 +1220,9 @@ impl LogsViewApp {
                 ]);
             }
             Message::FileClicked(idx) => {
+                if self.is_loading_files {
+                    return Task::none();
+                }
                 self.context_menu = None;
                 let now = Instant::now();
                 let is_double = self
@@ -1234,6 +1244,9 @@ impl LogsViewApp {
                 }
             }
             Message::FileDoubleClicked(idx) => {
+                if self.is_loading_files {
+                    return Task::none();
+                }
                 self.context_menu = None;
                 self.open_diff_for_file(idx);
             }
@@ -1253,6 +1266,7 @@ impl LogsViewApp {
                 if req_id != self.files_req_id {
                     return Task::none();
                 }
+                self.is_loading_files = false;
                 self.commit_files = files;
                 self.rebuild_filtered_files_cache();
                 self.merged_sub_commits = merged_subs;
@@ -1521,6 +1535,9 @@ impl LogsViewApp {
                 }
             }
             Message::FileRightClicked(idx) => {
+                if self.is_loading_files {
+                    return Task::none();
+                }
                 self.file_selection.handle_right_click(idx);
                 self.context_menu = Some(ContextMenuState::File {
                     pos: self.cursor_pos,
@@ -2509,17 +2526,18 @@ impl LogsViewApp {
 
         let mut filter_row = Row::new().spacing(8).align_y(Alignment::Center);
         filter_row = filter_row.push(text("Filter:").size(13));
-        filter_row = filter_row.push(
-            text_input("Filter files...", &self.file_filter)
-                .on_input(Message::FileFilterChanged)
-                .size(13)
-                .padding([3, 8])
-                .width(Length::Fixed(180.0)),
-        );
+        let mut filter_input = text_input("Filter files...", &self.file_filter)
+            .size(13)
+            .padding([3, 8])
+            .width(Length::Fixed(180.0));
+        if !self.is_loading_files {
+            filter_input = filter_input.on_input(Message::FileFilterChanged);
+        }
+        filter_row = filter_row.push(filter_input);
         filter_row = filter_row.push(
             button(text("x").size(12))
                 .padding([3, 6])
-                .on_press(Message::ClearFileFilter),
+                .on_press_maybe((!self.is_loading_files).then_some(Message::ClearFileFilter)),
         );
         let (range_text, range_color_key) = if let Some(revs) = resolve_log_diff_revisions(
             &selected_commits,
@@ -2547,19 +2565,22 @@ impl LogsViewApp {
             .style(crate::views::panel_container_style),
         );
         if is_single_merge {
-            filter_row = filter_row.push(
-                checkbox(self.merge_manual_only)
-                    .label(tr(self.lang, TextKey::MergeResolutionOnly))
-                    .on_toggle(Message::MergeManualOnlyToggled)
-                    .size(15)
-                    .text_size(13),
-            );
-        } else if selected_commits.len() > 1 {
-            let cb = checkbox(self.multi_include_parent)
-                .label(tr(self.lang, TextKey::IncludeDiffFromPrevCommit))
-                .on_toggle(Message::MultiIncludeParentToggled)
+            let mut cb = checkbox(self.merge_manual_only)
+                .label(tr(self.lang, TextKey::MergeResolutionOnly))
                 .size(15)
                 .text_size(13);
+            if !self.is_loading_files {
+                cb = cb.on_toggle(Message::MergeManualOnlyToggled);
+            }
+            filter_row = filter_row.push(cb);
+        } else if selected_commits.len() > 1 {
+            let mut cb = checkbox(self.multi_include_parent)
+                .label(tr(self.lang, TextKey::IncludeDiffFromPrevCommit))
+                .size(15)
+                .text_size(13);
+            if !self.is_loading_files {
+                cb = cb.on_toggle(Message::MultiIncludeParentToggled);
+            }
             filter_row = filter_row.push(tooltip(
                 cb,
                 container(text(tr(self.lang, TextKey::IncludeDiffFromPrevCommitTooltip)).size(12))
@@ -2617,7 +2638,9 @@ impl LogsViewApp {
             ))
             .width(Length::Fill);
 
-        let body: Element<'_, Message> = if is_single_merge
+        let base: Element<'_, Message> = if self.is_loading_files && self.cached_filtered_files.is_empty() {
+            Space::new().width(Length::Fill).height(Length::Fill).into()
+        } else if is_single_merge
             && self.merge_manual_only
             && self.cached_filtered_files.is_empty()
         {
@@ -2715,6 +2738,22 @@ impl LogsViewApp {
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into()
+        };
+
+        let body: Element<'_, Message> = if self.is_loading_files {
+            let loading_overlay = crate::views::modal_backdrop(
+                container(text("Loading files...").size(13))
+                    .padding([8, 16])
+                    .style(crate::views::card_container_style),
+                Message::Noop,
+            );
+
+            stack![base, loading_overlay]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        } else {
+            base
         };
 
         column![
@@ -4321,6 +4360,91 @@ mod tests {
         assert_eq!(changes_w, 100.0);
         let total = cols.row_total_width(1000.0);
         assert!(total > 800.0 && total <= 1000.0);
+    }
+
+    #[test]
+    fn test_is_loading_files_lifecycle_and_click_blocking() {
+        let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+        assert!(!app.is_loading_files);
+
+        let sample_commit = CommitEntry {
+            full_hash: "1111111111111111111111111111111111111111".to_string(),
+            short_hash: "1111111".to_string(),
+            date: "2026/12/17 10:00:00".to_string(),
+            author_name: "Alice".to_string(),
+            author_email: "alice@example.com".to_string(),
+            subject: "commit 1".to_string(),
+            body: String::new(),
+            parents: vec![],
+            refs: vec![],
+        };
+
+        // 1. LogsLoaded でコミットがある場合はファイル取得が始まり is_loading_files == true
+        let logs_req = app.logs_req_id;
+        let _ = app.update(Message::LogsLoaded {
+            req_id: logs_req,
+            entries: vec![sample_commit],
+            sync_map: HashMap::new(),
+            first_parent_hashes: HashSet::new(),
+            restore: LogsLoadRestore::SelectIndex(Some(0)),
+        });
+        assert!(app.is_loading_files);
+        let active_files_req = app.files_req_id;
+
+        // 2. ローディング中はファイル行のクリック・右クリックを無視する
+        app.commit_files = vec![LogFileChange {
+            status: "M".to_string(),
+            path: "a.rs".to_string(),
+            old_path: None,
+            added: Some(1),
+            deleted: Some(0),
+            is_binary: false,
+            is_submodule: false,
+        }];
+        app.rebuild_filtered_files_cache();
+        let _ = app.update(Message::FileClicked(0));
+        assert!(app.file_selection.selected.is_empty());
+        let _ = app.update(Message::FileRightClicked(0));
+        assert!(app.file_selection.selected.is_empty());
+        assert!(app.context_menu.is_none());
+
+        // 3. 古い req_id の CommitFilesLoaded は無視され、is_loading_files は true のまま
+        let _ = app.update(Message::CommitFilesLoaded {
+            req_id: active_files_req - 1,
+            files: vec![],
+            merged_subs: vec![],
+        });
+        assert!(app.is_loading_files);
+
+        // 4. 最新の req_id の CommitFilesLoaded で is_loading_files == false に戻りクリック可能になる
+        let _ = app.update(Message::CommitFilesLoaded {
+            req_id: active_files_req,
+            files: vec![LogFileChange {
+                status: "M".to_string(),
+                path: "b.rs".to_string(),
+                old_path: None,
+                added: Some(2),
+                deleted: Some(1),
+                is_binary: false,
+                is_submodule: false,
+            }],
+            merged_subs: vec![],
+        });
+        assert!(!app.is_loading_files);
+        assert_eq!(app.commit_files.len(), 1);
+        let _ = app.update(Message::FileClicked(0));
+        assert!(app.file_selection.selected.contains(&0));
+
+        // 5. コミット 0 件の LogsLoaded では is_loading_files == false になる
+        app.is_loading_files = true;
+        let _ = app.update(Message::LogsLoaded {
+            req_id: app.logs_req_id,
+            entries: vec![],
+            sync_map: HashMap::new(),
+            first_parent_hashes: HashSet::new(),
+            restore: LogsLoadRestore::SelectIndex(Some(0)),
+        });
+        assert!(!app.is_loading_files);
     }
 }
 
