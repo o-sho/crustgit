@@ -303,14 +303,13 @@
 | **Staged** | `Diff`（ダブルクリック可） | 単一のみ（内蔵ビューア時はバイナリ不可） | Settings 設定の内蔵ビューアまたは外部ツールを起動（Submodule は専用画面）。 |
 | **Staged** | `Log` | 単一のみ | 対象ファイルの Logs 画面を起動。 |
 | **Staged** | `Open in Explorer` | 単一のみ | エクスプローラーで対象ファイルを選択して開く（削除済みで親フォルダも無い場合は警告ダイアログ）。 |
-| **Staged** | `Unstage` | 単一 / 複数 | ・ステージ解除を実行する。<br>・リネーム `R` の場合は移動元 `orig_path` も同時に解除する。<br>・強制ステージした無視ファイルは `Ignored` へ戻る。<br>・Unborn HEAD 時は `git rm --cached -r` を実行する。 |
-| **Staged** | `Revert` | 単一 / 複数（追跡済み対象） | 確認ダイアログ後、`git reset HEAD` + `git checkout -- <paths>` を実行。 |
+| **Staged** | `Unstage` | 単一 / 複数 | ・ステージ解除を実行する。<br>・リネーム `R` の場合は移動元 `orig_path` も同時に解除する。<br>・強制ステージした無視ファイルは `Ignored` へ戻る。<br>・Unborn HEAD 時は `git rm --cached -f -r` を実行する。 |
 | **Staged** | `Delete` | 単一 / 複数（削除済み `D` のみ選択時は非表示） | 確認ダイアログ後 `git rm -f` を実行（混在選択時は `D` を除外）。 |
 | **Unstaged** | `Diff`（ダブルクリック可） | 単一のみ（通常フォルダ不可、内蔵ビューア時はバイナリ不可） | Settings 設定の内蔵ビューアまたは外部ツールを起動（Submodule は専用画面）。 |
 | **Unstaged** | `Log` | 単一のみ | 対象ファイルの Logs 画面を起動。 |
 | **Unstaged** | `Open in Explorer` | 単一のみ | エクスプローラーで対象ファイルを選択して開く（削除済みで親フォルダも無い場合は警告ダイアログ）。 |
-| **Unstaged** | `Revert` | 単一 / 複数（追跡済み対象） | `git checkout -- <paths>`（Submodule は内部変更も破棄するか確認ダイアログで選択可）。 |
-| **Unstaged** | `Stage` | 単一 / 複数 | `git add -- <paths>` |
+| **Unstaged** | `Revert` | 単一 / 複数（追跡済み対象） | `git checkout -- <paths>`（Submodule は `submodule update --force`、内部 dirty 時は破棄可否も選択）。 |
+| **Unstaged** | `Stage` | 単一 / 複数（内部 dirty のみの Submodule 除く） | `git add -- <paths>`（大量パス時は引数長上限を回避して分割実行）。 |
 | **Unstaged** | `Delete` | 単一 / 複数 | 確認後、追跡済みは `git rm -f`、未追跡はディスクから削除。 |
 | **Unmerged** | `Merge`（ダブルクリック可） | 単一のみ（削除競合 `DU`/`UD`/`DD`・片側追加競合 `AU`/`UA`・Submodule 競合不可、内蔵ビューア時はバイナリ不可） | Settings 設定の内蔵 Merge ビューアまたは外部ツールを起動。 |
 | **Unmerged** | `Log` | 単一のみ | 対象ファイルの Logs 画面を起動。 |

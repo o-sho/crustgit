@@ -410,6 +410,25 @@ pub fn is_file_binary(path: &Path) -> bool {
     detect_and_decode(&buf).format.is_binary
 }
 
+/// 指定リビジョン（例: `":0"`, `"HEAD"`）のファイルがバイナリかを判定します（先頭8KBチェック）。
+pub fn is_revision_binary(working_dir: &Path, rev: &str, rel_path: &str) -> bool {
+    let spec = format!("{rev}:{rel_path}");
+    let Ok(out) = new_git_command(working_dir, false)
+        .args(["cat-file", "-p", "--", &spec])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let slice = &out.stdout[..out.stdout.len().min(8192)];
+    detect_and_decode(slice).format.is_binary
+}
+
 /// `git status --porcelain=v2 -z --branch` のヌル終端バイナリ出力をパースし、
 /// `(BranchHeaderInfo, unmerged, staged, unstaged, ignored)` を返します。
 pub fn parse_porcelain_v2_z(
@@ -566,7 +585,7 @@ pub fn parse_porcelain_v2_z(
                 staged.push(FileChange {
                     status_code: format!("{x} "),
                     path: path.to_string(),
-                    orig_path: orig_path.clone(),
+                    orig_path,
                     is_untracked: false,
                     is_submodule: is_sub,
                     submodule_summary: None,
@@ -576,7 +595,7 @@ pub fn parse_porcelain_v2_z(
                 unstaged.push(FileChange {
                     status_code: format!(" {y}"),
                     path: path.to_string(),
-                    orig_path,
+                    orig_path: None,
                     is_untracked: false,
                     is_submodule: is_sub,
                     submodule_summary: None,
@@ -698,7 +717,7 @@ pub fn parse_porcelain_z(
             staged.push(FileChange {
                 status_code: format!("{x} "),
                 path: path.clone(),
-                orig_path: orig_path.clone(),
+                orig_path,
                 is_untracked: false,
                 is_submodule: false,
                 submodule_summary: None,
@@ -708,7 +727,7 @@ pub fn parse_porcelain_z(
             unstaged.push(FileChange {
                 status_code: format!(" {y}"),
                 path,
-                orig_path,
+                orig_path: None,
                 is_untracked: false,
                 is_submodule: false,
                 submodule_summary: None,
@@ -986,5 +1005,17 @@ mod tests {
         assert_eq!(unmerged[0].path, "libs/deleted_sub");
         assert_eq!(unmerged[0].status_code, "DD");
         assert!(unmerged[0].is_submodule);
+    }
+
+    #[test]
+    fn test_parse_porcelain_v2_z_rm_keeps_orig_path_only_on_staged() {
+        let raw = b"2 RM N... 100644 100644 100644 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 R100 src/new.rs\0src/old.rs\0";
+        let (_branch, _unmerged, staged, unstaged, _ignored) = parse_porcelain_v2_z(raw);
+        assert_eq!(staged.len(), 1);
+        assert_eq!(staged[0].path, "src/new.rs");
+        assert_eq!(staged[0].orig_path.as_deref(), Some("src/old.rs"));
+        assert_eq!(unstaged.len(), 1);
+        assert_eq!(unstaged[0].path, "src/new.rs");
+        assert_eq!(unstaged[0].orig_path, None);
     }
 }

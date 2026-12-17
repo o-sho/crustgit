@@ -23,8 +23,8 @@ use crate::i18n::{tr, Lang, TextKey};
 use crate::logger;
 use crate::settings::{detect_external_tools, AppSettings, DiffMergeToolKind};
 use crate::views::changes_data::{
-    is_file_binary, load_changes_snapshot, load_last_commit_message, ChangesSnapshot, FileChange,
-    SpecialStatus,
+    is_file_binary, is_revision_binary, load_changes_snapshot, load_last_commit_message,
+    ChangesSnapshot, FileChange, SpecialStatus,
 };
 use crate::views::{badge_container, filter_ascii_ref, icon_menu_button};
 
@@ -536,6 +536,52 @@ impl ChangesApp {
         self.commit_title.clear();
         self.commit_body = text_editor::Content::new();
     }
+
+    /// スナップショット更新後、現在のセクションに存在しない選択パスを除去します。
+    fn prune_selection_to_snapshot(&mut self) {
+        if let Some(sec) = self.selected_section {
+            let list = match sec {
+                ContextSection::Unmerged => &self.snapshot.unmerged,
+                ContextSection::Staged => &self.snapshot.staged,
+                ContextSection::Unstaged => &self.snapshot.unstaged,
+                ContextSection::Ignored => &self.snapshot.ignored,
+            };
+            self.selected_paths
+                .retain(|p| list.iter().any(|f| f.path == *p));
+            if self.selected_paths.is_empty() {
+                self.selected_section = None;
+            }
+        }
+        if let Some((sec, path)) = &self.last_selected_path
+            && self.find_file(*sec, path).is_none()
+        {
+            self.last_selected_path = None;
+        }
+    }
+
+    /// Revert 対象パスを通常ファイルと Submodule に振り分けます。
+    fn partition_revert_paths(
+        &self,
+        section: ContextSection,
+        paths: &[String],
+    ) -> (Vec<String>, Vec<String>) {
+        let mut normal = Vec::new();
+        let mut submods = Vec::new();
+        for p in paths {
+            let Some(fc) = self.find_file(section, p) else {
+                continue;
+            };
+            if !is_unstaged_revertable(fc) {
+                continue;
+            }
+            if fc.is_submodule {
+                submods.push(p.clone());
+            } else {
+                normal.push(p.clone());
+            }
+        }
+        (normal, submods)
+    }
 }
 
 
@@ -570,6 +616,7 @@ impl ChangesApp {
                             self.amend = false;
                         }
                         self.snapshot = snap;
+                        self.prune_selection_to_snapshot();
                         self.rebuild_cached_rows();
                     }
                     Err(e) => self.active_modal = Some(ActiveModal::Error(e)),
@@ -760,7 +807,12 @@ impl ChangesApp {
                             && (fc.path.ends_with('/') || self.working_dir.join(&fc.path).is_dir());
                         let is_bin = self.settings.tool_kind == DiffMergeToolKind::BuiltIn
                             && !fc.is_submodule
-                            && is_file_binary(&self.working_dir.join(&fc.path));
+                            && is_section_file_binary(
+                                &self.working_dir,
+                                fc,
+                                section == ContextSection::Staged,
+                                self.snapshot.branch.is_unborn,
+                            );
                         !is_dir && !is_bin
                     });
                 let can_merge = single_path
@@ -1084,15 +1136,25 @@ impl ChangesApp {
                 if self.busy {
                     return Task::none();
                 }
-                let mut cmd = vec!["add".into(), "--".into()];
-                cmd.extend(paths);
-                return self.spawn_git_commands(vec![cmd], false);
+                let stageable: Vec<String> = paths
+                    .into_iter()
+                    .filter(|p| {
+                        self.find_file(ContextSection::Unstaged, p)
+                            .is_none_or(|fc| !is_dirty_only_submodule(fc))
+                    })
+                    .collect();
+                if stageable.is_empty() {
+                    return Task::none();
+                }
+                let cmds = build_chunked_git_commands(&["add", "--"], &stageable);
+                return self.spawn_git_commands(cmds, false);
             }
             Message::MenuStageAll => {
                 let paths: Vec<String> = self
                     .snapshot
                     .unstaged
                     .iter()
+                    .filter(|f| !is_dirty_only_submodule(f))
                     .map(|f| f.path.clone())
                     .collect();
                 if paths.is_empty() {
@@ -1105,9 +1167,8 @@ impl ChangesApp {
                 if self.busy {
                     return Task::none();
                 }
-                let mut cmd = vec!["add".into(), "-f".into(), "--".into()];
-                cmd.extend(paths);
-                return self.spawn_git_commands(vec![cmd], false);
+                let cmds = build_chunked_git_commands(&["add", "-f", "--"], &paths);
+                return self.spawn_git_commands(cmds, false);
             }
             Message::MenuUnstage(paths) => {
                 self.context_menu = None;
@@ -1117,8 +1178,8 @@ impl ChangesApp {
                 let expanded = expand_unstage_paths(&paths, |p| {
                     self.find_file(ContextSection::Staged, p)
                 });
-                let cmd = build_unstage_cmd(self.snapshot.branch.is_unborn, expanded);
-                return self.spawn_git_commands(vec![cmd], false);
+                let cmds = build_unstage_cmds(self.snapshot.branch.is_unborn, &expanded);
+                return self.spawn_git_commands(cmds, false);
             }
             Message::MenuUnstageAll => {
                 let paths: Vec<String> = self
@@ -1134,42 +1195,47 @@ impl ChangesApp {
             }
             Message::MenuRevert { section, paths } => {
                 self.context_menu = None;
-                if self.busy {
+                if self.busy || section != ContextSection::Unstaged {
                     return Task::none();
                 }
-                let dirty_submodules: Vec<String> = if section == ContextSection::Unstaged {
-                    paths
-                        .iter()
-                        .filter(|p| {
-                            self.find_file(section, p).is_some_and(|f| {
-                                f.is_submodule
-                                    && !f.is_untracked
-                                    && !matches!(f.status_code.trim(), "A" | "??" | "R" | "C")
-                                    && f.submodule_summary.as_ref().is_some_and(|s| {
-                                        s.has_modified_content || s.has_untracked_content
-                                    })
-                            })
+                let revertable_paths: Vec<String> = paths
+                    .into_iter()
+                    .filter(|p| {
+                        self.find_file(section, p).is_some_and(is_unstaged_revertable)
+                    })
+                    .collect();
+                if revertable_paths.is_empty() {
+                    return Task::none();
+                }
+                let dirty_submodules: Vec<String> = revertable_paths
+                    .iter()
+                    .filter(|p| {
+                        self.find_file(section, p).is_some_and(|f| {
+                            f.is_submodule
+                                && f.submodule_summary.as_ref().is_some_and(|s| {
+                                    s.has_modified_content || s.has_untracked_content
+                                })
                         })
-                        .cloned()
-                        .collect()
-                } else {
-                    Vec::new()
-                };
+                    })
+                    .cloned()
+                    .collect();
                 if !dirty_submodules.is_empty() {
                     self.active_modal = Some(ActiveModal::RevertSubmoduleConfirm {
                         section,
-                        paths,
+                        paths: revertable_paths,
                         dirty_submodules,
                     });
                 } else {
-                    self.active_modal = Some(ActiveModal::RevertConfirm { section, paths });
+                    self.active_modal = Some(ActiveModal::RevertConfirm {
+                        section,
+                        paths: revertable_paths,
+                    });
                 }
             }
             Message::ConfirmRevert => {
                 if self.busy {
                     return Task::none();
                 }
-                // Staged の場合は先に HEAD へ reset（Unborn HEAD 時は rm --cached -r）してから、新規追加/未追跡以外の変更を checkout で破棄
                 let (section, paths) = match self.active_modal.take() {
                     Some(ActiveModal::RevertConfirm { section, paths }) => (section, paths),
                     other => {
@@ -1177,25 +1243,17 @@ impl ChangesApp {
                         return Task::none();
                     }
                 };
+                let (normal_paths, submod_paths) =
+                    self.partition_revert_paths(section, &paths);
                 let mut cmds = Vec::new();
-                if section == ContextSection::Staged {
-                    cmds.push(build_unstage_cmd(
-                        self.snapshot.branch.is_unborn,
-                        paths.clone(),
-                    ));
+                if !normal_paths.is_empty() {
+                    cmds.extend(build_chunked_git_commands(&["checkout", "--"], &normal_paths));
                 }
-                let checkout_paths: Vec<String> = paths
-                    .into_iter()
-                    .filter(|p| {
-                        !self
-                            .find_file(section, p)
-                            .is_some_and(|f| matches!(f.status_code.trim(), "A" | "??" | "R" | "C"))
-                    })
-                    .collect();
-                if !checkout_paths.is_empty() {
-                    let mut checkout = vec!["checkout".into(), "--".into()];
-                    checkout.extend(checkout_paths);
-                    cmds.push(checkout);
+                if !submod_paths.is_empty() {
+                    cmds.extend(build_chunked_git_commands(
+                        &["submodule", "update", "--force", "--"],
+                        &submod_paths,
+                    ));
                 }
                 if cmds.is_empty() {
                     return Task::none();
@@ -1217,19 +1275,11 @@ impl ChangesApp {
                         return Task::none();
                     }
                 };
+                let (normal_paths, submod_paths) =
+                    self.partition_revert_paths(section, &paths);
                 let mut cmds = Vec::new();
-                let checkout_paths: Vec<String> = paths
-                    .into_iter()
-                    .filter(|p| {
-                        !self
-                            .find_file(section, p)
-                            .is_some_and(|f| matches!(f.status_code.trim(), "A" | "??" | "R" | "C"))
-                    })
-                    .collect();
-                if !checkout_paths.is_empty() {
-                    let mut checkout = vec!["checkout".into(), "--".into()];
-                    checkout.extend(checkout_paths);
-                    cmds.push(checkout);
+                if !normal_paths.is_empty() {
+                    cmds.extend(build_chunked_git_commands(&["checkout", "--"], &normal_paths));
                 }
                 if discard_inside {
                     for submod in dirty_submodules {
@@ -1242,6 +1292,12 @@ impl ChangesApp {
                         ]);
                         cmds.push(vec!["-C".into(), submod, "clean".into(), "-fd".into()]);
                     }
+                }
+                if !submod_paths.is_empty() {
+                    cmds.extend(build_chunked_git_commands(
+                        &["submodule", "update", "--force", "--"],
+                        &submod_paths,
+                    ));
                 }
                 if cmds.is_empty() {
                     return Task::none();
@@ -1313,14 +1369,16 @@ impl ChangesApp {
                         match state.kind {
                             DeleteKind::Untracked => delete_untracked_files(&dir, &state.paths),
                             DeleteKind::TrackedForce => {
-                                let mut cmd = vec!["rm".into(), "-f".into(), "--".into()];
-                                cmd.extend(state.paths);
-                                run_git_sequence(&dir, &[cmd])
+                                let cmds = build_chunked_git_commands(
+                                    &["rm", "-f", "--"],
+                                    &state.paths,
+                                );
+                                run_git_sequence(&dir, &cmds)
                             }
                             DeleteKind::Mixed { tracked, untracked } => {
-                                let mut cmd = vec!["rm".into(), "-f".into(), "--".into()];
-                                cmd.extend(tracked);
-                                run_git_sequence(&dir, &[cmd])?;
+                                let cmds =
+                                    build_chunked_git_commands(&["rm", "-f", "--"], &tracked);
+                                run_git_sequence(&dir, &cmds)?;
                                 delete_untracked_files(&dir, &untracked)
                             }
                         }
@@ -1860,7 +1918,7 @@ impl ChangesApp {
                         )
                         .padding([0, 6])
                         .style(section_action_button_style);
-                        if !is_filtering && !self.snapshot.staged.is_empty() {
+                        if !self.busy && !is_filtering && !self.snapshot.staged.is_empty() {
                             btn = btn.on_press(Message::MenuUnstageAll);
                         }
                         header_row = header_row.push(btn);
@@ -1870,7 +1928,12 @@ impl ChangesApp {
                         )
                         .padding([0, 6])
                         .style(section_action_button_style);
-                        if !is_filtering && !self.snapshot.unstaged.is_empty() {
+                        let has_stageable = self
+                            .snapshot
+                            .unstaged
+                            .iter()
+                            .any(|f| !is_dirty_only_submodule(f));
+                        if !self.busy && !is_filtering && has_stageable {
                             btn = btn.on_press(Message::MenuStageAll);
                         }
                         header_row = header_row.push(btn);
@@ -2389,21 +2452,6 @@ impl ChangesApp {
                         Message::MenuUnstage(menu.paths.clone()),
                     ));
                     item_count += 1;
-                    let has_revertable = menu.paths.iter().any(|p| {
-                        self.find_file(menu.section, p)
-                            .is_some_and(|f| !matches!(f.status_code.trim(), "A" | "R" | "C" | "??"))
-                    });
-                    if has_revertable {
-                        items = items.push(icon_menu_button(
-                            icons::REVERT,
-                            "Revert",
-                            Message::MenuRevert {
-                                section: menu.section,
-                                paths: menu.paths.clone(),
-                            },
-                        ));
-                        item_count += 1;
-                    }
                     items = items.push(rule::horizontal(1));
                     sep_count += 1;
                 }
@@ -2430,15 +2478,21 @@ impl ChangesApp {
             }
             ContextSection::Unstaged => {
                 if !self.busy {
-                    items = items.push(icon_menu_button(
-                        icons::PLUS,
-                        "Stage",
-                        Message::MenuStage(menu.paths.clone()),
-                    ));
-                    item_count += 1;
+                    let has_stageable = menu.paths.iter().any(|p| {
+                        self.find_file(menu.section, p)
+                            .is_none_or(|f| !is_dirty_only_submodule(f))
+                    });
+                    if has_stageable {
+                        items = items.push(icon_menu_button(
+                            icons::PLUS,
+                            "Stage",
+                            Message::MenuStage(menu.paths.clone()),
+                        ));
+                        item_count += 1;
+                    }
                     let has_revertable = menu.paths.iter().any(|p| {
                         self.find_file(menu.section, p)
-                            .is_some_and(|f| !matches!(f.status_code.trim(), "??" | "A" | "R" | "C"))
+                            .is_some_and(is_unstaged_revertable)
                     });
                     if has_revertable {
                         items = items.push(icon_menu_button(
@@ -2451,8 +2505,10 @@ impl ChangesApp {
                         ));
                         item_count += 1;
                     }
-                    items = items.push(rule::horizontal(1));
-                    sep_count += 1;
+                    if has_stageable || has_revertable {
+                        items = items.push(rule::horizontal(1));
+                        sep_count += 1;
+                    }
                 }
                 items = push_common_refs(items, &mut item_count);
                 if !self.busy {
@@ -2897,7 +2953,12 @@ impl ChangesApp {
 
         match self.settings.tool_kind {
             DiffMergeToolKind::BuiltIn => {
-                if is_file_binary(&self.working_dir.join(&fc.path)) {
+                if is_section_file_binary(
+                    &self.working_dir,
+                    fc,
+                    is_staged,
+                    self.snapshot.branch.is_unborn,
+                ) {
                     self.active_modal = Some(ActiveModal::Error(
                         tr(self.lang(), TextKey::BinaryFileSkipMessage).to_string(),
                     ));
@@ -3274,7 +3335,71 @@ where
     plan
 }
 
-/// Staged ファイルの Unstage 対象パス列を展開します（リネーム等で `orig_path` がある場合は移動元も含め、重複を排除します）。
+/// コマンドライン長上限（Windows 32KB）を回避するための 1 チャンクあたりの最大パス文字数合計。
+const GIT_CMD_MAX_PATH_BYTES: usize = 8192;
+
+/// `prefix`（例: `["add", "--"]`）と `paths` から、安全な引数長ごとに分割した Git コマンド列を構築します。
+fn build_chunked_git_commands(prefix: &[&str], paths: &[String]) -> Vec<Vec<String>> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let mut cmds = Vec::new();
+    let mut current: Vec<String> = prefix.iter().map(|s| (*s).to_string()).collect();
+    let mut current_bytes = 0usize;
+    let prefix_len = prefix.len();
+
+    for p in paths {
+        let p_bytes = p.len() + 1;
+        if current.len() > prefix_len && current_bytes + p_bytes > GIT_CMD_MAX_PATH_BYTES {
+            cmds.push(current);
+            current = prefix.iter().map(|s| (*s).to_string()).collect();
+            current_bytes = 0;
+        }
+        current_bytes += p_bytes;
+        current.push(p.clone());
+    }
+    if current.len() > prefix_len {
+        cmds.push(current);
+    }
+    cmds
+}
+
+/// セクションに応じたバイナリ判定（Staged は Index/HEAD、Unstaged は作業ツリー実体）を行います。
+fn is_section_file_binary(
+    working_dir: &Path,
+    fc: &FileChange,
+    is_staged: bool,
+    is_unborn: bool,
+) -> bool {
+    if is_staged {
+        if fc.status_code.trim() == "D" {
+            if is_unborn {
+                return false;
+            }
+            let target = fc.orig_path.as_deref().unwrap_or(&fc.path);
+            return is_revision_binary(working_dir, "HEAD", target);
+        }
+        return is_revision_binary(working_dir, ":0", &fc.path);
+    }
+    is_file_binary(&working_dir.join(&fc.path))
+}
+
+/// Submodule が「コミットポインタ変更なしの内部 dirty のみ」であるかを判定します。
+fn is_dirty_only_submodule(fc: &FileChange) -> bool {
+    if !fc.is_submodule || fc.is_untracked {
+        return false;
+    }
+    fc.submodule_summary
+        .as_ref()
+        .is_some_and(|s| s.old_commit == s.new_commit)
+}
+
+/// Unstaged セクションで Revert 可能かどうかを判定します。
+fn is_unstaged_revertable(fc: &FileChange) -> bool {
+    !fc.is_untracked && !matches!(fc.status_code.trim(), "??" | "A" | "R" | "C")
+}
+
+/// Staged ファイルの Unstage 対象パス列を展開します（リネーム `R` の移動元も含め、重複を排除します）。
 fn expand_unstage_paths<'a, F>(paths: &[String], find_staged: F) -> Vec<String>
 where
     F: Fn(&str) -> Option<&'a FileChange>,
@@ -3285,23 +3410,24 @@ where
         if seen.insert(p.clone()) {
             out.push(p.clone());
         }
-        if let Some(orig) = find_staged(p).and_then(|fc| fc.orig_path.as_ref())
-            && seen.insert(orig.clone()) {
-                out.push(orig.clone());
-            }
+        if let Some(fc) = find_staged(p)
+            && fc.status_code.trim() == "R"
+            && let Some(orig) = fc.orig_path.as_ref()
+            && seen.insert(orig.clone())
+        {
+            out.push(orig.clone());
+        }
     }
     out
 }
 
-/// Unstage コマンドを構築します（Unborn HEAD 時は `git rm --cached -r --` を使用）。
-fn build_unstage_cmd(is_unborn: bool, paths: Vec<String>) -> Vec<String> {
-    let mut cmd = if is_unborn {
-        vec!["rm".into(), "--cached".into(), "-r".into(), "--".into()]
+/// Unstage コマンド列を構築します（Unborn HEAD 時は `git rm --cached -f -r --` を使用）。
+fn build_unstage_cmds(is_unborn: bool, paths: &[String]) -> Vec<Vec<String>> {
+    if is_unborn {
+        build_chunked_git_commands(&["rm", "--cached", "-f", "-r", "--"], paths)
     } else {
-        vec!["reset".into(), "HEAD".into(), "--".into()]
-    };
-    cmd.extend(paths);
-    cmd
+        build_chunked_git_commands(&["reset", "HEAD", "--"], paths)
+    }
 }
 
 /// Rebase 継続時に編集済みコミットメッセージを書き戻し、`-c commit.cleanup=whitespace` 付きで `rebase --continue` を実行します。
@@ -3547,13 +3673,16 @@ fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
 
 /// ステータスコードに応じた表示色を返します。
 fn status_code_color(code: &str) -> Color {
-    match code {
-        "M" => crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitModified),
-        "A" => crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitAdded),
-        "D" => crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitDeleted),
-        "R" | "C" => crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitRenamed),
-        "UU" | "AA" | "DD" => crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitConflict),
-        _ => crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary),
+    let theme = crate::theme::current_resolved_theme();
+    match code.trim() {
+        "M" | "T" => crate::theme::color(theme, crate::theme::ColorKey::GitModified),
+        "A" => crate::theme::color(theme, crate::theme::ColorKey::GitAdded),
+        "D" => crate::theme::color(theme, crate::theme::ColorKey::GitDeleted),
+        "R" | "C" => crate::theme::color(theme, crate::theme::ColorKey::GitRenamed),
+        "UU" | "AA" | "DD" | "AU" | "UA" | "DU" | "UD" => {
+            crate::theme::color(theme, crate::theme::ColorKey::GitConflict)
+        }
+        _ => crate::theme::color(theme, crate::theme::ColorKey::TextSecondary),
     }
 }
 
@@ -3760,13 +3889,26 @@ mod tests {
     #[test]
     fn test_build_unstage_cmd_unborn_and_normal() {
         assert_eq!(
-            build_unstage_cmd(true, vec!["a.txt".into()]),
-            vec!["rm", "--cached", "-r", "--", "a.txt"]
+            build_unstage_cmds(true, &["a.txt".into()]),
+            vec![vec!["rm", "--cached", "-f", "-r", "--", "a.txt"]]
         );
         assert_eq!(
-            build_unstage_cmd(false, vec!["a.txt".into()]),
-            vec!["reset", "HEAD", "--", "a.txt"]
+            build_unstage_cmds(false, &["a.txt".into()]),
+            vec![vec!["reset", "HEAD", "--", "a.txt"]]
         );
+    }
+
+    #[test]
+    fn test_build_chunked_git_commands_splits_long_lists() {
+        let long_path = "a/".repeat(2500) + "file.txt";
+        let paths = vec![long_path.clone(), long_path.clone(), long_path.clone()];
+        let cmds = build_chunked_git_commands(&["add", "--"], &paths);
+        assert_eq!(cmds.len(), 3);
+        for cmd in cmds {
+            assert_eq!(cmd[0], "add");
+            assert_eq!(cmd[1], "--");
+            assert_eq!(cmd.len(), 3);
+        }
     }
 
     #[test]
@@ -4067,7 +4209,15 @@ mod tests {
             FileChange {
                 path: "src/new_name.rs".to_string(),
                 orig_path: Some("src/old_name.rs".to_string()),
-                status_code: "R".to_string(),
+                status_code: "R ".to_string(),
+                is_untracked: false,
+                is_submodule: false,
+                submodule_summary: None,
+            },
+            FileChange {
+                path: "src/copied.rs".to_string(),
+                orig_path: Some("src/copy_src.rs".to_string()),
+                status_code: "C ".to_string(),
                 is_untracked: false,
                 is_submodule: false,
                 submodule_summary: None,
@@ -4075,7 +4225,7 @@ mod tests {
             FileChange {
                 path: "src/modified.rs".to_string(),
                 orig_path: None,
-                status_code: "M".to_string(),
+                status_code: "M ".to_string(),
                 is_untracked: false,
                 is_submodule: false,
                 submodule_summary: None,
@@ -4083,6 +4233,7 @@ mod tests {
         ];
         let selected = vec![
             "src/new_name.rs".to_string(),
+            "src/copied.rs".to_string(),
             "src/modified.rs".to_string(),
             "src/old_name.rs".to_string(),
             "src/modified.rs".to_string(),
@@ -4090,7 +4241,12 @@ mod tests {
         let expanded = expand_unstage_paths(&selected, |p| staged.iter().find(|f| f.path == p));
         assert_eq!(
             expanded,
-            vec!["src/new_name.rs", "src/old_name.rs", "src/modified.rs"]
+            vec![
+                "src/new_name.rs",
+                "src/old_name.rs",
+                "src/copied.rs",
+                "src/modified.rs"
+            ]
         );
     }
 
@@ -4775,6 +4931,98 @@ mod tests {
         let _ = app.update(Message::ContinueSpecialState);
         assert!(!app.busy);
         assert!(matches!(app.active_modal, Some(ActiveModal::Error(_))));
+    }
+
+    #[test]
+    fn test_status_code_color_trims_and_covers_all_conflicts() {
+        let theme = crate::theme::current_resolved_theme();
+        let mod_color = crate::theme::color(theme, crate::theme::ColorKey::GitModified);
+        let conflict_color = crate::theme::color(theme, crate::theme::ColorKey::GitConflict);
+        assert_eq!(status_code_color("M "), mod_color);
+        assert_eq!(status_code_color(" M"), mod_color);
+        assert_eq!(status_code_color("T "), mod_color);
+        for code in ["UU", "AA", "DD", "AU", "UA", "DU", "UD"] {
+            assert_eq!(status_code_color(code), conflict_color);
+        }
+    }
+
+    #[test]
+    fn test_prune_selection_to_snapshot_and_submodule_helpers() {
+        let dirty_only_sub = FileChange {
+            status_code: " M".to_string(),
+            path: "libs/sub".to_string(),
+            orig_path: None,
+            is_untracked: false,
+            is_submodule: true,
+            submodule_summary: Some(crate::views::changes_data::SubmoduleSummary {
+                old_commit: Some("1111111".to_string()),
+                new_commit: Some("1111111".to_string()),
+                has_modified_content: true,
+                has_untracked_content: false,
+            }),
+        };
+        assert!(is_dirty_only_submodule(&dirty_only_sub));
+        assert!(is_unstaged_revertable(&dirty_only_sub));
+
+        let mut app = ChangesApp {
+            working_dir: PathBuf::from("."),
+            window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            snapshot: ChangesSnapshot::default(),
+            loading: false,
+            busy: false,
+            request_id: 1,
+            filter_text: String::new(),
+            show_ignored: false,
+            collapsed_unmerged: false,
+            collapsed_staged: false,
+            collapsed_unstaged: false,
+            collapsed_ignored: false,
+            scroll_offset_y: 0.0,
+            viewport_height: 600.0,
+            list_scroll_id: Id::unique(),
+            cached_rows: Vec::new(),
+            row_offsets: Vec::new(),
+            last_refresh_at: None,
+            selected_section: Some(ContextSection::Unstaged),
+            selected_paths: HashSet::from(["a.rs".to_string(), "b.rs".to_string()]),
+            last_selected_path: Some((ContextSection::Unstaged, "b.rs".to_string())),
+            modifiers: Modifiers::empty(),
+            cursor_position: Point::ORIGIN,
+            last_click: None,
+            commit_title: String::new(),
+            commit_body: text_editor::Content::new(),
+            footer_height: 180.0,
+            dragging_editor_splitter: false,
+            drag_start_y: 0.0,
+            drag_start_height: 180.0,
+            preset_applied_for_special: false,
+            pending_commit_message: None,
+            pending_resolved_submodules: Vec::new(),
+            amend: false,
+            new_branch: false,
+            new_branch_name: String::new(),
+            context_menu: None,
+            active_modal: None,
+            settings: AppSettings::default(),
+        };
+
+        let _ = app.update(Message::SnapshotLoaded {
+            request_id: 1,
+            result: Ok(ChangesSnapshot {
+                unstaged: vec![FileChange {
+                    status_code: " M".to_string(),
+                    path: "a.rs".to_string(),
+                    orig_path: None,
+                    is_untracked: false,
+                    is_submodule: false,
+                    submodule_summary: None,
+                }],
+                ..Default::default()
+            }),
+        });
+        assert_eq!(app.selected_section, Some(ContextSection::Unstaged));
+        assert_eq!(app.selected_paths, HashSet::from(["a.rs".to_string()]));
+        assert_eq!(app.last_selected_path, None);
     }
 }
 

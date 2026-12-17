@@ -281,22 +281,25 @@ enum ViewState<T> {
 #### UI 表現・エッジケース・アクション仕様
 - **Unborn HEAD 対応**:
   - `git rev-parse --verify HEAD` で `is_unborn` を判定する。
-  - Unborn 時は Staged 一括アンステージに `git rm --cached -r .` を使用し、Staged Diff の比較元は空バイト列扱いとする。
+  - Unborn 時は Unstage に `git rm --cached -f -r --` を使用する。
+  - Staged Diff の比較元は空バイト列扱いとする。
 - **パスコピー (`Copy Full Path` / `Copy Relative Path`)**:
   - 全セクション（`Unmerged` / `Staged` / `Unstaged` / `Ignored`）で単一・複数選択に対応し、選択パスを改行（`\n`）区切りでクリップボードへコピーする。
   - 削除済みファイル（`D`）にも対応するため `fs::canonicalize` は使用しない。
   - `working_dir` から `\\?\` プレフィックス除去・末尾スラッシュトリム・OS 標準セパレータ正規化（Windows は `\`）を行って結合する。
 - **ディレクトリ・バイナリ Diff 抑止**:
   - 非 Submodule のディレクトリ（末尾 `/` または `is_dir()`）は Diff 起動を抑止する。
-  - 通常ファイルは先頭 8KB でバイナリ判定し、**内蔵ビューア（`BuiltIn`）選択時のみ** Diff / Merge をスキップする。
-    - ダブルクリック時はバイナリ非対応ダイアログを表示する。
+  - 通常ファイルは先頭 8KB でバイナリ判定する（Staged は Index/HEAD、Unstaged は作業ツリー実体）。
+    - **内蔵ビューア（`BuiltIn`）選択時のみ** Diff / Merge をスキップし、ダブルクリック時はバイナリ非対応ダイアログを表示する。
     - 外部ツール選択時はバイナリもそのまま外部ツールへ渡す。
 - **Submodule 行と専用 Diff**:
   - 状態サマリー表示:
     - ポインタ変化時: `libs/core [Submodule: a1b2c3d → e4f5g6h]`
     - 内部変更時: `tr()` 経由で modified / untracked 表記
   - ダブルクリック／`Diff` 時はツール設定に関わらず `--internal-submodule-diff` を別プロセス起動する。
-  - `Revert` 時は `git checkout -- <path>` に加え、サブモジュール内部の未コミット変更も破棄するか確認ダイアログで選択可能とする。
+  - `Revert` 時は `git submodule update --force -- <path>` を実行し、内部 dirty 時は `reset --hard` / `clean -fd` の実行可否も確認ダイアログで選択可能とする。
+- **一括コマンドのチャンク分割**:
+  - Stage / Unstage / Revert / Delete のパス引数は安全長（8,192 bytes 単位）でチャンク分割し、Windows のコマンドライン長上限を回避する。
 - **ヘッダー・セクション見出し・フィルター**:
   - 通常時（非特殊状態・`index.lock` なし）は `Status: Normal` 行を省略し、`Branch:` 行右端に `[↻]` を配置する。
   - ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調する（Logs 画面ヘッダー・Branch / Tag 画面の現在ブランチ表示とも共通）。
