@@ -488,13 +488,19 @@ pub fn parse_porcelain_v2_z(
             let _tag = parts.next();
             let xy = parts.next().unwrap_or("..");
             let sub = parts.next().unwrap_or("....");
-            for _ in 0..5 {
+            let m_h = parts.next().unwrap_or("");
+            let m_i = parts.next().unwrap_or("");
+            let m_w = parts.next().unwrap_or("");
+            for _ in 0..2 {
                 let _ = parts.next();
             }
             let Some(path) = parts.next() else {
                 continue;
             };
-            let is_sub = sub.starts_with('S');
+            let is_sub = sub.starts_with('S')
+                || m_h == "160000"
+                || m_i == "160000"
+                || m_w == "160000";
             let mut chars = xy.chars();
             let x = match chars.next().unwrap_or('.') {
                 '.' => ' ',
@@ -531,7 +537,10 @@ pub fn parse_porcelain_v2_z(
             let _tag = parts.next();
             let xy = parts.next().unwrap_or("..");
             let sub = parts.next().unwrap_or("....");
-            for _ in 0..6 {
+            let m_h = parts.next().unwrap_or("");
+            let m_i = parts.next().unwrap_or("");
+            let m_w = parts.next().unwrap_or("");
+            for _ in 0..3 {
                 let _ = parts.next();
             }
             let Some(path) = parts.next() else {
@@ -540,7 +549,10 @@ pub fn parse_porcelain_v2_z(
             let orig_path = tokens
                 .next()
                 .map(|t| String::from_utf8_lossy(t).into_owned());
-            let is_sub = sub.starts_with('S');
+            let is_sub = sub.starts_with('S')
+                || m_h == "160000"
+                || m_i == "160000"
+                || m_w == "160000";
             let mut chars = xy.chars();
             let x = match chars.next().unwrap_or('.') {
                 '.' => ' ',
@@ -578,13 +590,21 @@ pub fn parse_porcelain_v2_z(
             let _tag = parts.next();
             let xy = parts.next().unwrap_or("UU");
             let sub = parts.next().unwrap_or("....");
-            for _ in 0..7 {
+            let m1 = parts.next().unwrap_or("");
+            let m2 = parts.next().unwrap_or("");
+            let m3 = parts.next().unwrap_or("");
+            let m_w = parts.next().unwrap_or("");
+            for _ in 0..3 {
                 let _ = parts.next();
             }
             let Some(path) = parts.next() else {
                 continue;
             };
-            let is_sub = sub.starts_with('S');
+            let is_sub = sub.starts_with('S')
+                || m1 == "160000"
+                || m2 == "160000"
+                || m3 == "160000"
+                || m_w == "160000";
             unmerged.push(FileChange {
                 status_code: xy.to_string(),
                 path: path.to_string(),
@@ -956,5 +976,15 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_parse_porcelain_v2_z_detects_submodule_by_160000_mode_when_sub_is_n() {
+        let raw = b"u DD N... 160000 160000 000000 000000 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 0000000000000000000000000000000000000000 libs/deleted_sub\0";
+        let (_branch, unmerged, _staged, _unstaged, _ignored) = parse_porcelain_v2_z(raw);
+        assert_eq!(unmerged.len(), 1);
+        assert_eq!(unmerged[0].path, "libs/deleted_sub");
+        assert_eq!(unmerged[0].status_code, "DD");
+        assert!(unmerged[0].is_submodule);
     }
 }

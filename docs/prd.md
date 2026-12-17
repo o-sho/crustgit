@@ -315,9 +315,9 @@
 | **Unmerged** | `Merge`（ダブルクリック可） | 単一のみ（削除競合 `DU`/`UD`/`DD`・片側追加競合 `AU`/`UA`・Submodule 競合不可、内蔵ビューア時はバイナリ不可） | Settings 設定の内蔵 Merge ビューアまたは外部ツールを起動。 |
 | **Unmerged** | `Log` | 単一のみ | 対象ファイルの Logs 画面を起動。 |
 | **Unmerged** | `Open in Explorer` | 単一のみ | エクスプローラーで対象ファイルを選択して開く（削除済みで親フォルダも無い場合は警告ダイアログ）。 |
-| **Unmerged** | `Resolve Ours` | 単一 / 複数 | `--ours` ＋ `add`（削除側は `git rm -f`）。Submodule はインデックスのみ更新し、実体 `HEAD` と異なる場合は `Submodule Update` の案内モーダルを表示。 |
-| **Unmerged** | `Resolve Theirs` | 単一 / 複数 | `--theirs` ＋ `add`（削除側は `git rm -f`）。Submodule はインデックスのみ更新し、実体 `HEAD` と異なる場合は `Submodule Update` の案内モーダルを表示。 |
-| **Unmerged** | `Resolve Current` | 単一 / 複数 | `git add`（作業ツリーに存在しない場合は `git rm -f`、Submodule は初期化済みのみ `add`）。 |
+| **Unmerged** | `Resolve Ours` | 単一 / 複数 | `--ours` ＋ `add`（削除側は `git rm -f`、Rebase 中は `(Upstream)` を補足）。Submodule はインデックスのみ更新し、実体 `HEAD` と異なる場合は案内モーダルを表示。 |
+| **Unmerged** | `Resolve Theirs` | 単一 / 複数 | `--theirs` ＋ `add`（削除側は `git rm -f`、Rebase 中は `(Current)` を補足）。Submodule はインデックスのみ更新し、実体 `HEAD` と異なる場合は案内モーダルを表示。 |
+| **Unmerged** | `Resolve Current` | 単一 / 複数 | `git add`（不在時は `git rm -f`、マーカー残存時は確認モーダル表示。Submodule は初期化済みのみ `add`、未初期化時はエラー案内）。 |
 | **Ignored** | `Open in Explorer` | 単一のみ | エクスプローラーで対象ファイル・フォルダを選択して開く（存在しない場合は警告ダイアログ）。 |
 | **Ignored** | `Stage (Force add)` | 単一 / 複数 | `git add -f <paths>` で強制ステージングして `Staged` へ移動。 |
 | **Ignored** | `Delete` | 単一 / 複数 | 確認ダイアログ後、ディスクから削除。 |

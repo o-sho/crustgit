@@ -129,6 +129,11 @@ pub enum ActiveModal {
     CreateStash(crate::views::stash::CreateStashState),
     /// Submodule コンフリクト解消後の同期案内モーダル。
     SubmoduleConflictResolved(Vec<String>),
+    /// `Resolve Current` 実行時にコンフリクトマーカーが残存していた場合の確認モーダル。
+    ResolveCurrentMarkersConfirm {
+        paths: Vec<String>,
+        marked_paths: Vec<String>,
+    },
     /// エラーメッセージ表示モーダル。
     Error(String),
 }
@@ -300,11 +305,15 @@ pub enum Message {
     },
     /// コンテキストメニュー操作: Merge。
     MenuMerge(String),
+    /// 外部マージツール起動完了（失敗時エラー通知用）。
+    ExternalMergeFinished(Result<(), String>),
     /// コンテキストメニュー操作: Resolve Ours / Theirs / Current。
     MenuResolve {
         mode: ResolveMode,
         paths: Vec<String>,
     },
+    /// コンフリクトマーカー残存確認モーダルから `Resolve Current` を強制実行。
+    ConfirmResolveCurrent,
     /// Submodule コンフリクト解消後の同期案内モーダルから `submodule-update` を起動。
     RunSubmoduleUpdateForResolved(Vec<String>),
     /// ウィンドウリサイズ。
@@ -600,6 +609,7 @@ impl ChangesApp {
                         self.pending_commit_message = None;
                         self.pending_resolved_submodules.clear();
                         self.active_modal = Some(ActiveModal::Error(e));
+                        return self.trigger_refresh();
                     }
                 }
             }
@@ -757,9 +767,11 @@ impl ChangesApp {
                     .filter(|_| section == ContextSection::Unmerged)
                     .and_then(|p| self.find_file(section, p))
                     .is_some_and(|fc| {
+                        let full_path = self.working_dir.join(&fc.path);
+                        let exists_file = fs::symlink_metadata(&full_path).is_ok_and(|m| !m.is_dir());
                         let is_bin = self.settings.tool_kind == DiffMergeToolKind::BuiltIn
-                            && is_file_binary(&self.working_dir.join(&fc.path));
-                        !is_non_text_merge_conflict(fc) && !is_bin
+                            && is_file_binary(&full_path);
+                        !is_non_text_merge_conflict(fc) && exists_file && !is_bin
                     });
                 self.context_menu = Some(ContextMenuState {
                     position: self.cursor_position,
@@ -846,7 +858,8 @@ impl ChangesApp {
                     ));
                     return Task::none();
                 }
-                if self.snapshot.staged.is_empty() && !amend {
+                let is_merging = self.snapshot.special_status == Some(SpecialStatus::Merging);
+                if self.snapshot.staged.is_empty() && !amend && !is_merging {
                     self.active_modal = Some(ActiveModal::Error(
                         tr(self.lang(), TextKey::NoStagedFilesCommitError).to_string(),
                     ));
@@ -929,6 +942,12 @@ impl ChangesApp {
                     return Task::none();
                 };
                 if !self.snapshot.unmerged.is_empty() {
+                    return Task::none();
+                }
+                if st != SpecialStatus::Rebasing && self.commit_title.trim().is_empty() {
+                    self.active_modal = Some(ActiveModal::Error(
+                        tr(self.lang(), TextKey::CommitMessageEmptyError).to_string(),
+                    ));
                     return Task::none();
                 }
                 let msg = join_commit_message(&self.commit_title, &self.commit_body.text());
@@ -1314,33 +1333,56 @@ impl ChangesApp {
             }
             Message::MenuMerge(path) => {
                 self.context_menu = None;
-                self.launch_merge(&path);
+                return self.launch_merge(&path);
+            }
+            Message::ExternalMergeFinished(result) => {
+                if let Err(e) = result {
+                    self.active_modal = Some(ActiveModal::Error(e));
+                }
             }
             Message::MenuResolve { mode, paths } => {
                 self.context_menu = None;
                 if self.busy {
                     return Task::none();
                 }
-                let plan = build_resolve_plan(
-                    mode,
-                    &paths,
-                    |p| {
-                        self.find_file(ContextSection::Unmerged, p)
-                            .map(|f| (f.status_code.as_str(), f.is_submodule))
-                    },
-                    |p| self.working_dir.join(p).exists(),
-                    |p| {
-                        let submod = self.working_dir.join(p);
-                        submod.is_dir() && submod.join(".git").exists()
-                    },
-                    |p, stage| fetch_submodule_stage_hash(&self.working_dir, p, stage),
-                    |p| fetch_submodule_head_hash(&self.working_dir, p),
-                );
-                if plan.commands.is_empty() {
+                if mode == ResolveMode::Current {
+                    let marked_paths: Vec<String> = paths
+                        .iter()
+                        .filter(|p| {
+                            let is_sub = self
+                                .find_file(ContextSection::Unmerged, p)
+                                .is_some_and(|f| f.is_submodule);
+                            if is_sub {
+                                return false;
+                            }
+                            let full_path = self.working_dir.join(p);
+                            fs::symlink_metadata(&full_path).is_ok_and(|m| m.is_file())
+                                && file_has_conflict_markers(&full_path)
+                        })
+                        .cloned()
+                        .collect();
+                    if !marked_paths.is_empty() {
+                        self.active_modal = Some(ActiveModal::ResolveCurrentMarkersConfirm {
+                            paths,
+                            marked_paths,
+                        });
+                        return Task::none();
+                    }
+                }
+                return self.execute_resolve(mode, &paths);
+            }
+            Message::ConfirmResolveCurrent => {
+                if self.busy {
                     return Task::none();
                 }
-                self.pending_resolved_submodules = plan.resolved_submodules;
-                return self.spawn_git_commands(plan.commands, false);
+                let paths = match self.active_modal.take() {
+                    Some(ActiveModal::ResolveCurrentMarkersConfirm { paths, .. }) => paths,
+                    other => {
+                        self.active_modal = other;
+                        return Task::none();
+                    }
+                };
+                return self.execute_resolve(ResolveMode::Current, &paths);
             }
             Message::RunSubmoduleUpdateForResolved(paths) => {
                 self.active_modal = None;
@@ -2191,8 +2233,9 @@ impl ChangesApp {
         }
 
         let has_message = !self.commit_title.trim().is_empty();
+        let is_merging = self.snapshot.special_status == Some(SpecialStatus::Merging);
         let can_commit = self.snapshot.unmerged.is_empty()
-            && (!self.snapshot.staged.is_empty() || amend_checked)
+            && (!self.snapshot.staged.is_empty() || amend_checked || is_merging)
             && has_message
             && !is_rebasing
             && !self.busy;
@@ -2293,9 +2336,21 @@ impl ChangesApp {
                         has_top_items = true;
                     }
                 if !self.busy {
+                    let is_rebasing =
+                        self.snapshot.special_status == Some(SpecialStatus::Rebasing);
+                    let ours_label = if is_rebasing {
+                        "Resolve Ours (Upstream)"
+                    } else {
+                        "Resolve Ours"
+                    };
+                    let theirs_label = if is_rebasing {
+                        "Resolve Theirs (Current)"
+                    } else {
+                        "Resolve Theirs"
+                    };
                     items = items.push(icon_menu_button(
                         icons::ARROW_LEFT,
-                        "Resolve Ours",
+                        ours_label,
                         Message::MenuResolve {
                             mode: ResolveMode::Ours,
                             paths: menu.paths.clone(),
@@ -2303,7 +2358,7 @@ impl ChangesApp {
                     ));
                     items = items.push(icon_menu_button(
                         icons::ARROW_RIGHT,
-                        "Resolve Theirs",
+                        theirs_label,
                         Message::MenuResolve {
                             mode: ResolveMode::Theirs,
                             paths: menu.paths.clone(),
@@ -2735,6 +2790,35 @@ impl ChangesApp {
                     Message::NoOp,
                 );
             }
+            ActiveModal::ResolveCurrentMarkersConfirm { marked_paths, .. } => {
+                let path_list = marked_paths.join("\n");
+                let body = column![
+                    text(tr(self.lang(), TextKey::ConfirmResolveCurrentMarkersMessage)).size(13),
+                    scrollable(
+                        text(path_list)
+                            .font(crate::fonts::mono_font())
+                            .size(12),
+                    )
+                    .height(Length::Shrink),
+                ]
+                .spacing(8);
+                return crate::views::message_modal(
+                    crate::views::ModalSeverity::Warning,
+                    tr(self.lang(), TextKey::ConfirmResolveCurrentMarkersTitle),
+                    body,
+                    480.0,
+                    None,
+                    vec![
+                        button(text(tr(self.lang(), TextKey::ResolveAnywayButton)))
+                            .on_press(Message::ConfirmResolveCurrent)
+                            .into(),
+                        button(text(tr(self.lang(), TextKey::CancelButton)))
+                            .on_press(Message::CloseModal)
+                            .into(),
+                    ],
+                    Message::NoOp,
+                );
+            }
         };
 
         let card = container(card_content)
@@ -2835,18 +2919,60 @@ impl ChangesApp {
         }
     }
 
+    /// コンフリクト解決プランを構築し、Git コマンド列を非同期実行します。
+    fn execute_resolve(&mut self, mode: ResolveMode, paths: &[String]) -> Task<Message> {
+        let plan = build_resolve_plan(
+            mode,
+            paths,
+            |p| {
+                self.find_file(ContextSection::Unmerged, p)
+                    .map(|f| (f.status_code.as_str(), f.is_submodule))
+            },
+            |p| fs::symlink_metadata(self.working_dir.join(p)).is_ok_and(|m| !m.is_dir()),
+            |p| fs::symlink_metadata(self.working_dir.join(p)).is_ok(),
+            |p| {
+                let submod = self.working_dir.join(p);
+                submod.is_dir() && submod.join(".git").exists()
+            },
+            |p, stage| fetch_submodule_stage_entry(&self.working_dir, p, stage),
+            |p| fetch_submodule_head_hash(&self.working_dir, p),
+        );
+        if plan.commands.is_empty() {
+            if !plan.uninitialized_submodules.is_empty() {
+                self.active_modal = Some(ActiveModal::Error(
+                    tr(
+                        self.lang(),
+                        TextKey::UninitializedSubmoduleResolveCurrentError,
+                    )
+                    .to_string(),
+                ));
+            }
+            return Task::none();
+        }
+        self.pending_resolved_submodules = plan.resolved_submodules;
+        self.spawn_git_commands(plan.commands, false)
+    }
+
     /// 競合ファイルの Merge ビュー（内蔵または外部ツール）を起動します。
-    fn launch_merge(&mut self, rel_path: &str) {
+    fn launch_merge(&mut self, rel_path: &str) -> Task<Message> {
+        let full_path = self.working_dir.join(rel_path);
+        if !fs::symlink_metadata(&full_path).is_ok_and(|m| !m.is_dir()) {
+            self.active_modal = Some(ActiveModal::Error(
+                tr(self.lang(), TextKey::MergeTargetFileNotFound).to_string(),
+            ));
+            return Task::none();
+        }
         match self.settings.tool_kind {
             DiffMergeToolKind::BuiltIn => {
-                if is_file_binary(&self.working_dir.join(rel_path)) {
+                if is_file_binary(&full_path) {
                     self.active_modal = Some(ActiveModal::Error(
                         tr(self.lang(), TextKey::BinaryFileSkipMessage).to_string(),
                     ));
-                    return;
+                    return Task::none();
                 }
                 let wd = self.working_dir.to_string_lossy().to_string();
                 self.spawn_sub_exe(&["--internal-merge", &wd, rel_path]);
+                Task::none()
             }
             DiffMergeToolKind::VsCode | DiffMergeToolKind::WinMerge => {
                 let detected = detect_external_tools();
@@ -2857,7 +2983,7 @@ impl ChangesApp {
                             self.active_modal = Some(ActiveModal::Error(
                                 tr(self.lang(), TextKey::VsCodeNotDetected).to_string(),
                             ));
-                            return;
+                            return Task::none();
                         }
                     },
                     DiffMergeToolKind::WinMerge => match detected.winmerge {
@@ -2866,17 +2992,18 @@ impl ChangesApp {
                             self.active_modal = Some(ActiveModal::Error(
                                 tr(self.lang(), TextKey::WinMergeNotDetected).to_string(),
                             ));
-                            return;
+                            return Task::none();
                         }
                     },
-                    DiffMergeToolKind::BuiltIn => return,
+                    DiffMergeToolKind::BuiltIn => return Task::none(),
                 };
-                launch_external_merge(
-                    self.working_dir.clone(),
-                    rel_path.to_string(),
-                    self.settings.tool_kind,
-                    exe,
-                );
+                let wd = self.working_dir.clone();
+                let rel = rel_path.to_string();
+                let tool_kind = self.settings.tool_kind;
+                Task::perform(
+                    async move { launch_external_merge(wd, rel, tool_kind, exe) },
+                    Message::ExternalMergeFinished,
+                )
             }
         }
     }
@@ -2966,42 +3093,58 @@ fn is_non_text_merge_conflict(fc: &FileChange) -> bool {
     fc.is_submodule || matches!(fc.status_code.as_str(), "DU" | "UD" | "DD" | "AU" | "UA")
 }
 
-/// 競合解決の実行計画（Git コマンド列とインデックス解決されたサブモジュール一覧）。
+/// 競合解決の実行計画（Git コマンド列・事後案内対象サブモジュール・未初期化サブモジュール）。
 #[derive(Debug, Default, PartialEq, Eq)]
 struct ResolvePlan {
     commands: Vec<Vec<String>>,
     resolved_submodules: Vec<String>,
+    uninitialized_submodules: Vec<String>,
 }
 
-/// `git ls-files -u -- <path>` の出力から指定ステージ（2: Ours, 3: Theirs）のハッシュを取得します。
-fn parse_unmerged_stage_hash(stdout: &str, target_stage: u8) -> Option<String> {
+/// `git ls-files -u -z -- <path>` のヌル終端出力から対象パス・ステージ（2: Ours, 3: Theirs）の `(mode, hash)` を取得します。
+fn parse_unmerged_stage_entry_z(
+    raw: &[u8],
+    target_path: &str,
+    target_stage: u8,
+) -> Option<(String, String)> {
     let target_stage_str = target_stage.to_string();
-    for line in stdout.lines() {
-        let meta = line.split('\t').next()?;
+    let target_clean = target_path.trim_end_matches('/');
+    for entry in raw.split(|&b| b == 0) {
+        if entry.is_empty() {
+            continue;
+        }
+        let line = crate::git_runner::decode_git_output(entry);
+        let Some((meta, path)) = line.split_once('\t') else {
+            continue;
+        };
+        if path.trim_end_matches('/') != target_clean {
+            continue;
+        }
         let mut parts = meta.split_whitespace();
-        let _mode = parts.next()?;
+        let mode = parts.next()?;
         let hash = parts.next()?;
         let stage = parts.next()?;
         if stage == target_stage_str {
-            return Some(hash.to_string());
+            return Some((mode.to_string(), hash.to_string()));
         }
     }
     None
 }
 
-/// Unmerged 状態のサブモジュールについて、指定ステージ（2: Ours, 3: Theirs）のコミットハッシュを取得します。
-fn fetch_submodule_stage_hash(working_dir: &Path, path: &str, target_stage: u8) -> Option<String> {
+/// Unmerged 状態エントリについて、指定ステージ（2: Ours, 3: Theirs）の `(mode, hash)` を取得します。
+fn fetch_submodule_stage_entry(
+    working_dir: &Path,
+    path: &str,
+    target_stage: u8,
+) -> Option<(String, String)> {
     let out = new_git_command(working_dir, false)
-        .args(["ls-files", "-u", "--", path])
+        .args(["ls-files", "-u", "-z", "--", path])
         .output()
         .ok()?;
     if !out.status.success() {
         return None;
     }
-    parse_unmerged_stage_hash(
-        &crate::git_runner::decode_git_output(&out.stdout),
-        target_stage,
-    )
+    parse_unmerged_stage_entry_z(&out.stdout, path, target_stage)
 }
 
 /// 初期化済みサブモジュールの現在の `HEAD` コミットハッシュを取得します。
@@ -3024,20 +3167,23 @@ fn fetch_submodule_head_hash(working_dir: &Path, path: &str) -> Option<String> {
 }
 
 /// 競合解決モードと対象ファイル情報から実行する Git コマンド列と事後案内対象を構築します。
-fn build_resolve_plan<'a, F, G, H, I, J>(
+#[allow(clippy::too_many_arguments)]
+fn build_resolve_plan<'a, F, G, K, H, I, J>(
     mode: ResolveMode,
     paths: &[String],
     find_info: F,
     path_exists: G,
+    submod_dir_exists: K,
     submod_initialized: H,
-    find_stage_hash: I,
+    find_stage_entry: I,
     find_submod_head_hash: J,
 ) -> ResolvePlan
 where
     F: Fn(&str) -> Option<(&'a str, bool)>,
     G: Fn(&str) -> bool,
+    K: Fn(&str) -> bool,
     H: Fn(&str) -> bool,
-    I: Fn(&str, u8) -> Option<String>,
+    I: Fn(&str, u8) -> Option<(String, String)>,
     J: Fn(&str) -> Option<String>,
 {
     let mut plan = ResolvePlan::default();
@@ -3056,17 +3202,19 @@ where
                 if is_delete_side {
                     rm_paths.push(p.clone());
                 } else if is_submodule {
-                    if let Some(hash) = find_stage_hash(p, target_stage) {
-                        let needs_sync = find_submod_head_hash(p).as_deref() != Some(hash.as_str());
-                        plan.commands.push(vec![
-                            "update-index".into(),
-                            "--cacheinfo".into(),
-                            "160000".into(),
-                            hash,
-                            p.clone(),
-                        ]);
-                        if needs_sync {
-                            plan.resolved_submodules.push(p.clone());
+                    if let Some((stage_mode, hash)) = find_stage_entry(p, target_stage) {
+                        if stage_mode == "160000" {
+                            let needs_sync =
+                                find_submod_head_hash(p).as_deref() != Some(hash.as_str());
+                            plan.commands.push(vec![
+                                "update-index".into(),
+                                format!("--cacheinfo=160000,{hash},{p}"),
+                            ]);
+                            if needs_sync {
+                                plan.resolved_submodules.push(p.clone());
+                            }
+                        } else {
+                            co_paths.push(p.clone());
                         }
                     }
                 } else {
@@ -3100,8 +3248,10 @@ where
                 if is_submodule {
                     if submod_initialized(p) {
                         add_paths.push(p.clone());
-                    } else if !path_exists(p) {
+                    } else if !submod_dir_exists(p) {
                         rm_paths.push(p.clone());
+                    } else {
+                        plan.uninitialized_submodules.push(p.clone());
                     }
                 } else if path_exists(p) {
                     add_paths.push(p.clone());
@@ -3183,71 +3333,91 @@ fn continue_rebase_with_message(working_dir: &Path, message: &str) -> Result<(),
     )
 }
 
-/// バックグラウンドスレッドで 3-way マージ用一時ファイル（Base/Ours/Theirs）を展開し外部マージツールを起動します。
+/// 通常ファイルに標準的な Git コンフリクトマーカー（`<<<<<<<` / `|||||||` / `>>>>>>>`）が残存しているかを判定します。
+fn file_has_conflict_markers(path: &Path) -> bool {
+    use std::io::Read;
+    const MAX_SCAN_BYTES: u64 = 5 * 1024 * 1024;
+    let Ok(file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = Vec::new();
+    if file.take(MAX_SCAN_BYTES).read_to_end(&mut buf).is_err() {
+        return false;
+    }
+    let decoded = crate::encoding::detect_and_decode(&buf);
+    if decoded.format.is_binary {
+        return false;
+    }
+    decoded.text.lines().any(|line| {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        line.starts_with("<<<<<<< ")
+            || line == "<<<<<<<"
+            || line.starts_with("||||||| ")
+            || line == "|||||||"
+            || line.starts_with(">>>>>>> ")
+            || line == ">>>>>>>"
+    })
+}
+
+/// 3-way マージ用一時ファイル（Base/Ours/Theirs）を展開し外部マージツールを起動します。
 fn launch_external_merge(
     working_dir: PathBuf,
     rel_path: String,
     tool_kind: DiffMergeToolKind,
     exe: PathBuf,
-) {
-    std::thread::spawn(move || {
-        let safe_rel = match crate::temp_files::validate_safe_rel_path(&rel_path) {
-            Ok(p) => p,
-            Err(e) => {
-                logger::log_line("ERROR", &format!("Rejected unsafe merge path: {e}"));
-                return;
-            }
-        };
+) -> Result<(), String> {
+    let safe_rel = crate::temp_files::validate_safe_rel_path(&rel_path).map_err(|e| {
+        let msg = format!("Rejected unsafe merge path: {e}");
+        logger::log_line("ERROR", &msg);
+        msg
+    })?;
 
-        let tmp_dir = crate::temp_files::merge_tmp_dir();
-        let _ = fs::create_dir_all(&tmp_dir);
-        crate::temp_files::cleanup_old_files_in_dir(
-            &tmp_dir,
-            std::time::Duration::from_secs(24 * 60 * 60),
-        );
+    let tmp_dir = crate::temp_files::merge_tmp_dir();
+    let _ = fs::create_dir_all(&tmp_dir);
+    crate::temp_files::cleanup_old_files_in_dir(
+        &tmp_dir,
+        std::time::Duration::from_secs(24 * 60 * 60),
+    );
 
-        static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let pid = std::process::id();
-        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let pid = std::process::id();
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-        let file_name = crate::temp_files::sanitize_temp_file_name(&rel_path, "merge.txt");
+    let file_name = crate::temp_files::sanitize_temp_file_name(&rel_path, "merge.txt");
 
-        let base_path = tmp_dir.join(format!("base_{pid}_{seq}_{file_name}"));
-        let local_path = tmp_dir.join(format!("ours_{pid}_{seq}_{file_name}"));
-        let remote_path = tmp_dir.join(format!("theirs_{pid}_{seq}_{file_name}"));
-        let merged_path = strip_unc_prefix(&working_dir).join(safe_rel);
+    let base_path = tmp_dir.join(format!("base_{pid}_{seq}_{file_name}"));
+    let local_path = tmp_dir.join(format!("ours_{pid}_{seq}_{file_name}"));
+    let remote_path = tmp_dir.join(format!("theirs_{pid}_{seq}_{file_name}"));
+    let merged_path = strip_unc_prefix(&working_dir).join(safe_rel);
 
-        let base_bytes = fetch_stage_bytes(&working_dir, 1, &rel_path);
-        let local_bytes = fetch_stage_bytes(&working_dir, 2, &rel_path);
-        let remote_bytes = fetch_stage_bytes(&working_dir, 3, &rel_path);
+    let base_bytes = fetch_stage_bytes(&working_dir, 1, &rel_path);
+    let local_bytes = fetch_stage_bytes(&working_dir, 2, &rel_path);
+    let remote_bytes = fetch_stage_bytes(&working_dir, 3, &rel_path);
 
-        if let Err(e) = fs::write(&base_path, base_bytes)
-            .and_then(|_| fs::write(&local_path, local_bytes))
-            .and_then(|_| fs::write(&remote_path, remote_bytes))
-        {
-            logger::log_line(
-                "ERROR",
-                &format!("Failed to write external merge temp files for {rel_path}: {e}"),
-            );
-            return;
-        }
+    if let Err(e) = fs::write(&base_path, base_bytes)
+        .and_then(|_| fs::write(&local_path, local_bytes))
+        .and_then(|_| fs::write(&remote_path, remote_bytes))
+    {
+        let msg = format!("Failed to write external merge temp files for {rel_path}: {e}");
+        logger::log_line("ERROR", &msg);
+        return Err(msg);
+    }
 
-        let args = build_external_merge_args(
-            tool_kind,
-            &local_path,
-            &base_path,
-            &remote_path,
-            &merged_path,
-        );
-        let mut cmd = Command::new(&exe);
-        cmd.args(&args);
-        if let Err(e) = cmd.spawn() {
-            logger::log_line(
-                "ERROR",
-                &format!("Failed to launch external merge tool ({}): {e}", exe.display()),
-            );
-        }
-    });
+    let args = build_external_merge_args(
+        tool_kind,
+        &local_path,
+        &base_path,
+        &remote_path,
+        &merged_path,
+    );
+    let mut cmd = Command::new(&exe);
+    cmd.args(&args);
+    if let Err(e) = cmd.spawn() {
+        let msg = format!("Failed to launch external merge tool ({}): {e}", exe.display());
+        logger::log_line("ERROR", &msg);
+        return Err(msg);
+    }
+    Ok(())
 }
 
 /// 指定ステージ番号（`1`=Base, `2`=Ours, `3`=Theirs）の Blob バイト列を `git cat-file -p` で取得します。
@@ -3637,6 +3807,7 @@ mod tests {
                 &paths,
                 |_| Some((st, false)),
                 |_| true,
+                |_| true,
                 |_| false,
                 |_, _| None,
                 |_| None,
@@ -3667,6 +3838,7 @@ mod tests {
                 ResolveMode::Theirs,
                 &paths,
                 |_| Some((st, false)),
+                |_| true,
                 |_| true,
                 |_| false,
                 |_, _| None,
@@ -3699,6 +3871,7 @@ mod tests {
                 &paths,
                 |_| Some(("UU", false)),
                 |_| true,
+                |_| true,
                 |_| false,
                 |_, _| None,
                 |_| None,
@@ -3711,6 +3884,7 @@ mod tests {
                 ResolveMode::Current,
                 &paths,
                 |_| Some(("DD", false)),
+                |_| false,
                 |_| false,
                 |_| false,
                 |_, _| None,
@@ -3734,6 +3908,7 @@ mod tests {
             &paths,
             |_| Some(("UU", false)),
             |p| matches!(p, "exists.txt" | "also_exists.txt"),
+            |p| matches!(p, "exists.txt" | "also_exists.txt"),
             |_| false,
             |_, _| None,
             |_| None,
@@ -3749,17 +3924,24 @@ mod tests {
 
     #[test]
     fn test_build_resolve_plan_submodule_and_parse_stage() {
-        let ls_u = "160000 1111111111111111111111111111111111111111 1\tlibs/sub\n\
-                    160000 2222222222222222222222222222222222222222 2\tlibs/sub\n\
-                    160000 3333333333333333333333333333333333333333 3\tlibs/sub\n";
+        let ls_u = b"160000 1111111111111111111111111111111111111111 1\tlibs/sub_extra\0\
+                     160000 2222222222222222222222222222222222222222 2\tlibs/sub\0\
+                     100644 3333333333333333333333333333333333333333 3\tlibs/sub\0";
         assert_eq!(
-            parse_unmerged_stage_hash(ls_u, 2).as_deref(),
-            Some("2222222222222222222222222222222222222222")
+            parse_unmerged_stage_entry_z(ls_u, "libs/sub", 2),
+            Some((
+                "160000".to_string(),
+                "2222222222222222222222222222222222222222".to_string()
+            ))
         );
         assert_eq!(
-            parse_unmerged_stage_hash(ls_u, 3).as_deref(),
-            Some("3333333333333333333333333333333333333333")
+            parse_unmerged_stage_entry_z(ls_u, "libs/sub", 3),
+            Some((
+                "100644".to_string(),
+                "3333333333333333333333333333333333333333".to_string()
+            ))
         );
+        assert_eq!(parse_unmerged_stage_entry_z(ls_u, "libs/sub", 1), None);
 
         let mixed = vec!["libs/sub".to_string(), "src/main.rs".to_string()];
         let ours_plan = build_resolve_plan(
@@ -3771,9 +3953,14 @@ mod tests {
             },
             |_| true,
             |_| true,
+            |_| true,
             |p, stage| {
-                (p == "libs/sub" && stage == 2)
-                    .then(|| "2222222222222222222222222222222222222222".to_string())
+                (p == "libs/sub" && stage == 2).then(|| {
+                    (
+                        "160000".to_string(),
+                        "2222222222222222222222222222222222222222".to_string(),
+                    )
+                })
             },
             |_| Some("1111111111111111111111111111111111111111".to_string()),
         );
@@ -3782,16 +3969,38 @@ mod tests {
             vec![
                 vec![
                     "update-index",
-                    "--cacheinfo",
-                    "160000",
-                    "2222222222222222222222222222222222222222",
-                    "libs/sub",
+                    "--cacheinfo=160000,2222222222222222222222222222222222222222,libs/sub",
                 ],
                 vec!["checkout", "--ours", "--", "src/main.rs"],
                 vec!["add", "--", "src/main.rs"],
             ]
         );
         assert_eq!(ours_plan.resolved_submodules, vec!["libs/sub"]);
+
+        // 型コンフリクト（採用側が通常ファイル 100644）では checkout + add へフォールバックする
+        let type_conflict_plan = build_resolve_plan(
+            ResolveMode::Theirs,
+            &["libs/sub".to_string()],
+            |_| Some(("UU", true)),
+            |_| true,
+            |_| true,
+            |_| false,
+            |_, _| {
+                Some((
+                    "100644".to_string(),
+                    "3333333333333333333333333333333333333333".to_string(),
+                ))
+            },
+            |_| None,
+        );
+        assert_eq!(
+            type_conflict_plan.commands,
+            vec![
+                vec!["checkout", "--theirs", "--", "libs/sub"],
+                vec!["add", "--", "libs/sub"],
+            ]
+        );
+        assert!(type_conflict_plan.resolved_submodules.is_empty());
 
         // すでにサブモジュール実体の HEAD が選択コミットと一致している場合はモーダル案内を抑止
         let already_synced_plan = build_resolve_plan(
@@ -3800,7 +4009,13 @@ mod tests {
             |_| Some(("UU", true)),
             |_| true,
             |_| true,
-            |_, _| Some("2222222222222222222222222222222222222222".to_string()),
+            |_| true,
+            |_, _| {
+                Some((
+                    "160000".to_string(),
+                    "2222222222222222222222222222222222222222".to_string(),
+                ))
+            },
             |_| Some("2222222222222222222222222222222222222222".to_string()),
         );
         assert_eq!(already_synced_plan.commands.len(), 1);
@@ -3812,12 +4027,14 @@ mod tests {
             |_| Some(("DU", true)),
             |_| false,
             |_| false,
+            |_| false,
             |_, _| None,
             |_| None,
         );
         assert_eq!(del_plan.commands, vec![vec!["rm", "-f", "--", "libs/sub"]]);
         assert!(del_plan.resolved_submodules.is_empty());
 
+        // Resolve Current: path_exists がディレクトリに対して false でも submod_dir_exists が true なら rm -f せず未初期化として扱う
         let cur_paths = vec![
             "sub_init".to_string(),
             "sub_uninit_dir".to_string(),
@@ -3827,6 +4044,7 @@ mod tests {
             ResolveMode::Current,
             &cur_paths,
             |_| Some(("UU", true)),
+            |_| false,
             |p| p != "sub_deleted",
             |p| p == "sub_init",
             |_, _| None,
@@ -3839,6 +4057,7 @@ mod tests {
                 vec!["add", "--", "sub_init"],
             ]
         );
+        assert_eq!(cur_plan.uninitialized_submodules, vec!["sub_uninit_dir"]);
         assert!(cur_plan.resolved_submodules.is_empty());
     }
 
@@ -4286,6 +4505,276 @@ mod tests {
         // 極端に小さいウィンドウでも最小値 128.0 を下回らない
         let _ = app.update(Message::WindowResized(iced::Size::new(800.0, 200.0)));
         assert_eq!(app.footer_height, 128.0);
+    }
+
+    #[test]
+    fn test_merging_allows_commit_with_empty_staged() {
+        let mut app = ChangesApp {
+            working_dir: PathBuf::from("."),
+            window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            snapshot: ChangesSnapshot {
+                special_status: Some(SpecialStatus::Merging),
+                ..Default::default()
+            },
+            loading: false,
+            busy: false,
+            request_id: 1,
+            filter_text: String::new(),
+            show_ignored: false,
+            collapsed_unmerged: false,
+            collapsed_staged: false,
+            collapsed_unstaged: false,
+            collapsed_ignored: false,
+            scroll_offset_y: 0.0,
+            viewport_height: 600.0,
+            list_scroll_id: Id::unique(),
+            cached_rows: Vec::new(),
+            row_offsets: Vec::new(),
+            last_refresh_at: None,
+            selected_section: None,
+            selected_paths: HashSet::new(),
+            last_selected_path: None,
+            modifiers: Modifiers::empty(),
+            cursor_position: Point::ORIGIN,
+            last_click: None,
+            commit_title: "Merge branch 'feat'".to_string(),
+            commit_body: text_editor::Content::new(),
+            footer_height: 180.0,
+            dragging_editor_splitter: false,
+            drag_start_y: 0.0,
+            drag_start_height: 180.0,
+            preset_applied_for_special: true,
+            pending_commit_message: None,
+            pending_resolved_submodules: Vec::new(),
+            amend: false,
+            new_branch: false,
+            new_branch_name: String::new(),
+            context_menu: None,
+            active_modal: None,
+            settings: AppSettings::default(),
+        };
+
+        let _ = app.update(Message::Commit { push_after: false });
+        assert!(app.active_modal.is_none());
+        assert!(app.busy);
+        assert_eq!(
+            app.pending_commit_message.as_deref(),
+            Some("Merge branch 'feat'")
+        );
+    }
+
+    #[test]
+    fn test_git_op_finished_error_triggers_refresh_and_sets_modal() {
+        let mut app = ChangesApp {
+            working_dir: PathBuf::from("."),
+            window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            snapshot: ChangesSnapshot::default(),
+            loading: false,
+            busy: true,
+            request_id: 1,
+            filter_text: String::new(),
+            show_ignored: false,
+            collapsed_unmerged: false,
+            collapsed_staged: false,
+            collapsed_unstaged: false,
+            collapsed_ignored: false,
+            scroll_offset_y: 0.0,
+            viewport_height: 600.0,
+            list_scroll_id: Id::unique(),
+            cached_rows: Vec::new(),
+            row_offsets: Vec::new(),
+            last_refresh_at: None,
+            selected_section: None,
+            selected_paths: HashSet::new(),
+            last_selected_path: None,
+            modifiers: Modifiers::empty(),
+            cursor_position: Point::ORIGIN,
+            last_click: None,
+            commit_title: String::new(),
+            commit_body: text_editor::Content::new(),
+            footer_height: 180.0,
+            dragging_editor_splitter: false,
+            drag_start_y: 0.0,
+            drag_start_height: 180.0,
+            preset_applied_for_special: false,
+            pending_commit_message: Some("msg".to_string()),
+            pending_resolved_submodules: vec!["sub".to_string()],
+            amend: false,
+            new_branch: false,
+            new_branch_name: String::new(),
+            context_menu: None,
+            active_modal: None,
+            settings: AppSettings::default(),
+        };
+
+        let _ = app.update(Message::GitOpFinished {
+            result: Err("git checkout failed".to_string()),
+            launch_push_after: false,
+        });
+        assert!(!app.busy);
+        assert!(app.loading);
+        assert!(app.pending_commit_message.is_none());
+        assert!(app.pending_resolved_submodules.is_empty());
+        assert!(matches!(
+            app.active_modal,
+            Some(ActiveModal::Error(ref e)) if e == "git checkout failed"
+        ));
+    }
+
+    #[test]
+    fn test_file_has_conflict_markers_and_resolve_current_confirm_modal() {
+        let dir = std::env::temp_dir().join(format!(
+            "crustgit_test_conflict_markers_{}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let marked = dir.join("marked.txt");
+        let clean = dir.join("clean.txt");
+        let binary = dir.join("bin.dat");
+        let utf16 = dir.join("utf16.txt");
+
+        fs::write(&marked, "a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feat\nb\n").unwrap();
+        fs::write(&clean, "a\nresolved\nb\n").unwrap();
+        fs::write(&binary, b"\x00\x01<<<<<<< HEAD\n").unwrap();
+        let mut utf16_bytes = vec![0xFFu8, 0xFEu8];
+        for unit in "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feat\n".encode_utf16() {
+            utf16_bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        fs::write(&utf16, utf16_bytes).unwrap();
+
+        assert!(file_has_conflict_markers(&marked));
+        assert!(!file_has_conflict_markers(&clean));
+        assert!(!file_has_conflict_markers(&binary));
+        assert!(file_has_conflict_markers(&utf16));
+
+        let mut app = ChangesApp {
+            working_dir: dir.clone(),
+            window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            snapshot: ChangesSnapshot {
+                unmerged: vec![
+                    FileChange {
+                        status_code: "UU".to_string(),
+                        path: "marked.txt".to_string(),
+                        orig_path: None,
+                        is_untracked: false,
+                        is_submodule: false,
+                        submodule_summary: None,
+                    },
+                    FileChange {
+                        status_code: "UU".to_string(),
+                        path: "clean.txt".to_string(),
+                        orig_path: None,
+                        is_untracked: false,
+                        is_submodule: false,
+                        submodule_summary: None,
+                    },
+                ],
+                ..Default::default()
+            },
+            loading: false,
+            busy: false,
+            request_id: 1,
+            filter_text: String::new(),
+            show_ignored: false,
+            collapsed_unmerged: false,
+            collapsed_staged: false,
+            collapsed_unstaged: false,
+            collapsed_ignored: false,
+            scroll_offset_y: 0.0,
+            viewport_height: 600.0,
+            list_scroll_id: Id::unique(),
+            cached_rows: Vec::new(),
+            row_offsets: Vec::new(),
+            last_refresh_at: None,
+            selected_section: None,
+            selected_paths: HashSet::new(),
+            last_selected_path: None,
+            modifiers: Modifiers::empty(),
+            cursor_position: Point::ORIGIN,
+            last_click: None,
+            commit_title: String::new(),
+            commit_body: text_editor::Content::new(),
+            footer_height: 180.0,
+            dragging_editor_splitter: false,
+            drag_start_y: 0.0,
+            drag_start_height: 180.0,
+            preset_applied_for_special: false,
+            pending_commit_message: None,
+            pending_resolved_submodules: Vec::new(),
+            amend: false,
+            new_branch: false,
+            new_branch_name: String::new(),
+            context_menu: None,
+            active_modal: None,
+            settings: AppSettings::default(),
+        };
+
+        let _ = app.update(Message::MenuResolve {
+            mode: ResolveMode::Current,
+            paths: vec!["marked.txt".to_string(), "clean.txt".to_string()],
+        });
+        assert!(!app.busy);
+        match &app.active_modal {
+            Some(ActiveModal::ResolveCurrentMarkersConfirm { paths, marked_paths }) => {
+                assert_eq!(paths, &vec!["marked.txt".to_string(), "clean.txt".to_string()]);
+                assert_eq!(marked_paths, &vec!["marked.txt".to_string()]);
+            }
+            other => panic!("Expected ResolveCurrentMarkersConfirm, got {other:?}"),
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_continue_special_state_rejects_empty_title_for_merging() {
+        let mut app = ChangesApp {
+            working_dir: PathBuf::from("."),
+            window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            snapshot: ChangesSnapshot {
+                special_status: Some(SpecialStatus::Merging),
+                ..Default::default()
+            },
+            loading: false,
+            busy: false,
+            request_id: 1,
+            filter_text: String::new(),
+            show_ignored: false,
+            collapsed_unmerged: false,
+            collapsed_staged: false,
+            collapsed_unstaged: false,
+            collapsed_ignored: false,
+            scroll_offset_y: 0.0,
+            viewport_height: 600.0,
+            list_scroll_id: Id::unique(),
+            cached_rows: Vec::new(),
+            row_offsets: Vec::new(),
+            last_refresh_at: None,
+            selected_section: None,
+            selected_paths: HashSet::new(),
+            last_selected_path: None,
+            modifiers: Modifiers::empty(),
+            cursor_position: Point::ORIGIN,
+            last_click: None,
+            commit_title: String::new(),
+            commit_body: text_editor::Content::new(),
+            footer_height: 180.0,
+            dragging_editor_splitter: false,
+            drag_start_y: 0.0,
+            drag_start_height: 180.0,
+            preset_applied_for_special: true,
+            pending_commit_message: None,
+            pending_resolved_submodules: Vec::new(),
+            amend: false,
+            new_branch: false,
+            new_branch_name: String::new(),
+            context_menu: None,
+            active_modal: None,
+            settings: AppSettings::default(),
+        };
+
+        let _ = app.update(Message::ContinueSpecialState);
+        assert!(!app.busy);
+        assert!(matches!(app.active_modal, Some(ActiveModal::Error(_))));
     }
 }
 

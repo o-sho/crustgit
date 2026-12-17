@@ -295,6 +295,11 @@ pub enum TextKey {
     NoMatchingItems,
     RenameTargetOutsideRepo,
     OperationFailedTitle,
+    ConfirmResolveCurrentMarkersTitle,
+    ConfirmResolveCurrentMarkersMessage,
+    ResolveAnywayButton,
+    MergeTargetFileNotFound,
+    UninitializedSubmoduleResolveCurrentError,
 }
 
 pub fn tr(lang: Lang, key: TextKey) -> &'static str {
@@ -1060,6 +1065,30 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         }
         (Lang::Ja, TextKey::OperationFailedTitle) => "操作に失敗しました",
         (Lang::En, TextKey::OperationFailedTitle) => "Operation Failed",
+        (Lang::Ja, TextKey::ConfirmResolveCurrentMarkersTitle) => {
+            "コンフリクトマーカーが残っています"
+        }
+        (Lang::En, TextKey::ConfirmResolveCurrentMarkersTitle) => "Conflict Markers Remaining",
+        (Lang::Ja, TextKey::ConfirmResolveCurrentMarkersMessage) => {
+            "以下のファイルにコンフリクトマーカー（<<<<<<< / ======= / >>>>>>>）が残っています。このまま解決済みとしてステージングしますか？"
+        }
+        (Lang::En, TextKey::ConfirmResolveCurrentMarkersMessage) => {
+            "The following file(s) still contain conflict markers (<<<<<<< / ======= / >>>>>>>). Stage them as resolved anyway?"
+        }
+        (Lang::Ja, TextKey::ResolveAnywayButton) => "このまま解決",
+        (Lang::En, TextKey::ResolveAnywayButton) => "Resolve Anyway",
+        (Lang::Ja, TextKey::MergeTargetFileNotFound) => {
+            "マージ対象のファイルが作業ツリーに存在しません。Resolve Ours / Theirs / Current で解決してください。"
+        }
+        (Lang::En, TextKey::MergeTargetFileNotFound) => {
+            "Target file does not exist in the working tree. Use Resolve Ours / Theirs / Current instead."
+        }
+        (Lang::Ja, TextKey::UninitializedSubmoduleResolveCurrentError) => {
+            "未初期化のサブモジュール（ディレクトリのみ存在）は Resolve Current で解決できません。Resolve Ours または Resolve Theirs を使用してください。"
+        }
+        (Lang::En, TextKey::UninitializedSubmoduleResolveCurrentError) => {
+            "Uninitialized submodule(s) cannot be resolved with Resolve Current. Use Resolve Ours or Resolve Theirs instead."
+        }
     }
 }
 

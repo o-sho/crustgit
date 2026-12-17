@@ -306,9 +306,9 @@ enum ViewState<T> {
   - 各リストはスナップショット読み込み時にパス名昇順（大文字・小文字非区別）でソートし、ステータスコード列は固定幅（`26.0px`）で描画してパス開始位置を揃える。
   - `Filter:` 入力時は選択状態をリセットし、見出しを `"{Section} ({filtered} / {total})"` として一括 `[-]` / `[+]` ボタンを無効化する。
 - **Continue / コミット / ディスパッチ**:
-  - `is_conflicted` が残る間はコミット無効とする。
+  - `is_conflicted` が残る間はコミット無効とする（`Merging` 中は `staged` が空でもコミット可）。
   - 解消後の `[Continue]` 押下時:
-    - Merge / Cherry-pick / Revert: 入力内容で `git commit` を実行する。
+    - Merge / Cherry-pick / Revert: タイトル入力必須とし、入力内容で `git commit` を実行する。
     - Rebase: `rebase-merge/message`（または `rebase-apply/final-commit`）へ書き戻し、`GIT_EDITOR=":"` ＋ **`-c commit.cleanup=whitespace`** 付きで `git rebase --continue` を実行して `#` 始まり行を保護する。
   - コミットメッセージ入力欄（スプリッターで高さ調整可能なフッター、初期 `180.0px`・最小 `128.0px`）:
     - 単一行タイトル（`text_input`）＋複数行ボディ（`text_editor`・`height(Length::Fill)` で残余高さを占有・内部スクロール）を上下に分離配置する。
@@ -325,16 +325,19 @@ enum ViewState<T> {
   - `[Commit & Push]`:
     - コミット成功後に `crustgit.exe push <working_dir> --exec` を別プロセス起動する。
 - **競合解決アクション**:
-  - `Resolve Ours`: `git checkout --ours -- <paths>` ＋ `git add -- <paths>`（Ours 側に実体がない `DU` / `DD` / `UA` は `git rm -f -- <paths>`）。
-    - Submodule の採用側は `git ls-files -u` の stage 2 ハッシュを用いて `git update-index --cacheinfo 160000 <hash> <path>` で解決する。
-  - `Resolve Theirs`: `git checkout --theirs -- <paths>` ＋ `git add -- <paths>`（Theirs 側に実体がない `UD` / `DD` / `AU` は `git rm -f -- <paths>`）。
-    - Submodule の採用側は `git ls-files -u` の stage 3 ハッシュを用いて `git update-index --cacheinfo 160000 <hash> <path>` で解決する。
-  - `Resolve Current`: `git add -- <paths>`（Submodule は `.git` が存在する初期化済みのみ対象とし、不在時は `git rm -f`）。
+  - `Resolve Ours` / `Resolve Theirs`:
+    - 通常ファイルは `git checkout --ours/--theirs -- <paths>` ＋ `git add -- <paths>`（採用側に実体がない場合は `git rm -f -- <paths>`）。
+    - `Rebasing` 中はメニューラベルに `(Upstream)` / `(Current)` を補足表示する。
+    - Submodule の採用側は `git ls-files -u -z` でモード `160000` を確認し、`git update-index --cacheinfo=160000,<hash>,<path>` で解決する（型コンフリクトで通常ファイル側を採用時は `checkout` ＋ `add`）。
+  - `Resolve Current`:
+    - 通常ファイル（非ディレクトリ・壊れたシンボリックリンク含む）は `git add -- <paths>`、不在時は `git rm -f -- <paths>`。
+    - 通常ファイルにコンフリクトマーカー（`<<<<<<<` / `|||||||` / `>>>>>>>`）が残存している場合は確認モーダルを表示する。
+    - Submodule は `.git` が存在する初期化済みのみ `add`、不在時は `git rm -f` とし、未初期化ディレクトリのみ存在時はエラー案内を表示する。
   - **Submodule 解決後の同期案内**:
     - 採用側で解決した Submodule の実体 `HEAD` が選択コミットと異なる場合、完了後に `Submodule Update` 実行を提案する案内モーダルを表示する。
-  - `Merge`: 内蔵 Merge ビュー（`--internal-merge`）または外部ツールを起動する。
-    - 単一選択かつ削除競合（`DU` / `UD` / `DD`）・片側追加競合（`AU` / `UA`）・Submodule 競合以外のみ有効（`BuiltIn` 時はバイナリ不可）。
-  - **多重実行ガード**: Git コマンド実行中（`busy == true`）は変更系アクション（Stage / Unstage / Revert / Delete / Resolve）の実行をガードし、コンテキストメニュー上の変更系項目を非表示とする。
+  - `Merge`: 内蔵 Merge ビュー（`--internal-merge`）または外部ツールを起動する（起動失敗時はエラーモーダルで通知）。
+    - 単一選択かつ作業ツリーに非ディレクトリ実体が存在し、削除競合（`DU` / `UD` / `DD`）・片側追加競合（`AU` / `UA`）・Submodule 競合以外のみ有効（`BuiltIn` 時はバイナリ不可）。
+  - **多重実行ガードと失敗時更新**: Git コマンド実行中（`busy == true`）は変更系アクションをガードし、コマンド失敗時もスナップショットを再読込する。
 - **Stash 連携ハンドラ**:
   - **`[Stash...]`**:
     - 変更 1 件以上・通常状態・競合 0 件のみ有効。
