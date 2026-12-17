@@ -139,7 +139,7 @@ pub fn load_changes_snapshot(
         let h_stashes = s.spawn(|| load_stash_list(working_dir));
         let h_status = s.spawn(|| {
             let mut cmd = new_git_command(working_dir, false);
-            cmd.args(["status", "--porcelain=v2", "-z", "--branch", "-uall"]);
+            cmd.args(["--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "-uall"]);
             if show_ignored {
                 cmd.arg("--ignored");
             }
@@ -862,7 +862,7 @@ fn read_submodule_worktree_state(submod_dir: &Path) -> (Option<String>, bool, bo
 
     let (mut has_modified, mut has_untracked) = (false, false);
     let mut cmd = new_git_command(submod_dir, false);
-    cmd.args(["status", "--porcelain"]).stdin(Stdio::null());
+    cmd.args(["--no-optional-locks", "status", "--porcelain"]).stdin(Stdio::null());
     if let Ok(out) = cmd.output()
         && out.status.success() {
             for line in String::from_utf8_lossy(&out.stdout).lines() {

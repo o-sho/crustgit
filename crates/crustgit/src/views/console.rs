@@ -17,10 +17,11 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Subscription, 
 use crate::cli::Action;
 use crate::fonts::{icons, ICON_FONT};
 use crate::git_runner::{
-    ahead_commit_count, has_uncommitted_changes, has_upstream_branch, index_lock_path,
-    infer_line_fallback_color, parse_ansi_line, sanitize_dir_name_input, sanitize_url_input,
-    spawn_streaming_git_sequence_with_stdin, strip_ansi, validate_clone_dir_name,
-    validate_git_ref_name, validate_git_url, validate_remote_name, GitStreamEvent,
+    ahead_commit_count, has_uncommitted_changes, has_unpushed_merge_commits, has_upstream_branch,
+    index_lock_path, infer_line_fallback_color, parse_ansi_line, sanitize_dir_name_input,
+    sanitize_url_input, spawn_streaming_git_sequence_with_stdin, strip_ansi,
+    validate_clone_dir_name, validate_git_ref_name, validate_git_url, validate_remote_name,
+    GitStreamEvent,
 };
 use crate::i18n::{
     tr, tr_failed_remove_index_lock, tr_pull_unpushed_banner, tr_push_no_upstream, Lang, TextKey,
@@ -91,6 +92,7 @@ enum ConsoleMode {
         rebase: bool,
         has_uncommitted: bool,
         ahead_count: usize,
+        has_unpushed_merges: bool,
     },
     /// プッシュ操作。
     Push {
@@ -144,6 +146,19 @@ impl ConsoleMode {
                 | ConsoleMode::SparseCheckout { .. }
         )
     }
+
+    /// 実行時に `.git/index` を更新し得る（`index.lock` チェックが必要な）モードかを返します。
+    fn requires_index_lock(&self) -> bool {
+        matches!(
+            self,
+            ConsoleMode::Pull { .. }
+                | ConsoleMode::Cleanup { .. }
+                | ConsoleMode::Switch { .. }
+                | ConsoleMode::Merge { .. }
+                | ConsoleMode::SubmoduleUpdate { .. }
+                | ConsoleMode::SparseCheckout { .. }
+        )
+    }
 }
 
 /// コンソールビューのメッセージ型。
@@ -185,13 +200,21 @@ pub enum Message {
     ExecutePressed,
     ConfirmYes,
     ConfirmNo,
-    PullRebaseAfterReject,
+    PullAfterReject { rebase: bool },
     CopyLog,
     ConfigureSparse,
     CloseWindow,
     StreamEvent(GitStreamEvent),
     WindowCloseRequested(iced::window::Id),
     Noop,
+}
+
+/// Push 拒否時の Pull 提案種別。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PullRejectSuggestion {
+    None,
+    Rebase,
+    Merge,
 }
 
 /// コンソールビュー構造体。
@@ -210,8 +233,8 @@ pub struct ConsoleView {
     pending_auto_exec: bool,
     /// 表示中の確認ダイアログ。
     confirm_dialog: Option<ConfirmDialog>,
-    /// プッシュ拒否時に Pull (--rebase) の実行を提案するかどうか。
-    suggest_pull_rebase: bool,
+    /// プッシュ拒否時に Pull の実行を提案するかどうか。
+    pull_reject_suggestion: PullRejectSuggestion,
     /// 実行するコマンドのプレビュー文字列。
     command_preview: String,
     /// コンソールログ出力行のリスト（ANSI エスケープ含む）。
@@ -279,6 +302,7 @@ impl ConsoleView {
                 rebase: false,
                 has_uncommitted: has_uncommitted_changes(&working_dir),
                 ahead_count: ahead_commit_count(&working_dir),
+                has_unpushed_merges: has_unpushed_merge_commits(&working_dir),
             },
             Action::Push => {
                 let resolved = crate::git_runner::resolve_default_remote(&working_dir);
@@ -332,7 +356,7 @@ impl ConsoleView {
             phase: ExecPhase::Configuring,
             pending_auto_exec: exec_immediately,
             confirm_dialog: None,
-            suggest_pull_rebase: false,
+            pull_reject_suggestion: PullRejectSuggestion::None,
             command_preview: String::new(),
             logs: Vec::new(),
             stream_rx: None,
@@ -742,8 +766,10 @@ impl ConsoleView {
                 return;
             }
 
-        // index.lock の存在を検知した場合は削除確認ダイアログを表示
-        if let Some(lock_path) = index_lock_path(&self.working_dir) {
+        // index.lock の存在を検知した場合は削除確認ダイアログを表示（インデックスを更新し得るモードのみ）
+        if self.mode.requires_index_lock()
+            && let Some(lock_path) = index_lock_path(&self.working_dir)
+        {
             if remove_lock {
                 if let Err(e) = std::fs::remove_file(&lock_path) {
                     let msg = tr_failed_remove_index_lock(self.lang, &e.to_string());
@@ -757,7 +783,7 @@ impl ConsoleView {
         }
 
         // 実行状態へ遷移し、バックグラウンドストリーミングスレッドを開始
-        self.suggest_pull_rebase = false;
+        self.pull_reject_suggestion = PullRejectSuggestion::None;
         self.command_preview = if cmds.len() == 1 {
             crate::logger::mask_url_credentials(&format!("git {}", cmds[0].join(" ")))
         } else {
@@ -828,8 +854,16 @@ impl ConsoleView {
                     exit_code,
                     has_warning,
                 };
-                if exit_code != 0 && matches!(self.mode, ConsoleMode::Push { .. }) {
-                    self.suggest_pull_rebase = detect_push_rejected(&self.logs);
+                if exit_code != 0
+                    && matches!(self.mode, ConsoleMode::Push { .. })
+                    && detect_push_rejected(&self.logs)
+                {
+                    self.pull_reject_suggestion =
+                        if has_unpushed_merge_commits(&self.working_dir) {
+                            PullRejectSuggestion::Merge
+                        } else {
+                            PullRejectSuggestion::Rebase
+                        };
                 }
                 finished = true;
             }
@@ -1079,14 +1113,15 @@ impl ConsoleView {
             Message::ConfirmNo => {
                 self.confirm_dialog = None;
             }
-            Message::PullRebaseAfterReject => {
+            Message::PullAfterReject { rebase } => {
                 self.mode = ConsoleMode::Pull {
                     ff_only: false,
-                    rebase: true,
+                    rebase,
                     has_uncommitted: has_uncommitted_changes(&self.working_dir),
                     ahead_count: ahead_commit_count(&self.working_dir),
+                    has_unpushed_merges: has_unpushed_merge_commits(&self.working_dir),
                 };
-                self.suggest_pull_rebase = false;
+                self.pull_reject_suggestion = PullRejectSuggestion::None;
                 self.start_execution(true, false);
             }
             Message::CopyLog => {
@@ -1311,6 +1346,7 @@ impl ConsoleView {
                 rebase,
                 has_uncommitted,
                 ahead_count,
+                has_unpushed_merges,
             } => {
                 let mut ff_chk = checkbox(*ff_only)
                     .label(tr(lang, TextKey::FfOnlyLabel))
@@ -1335,7 +1371,7 @@ impl ConsoleView {
                         tr(lang, TextKey::PullUncommittedBanner),
                     ));
                 }
-                if *ahead_count > 0 && !*rebase {
+                if *ahead_count > 0 && !*rebase && !*has_unpushed_merges {
                     col = col.push(view_banner(
                         crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeInfoBg),
                         icons::INFO,
@@ -1609,11 +1645,20 @@ impl ConsoleView {
                         .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
                     bg,
                 ));
-                if self.suggest_pull_rebase {
-                    left = left.push(
-                        button(text(tr(lang, TextKey::RunPullRebaseButton)).size(13))
-                            .on_press(Message::PullRebaseAfterReject),
-                    );
+                match self.pull_reject_suggestion {
+                    PullRejectSuggestion::Rebase => {
+                        left = left.push(
+                            button(text(tr(lang, TextKey::RunPullRebaseButton)).size(13))
+                                .on_press(Message::PullAfterReject { rebase: true }),
+                        );
+                    }
+                    PullRejectSuggestion::Merge => {
+                        left = left.push(
+                            button(text(tr(lang, TextKey::RunPullButton)).size(13))
+                                .on_press(Message::PullAfterReject { rebase: false }),
+                        );
+                    }
+                    PullRejectSuggestion::None => {}
                 }
             }
         }
@@ -1947,6 +1992,7 @@ mod tests {
             rebase: false,
             has_uncommitted: false,
             ahead_count: 0,
+            has_unpushed_merges: false,
         }
         .requires_askpass());
         assert!(ConsoleMode::Push {
@@ -1993,5 +2039,73 @@ mod tests {
             squash: false,
         }
         .requires_askpass());
+    }
+
+    #[test]
+    fn test_console_mode_requires_index_lock() {
+        assert!(!ConsoleMode::Push {
+            force_with_lease: false,
+            include_tags: false,
+            needs_remote_setup: false,
+            set_upstream: false,
+            remote_name: String::new(),
+            remote_url: String::new(),
+            target_tag: None,
+        }
+        .requires_index_lock());
+        assert!(!ConsoleMode::Fetch { prune: false }.requires_index_lock());
+        assert!(!ConsoleMode::Init.requires_index_lock());
+        assert!(!ConsoleMode::DeleteRemoteBranch {
+            remote: "origin".to_string(),
+            branch: "feat".to_string(),
+        }
+        .requires_index_lock());
+        assert!(!ConsoleMode::Clone {
+            url: String::new(),
+            use_dir_name: false,
+            dir_name: String::new(),
+            dir_name_edited: false,
+            use_depth: false,
+            depth: String::new(),
+            clone_submodules: false,
+            sparse_checkout: false,
+        }
+        .requires_index_lock());
+
+        assert!(ConsoleMode::Pull {
+            ff_only: true,
+            rebase: false,
+            has_uncommitted: false,
+            ahead_count: 0,
+            has_unpushed_merges: false,
+        }
+        .requires_index_lock());
+        assert!(ConsoleMode::Merge {
+            target: "main".to_string(),
+            ff_only: true,
+            no_commit: false,
+            squash: false,
+        }
+        .requires_index_lock());
+        assert!(ConsoleMode::Switch {
+            target: "main".to_string(),
+        }
+        .requires_index_lock());
+        assert!(ConsoleMode::Cleanup {
+            mode: CleanupMode::IgnoredOnly,
+        }
+        .requires_index_lock());
+        assert!(ConsoleMode::SubmoduleUpdate {
+            remote: false,
+            recursive: false,
+            paths: vec![],
+        }
+        .requires_index_lock());
+        assert!(ConsoleMode::SparseCheckout {
+            disable: false,
+            no_cone: false,
+            paths: vec![],
+        }
+        .requires_index_lock());
     }
 }

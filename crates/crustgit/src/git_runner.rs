@@ -353,7 +353,7 @@ pub fn index_lock_path(working_dir: &Path) -> Option<std::path::PathBuf> {
 /// 作業ディレクトリに未コミットの変更が存在するかを返します。
 pub fn has_uncommitted_changes(working_dir: &Path) -> bool {
     let mut cmd = new_git_command(working_dir, false);
-    cmd.args(["status", "--porcelain", "-z"])
+    cmd.args(["--no-optional-locks", "status", "--porcelain", "-z"])
         .stdin(Stdio::null());
     match cmd.output() {
         Ok(out) if out.status.success() => !out.stdout.is_empty(),
@@ -380,6 +380,17 @@ pub fn ahead_commit_count(working_dir: &Path) -> usize {
             .parse::<usize>()
             .unwrap_or(0),
         _ => 0,
+    }
+}
+
+/// 追跡リモートブランチに対する未プッシュ範囲 (`@{u}..HEAD`) にマージコミットが含まれるかを判定します。
+pub fn has_unpushed_merge_commits(working_dir: &Path) -> bool {
+    let mut cmd = new_git_command(working_dir, false);
+    cmd.args(["rev-list", "--merges", "-n", "1", "@{u}..HEAD"])
+        .stdin(Stdio::null());
+    match cmd.output() {
+        Ok(out) if out.status.success() => !String::from_utf8_lossy(&out.stdout).trim().is_empty(),
+        _ => false,
     }
 }
 

@@ -1580,7 +1580,7 @@ fn run_edit_message_sync(
 
     // 過去コミット編集時は未コミット変更があると rebase -i が失敗するため事前ブロックする
     let status_out = new_git_command(working_dir, false)
-        .args(["status", "--porcelain", "--untracked-files=no"])
+        .args(["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"])
         .output()
         .map_err(|e| e.to_string())?;
     if !String::from_utf8_lossy(&status_out.stdout).trim().is_empty() {

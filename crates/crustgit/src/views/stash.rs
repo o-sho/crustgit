@@ -1668,7 +1668,7 @@ fn run_stash_apply_or_pop(
 /// 作業ツリーに未マージ（コンフリクト）ファイルが存在するかを確認します。
 fn has_unmerged_files(working_dir: &Path) -> bool {
     let mut cmd = new_git_command(working_dir, false);
-    cmd.args(["status", "--porcelain", "-z"])
+    cmd.args(["--no-optional-locks", "status", "--porcelain", "-z"])
         .stdin(Stdio::null());
     let Ok(out) = cmd.output() else {
         return false;

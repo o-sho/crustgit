@@ -109,6 +109,7 @@ pub enum TextKey {
     ForcePushButton,
     EnableRebaseButton,
     RunPullRebaseButton,
+    RunPullButton,
     CloneSubmodulesLabel,
     CloneSparseCheckoutLabel,
     LockedSuffix,
@@ -654,6 +655,8 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::EnableRebaseButton) => "Enable --rebase",
         (Lang::Ja, TextKey::RunPullRebaseButton) => "Pull --rebase を実行",
         (Lang::En, TextKey::RunPullRebaseButton) => "Run Pull --rebase",
+        (Lang::Ja, TextKey::RunPullButton) => "Pull を実行",
+        (Lang::En, TextKey::RunPullButton) => "Run Pull",
         (Lang::Ja, TextKey::CloneSubmodulesLabel) => {
             "--recurse-submodules (サブモジュールもクローン)"
         }

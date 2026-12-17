@@ -711,7 +711,7 @@ fn parse_commit_log_output(stdout: &str) -> (String, String, String) {
 /// サブモジュール内の Working Tree 変更件数（Modified / Untracked）を取得します。
 fn fetch_working_tree_counts(submod_dir: &Path) -> WorkingTreeCounts {
     let Ok(out) = new_git_command(submod_dir, false)
-        .args(["status", "--porcelain"])
+        .args(["--no-optional-locks", "status", "--porcelain"])
         .output()
     else {
         return WorkingTreeCounts::default();
