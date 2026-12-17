@@ -1714,16 +1714,6 @@ impl LogsViewApp {
             }
             Message::ExportFinished(result) => match result {
                 Ok(summary) => {
-                    if summary.exported_count > 0
-                        && let Err(e) = open_path_with_os(&summary.dest_dir) {
-                            crate::logger::log_line(
-                                "ERROR",
-                                &format!(
-                                    "Failed to open export folder {}: {e}",
-                                    summary.dest_dir.display()
-                                ),
-                            );
-                        }
                     if summary.failed_count > 0 {
                         let detail = summary
                             .first_error
@@ -1760,19 +1750,26 @@ impl LogsViewApp {
             Message::OpenContainingFolder => {
                 self.context_menu = None;
                 if let Some(&idx) = self.file_selection.selected.iter().next()
-                    && let Some(f) = self.commit_files.get(idx) {
-                        let full_path = self.working_dir.join(&f.path);
-                        let folder = full_path.parent().unwrap_or(&self.working_dir);
-                        if let Err(e) = open_path_with_os(folder) {
+                    && let Some(f) = self.commit_files.get(idx)
+                {
+                    let full_path = self.working_dir.join(&f.path);
+                    if full_path.exists() {
+                        if let Err(e) = open_in_explorer(&full_path, full_path.is_file()) {
                             crate::logger::log_line(
                                 "ERROR",
                                 &format!(
-                                    "Failed to open containing folder {}: {e}",
-                                    folder.display()
+                                    "Failed to open explorer for {}: {e}",
+                                    full_path.display()
                                 ),
                             );
                         }
+                    } else {
+                        self.notice_dialog = Some(crate::i18n::tr_path_not_found(
+                            self.lang,
+                            &f.path,
+                        ));
                     }
+                }
             }
             Message::OpenFileHistory(rel_path) => {
                 self.context_menu = None;
@@ -3079,7 +3076,6 @@ impl LogsViewApp {
                     let can_blame = is_single
                         && !selected_files[0].1.is_deleted()
                         && !selected_files[0].1.is_submodule;
-                    let has_non_deleted = selected_files.iter().any(|(_, f)| !f.is_deleted());
                     let has_restorable_file = selected_files
                         .iter()
                         .any(|(_, f)| !f.is_deleted() && !f.is_submodule);
@@ -3110,7 +3106,7 @@ impl LogsViewApp {
                         ));
                     }
 
-                    let has_secondary_group = is_single || has_non_deleted;
+                    let has_secondary_group = is_single;
                     if has_primary_group && has_secondary_group {
                         items = items.push(rule::horizontal(1));
                     }
@@ -3129,7 +3125,7 @@ impl LogsViewApp {
                             Message::BlameSelectedFile(selected_files[0].1.path.clone()),
                         ));
                     }
-                    if has_non_deleted {
+                    if is_single {
                         items = items.push(icon_menu_button(
                             icons::FILE_DIRECTORY,
                             "Open in Explorer",
@@ -3758,23 +3754,28 @@ fn export_commit_files_sync(
     })
 }
 
-/// 指定されたファイルまたはディレクトリを OS 標準のファイラ・アプリで開きます。
-fn open_path_with_os(path: &std::path::Path) -> std::io::Result<()> {
+/// 指定されたパスをエクスプローラーで開きます（`select_file` が `true` の場合は `/select,` でファイルを選択）。
+fn open_in_explorer(path: &std::path::Path, select_file: bool) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
         let clean = crate::git_runner::strip_unc_prefix(path);
         let normalized = clean.to_string_lossy().replace('/', "\\");
-        std::process::Command::new("explorer.exe")
-            .arg(normalized)
-            .spawn()?;
+        let mut cmd = std::process::Command::new("explorer.exe");
+        if select_file {
+            cmd.arg(format!("/select,{normalized}"));
+        } else {
+            cmd.arg(normalized);
+        }
+        cmd.spawn()?;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "windows"))]
     {
-        std::process::Command::new("open").arg(path).spawn()?;
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open").arg(path).spawn()?;
+        let target = if select_file {
+            path.parent().unwrap_or(path)
+        } else {
+            path
+        };
+        std::process::Command::new("xdg-open").arg(target).spawn()?;
     }
     Ok(())
 }
