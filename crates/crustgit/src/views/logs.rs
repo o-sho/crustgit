@@ -303,6 +303,10 @@ pub enum Message {
     OpenContainingFolder,
     /// 選択ファイルの履歴を別ウィンドウの Logs 画面で開く。
     OpenFileHistory(String),
+    /// 選択ファイルの指定コミット時点での Blame（`git gui blame`）を起動する。
+    BlameSelectedFile(String),
+    /// 非同期 Blame 起動処理の完了通知。
+    BlameFinished(Result<(), String>),
     /// 履歴改変アクションコントローラ（`LogsActionController`）からのメッセージ。
     ActionMsg(LogsActionMessage),
     /// 通知ダイアログの本文をクリップボードへコピー。
@@ -1722,6 +1726,25 @@ impl LogsViewApp {
                     }
                 }
             }
+            Message::BlameSelectedFile(rel_path) => {
+                self.context_menu = None;
+                if let Some(newest) = self.selected_commits_oldest_to_newest().last().copied() {
+                    let wd = self.working_dir.clone();
+                    let full_hash = newest.full_hash.clone();
+                    return Task::perform(
+                        async move {
+                            crate::git_runner::launch_git_gui_blame(&wd, &rel_path, Some(&full_hash))
+                        },
+                        Message::BlameFinished,
+                    );
+                }
+            }
+            Message::BlameFinished(result) => {
+                if let Err(err) = result {
+                    crate::logger::log_line("ERROR", &err);
+                    self.notice_dialog = Some(err);
+                }
+            }
             Message::ActionMsg(m) => {
                 let (task, outcome) =
                     self.action_ctrl.update(m, &self.working_dir, self.lang);
@@ -2951,6 +2974,9 @@ impl LogsViewApp {
                     let is_single = selected_files.len() == 1;
                     let is_builtin = self.settings.tool_kind == DiffMergeToolKind::BuiltIn;
                     let can_diff = is_single && (!is_builtin || !selected_files[0].1.is_binary);
+                    let can_blame = is_single
+                        && !selected_files[0].1.is_deleted()
+                        && !selected_files[0].1.is_submodule;
                     let has_non_deleted = selected_files.iter().any(|(_, f)| !f.is_deleted());
                     let has_restorable_file = selected_files
                         .iter()
@@ -2992,6 +3018,13 @@ impl LogsViewApp {
                             icons::LOG,
                             "Log",
                             Message::OpenFileHistory(selected_files[0].1.path.clone()),
+                        ));
+                    }
+                    if can_blame {
+                        items = items.push(icon_menu_button(
+                            icons::BLAME,
+                            "Blame",
+                            Message::BlameSelectedFile(selected_files[0].1.path.clone()),
                         ));
                     }
                     if has_non_deleted {

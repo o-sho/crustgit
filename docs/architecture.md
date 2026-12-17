@@ -212,7 +212,7 @@ enum ViewState<T> {
   - `fatal: detected dubious ownership in repository` 時は 0 件扱いせず、エラー内容と `git config --global --add safe.directory ...` の案内を明示する。
 - **オプション／引数インジェクション (Argument Injection) 対策**:
   - 位置引数（URL、ディレクトリ名、ファイルパス、ブランチ名、タグ名、リモート名等）を渡す Git サブコマンドでは、オプションと位置引数の間に必ず `--` セパレータを付与する（オプション引数は `--` より前に配置）。
-    - 対象例: `clone`, `remote add`, `push`, `switch`, `merge`, `branch`, `tag`, `revert`, `cherry-pick`, `stash`, `ls-remote`, `for-each-ref`, `mv`, `cat-file`, `merge-base`, `gui blame` 等。
+    - 対象例: `clone`, `remote add`, `push`, `switch`, `merge`, `branch`, `tag`, `revert`, `cherry-pick`, `stash`, `ls-remote`, `for-each-ref`, `mv`, `cat-file`, `merge-base`, `gui blame`（コミット未指定時のみ。コミット指定時は `git gui blame` のパーサ不具合回避のため `--` を付与せず `validate_revision_arg`＋`-` 始まりパスの `./` プレフィックスで保護）等。
   - `git reset` や `git rev-parse` のように Git 仕様上 `--` がパススペック区切りとして解釈されるサブコマンドでは `--` を前置せず、`validate_revision_arg` で先頭 `-`・制御文字・空白を拒否する。
 - **非同期実行 (`Task::perform` / `Subscription`) と世代管理**:
   - 単発コマンドやスナップショット読み込みは `iced::Task::perform` でバックグラウンド実行し、完了 `Message` を `update` へ返す。
@@ -459,6 +459,7 @@ enum ViewState<T> {
       - Windows 環境では `\\?\` 拡張長パスによる `MAX_PATH` 回避、および `MAX_PATH`/予約デバイス名/禁止文字/大文字・小文字衝突/ロック・権限エラー等の詳細ハンドリングを実施する。
       - 完了後にエクスポート先フォルダを OS 標準ファイラで開く。
     - `Restore to this commit`: `git checkout <hash> -- <file>` 完了後、`Changes` 画面を別プロセス起動する。
+    - `Blame`: `git_runner::launch_git_gui_blame` を shell 版と共用し、削除ファイル `D`・Submodule 以外の単一ファイル選択時に `<newest>` 時点の内容を `git cat-file -p` で取得して文字コード判定のうえ `git gui blame <hash> <file>` を起動する（`git gui blame` のパーサ不具合回避のため `--` なし）。
     - `Diff`: `<oldest>^` vs `<newest>` を起動する（「マージ時の手動修正のみ表示」ON 時はマージ元先端 `<hash>^2` vs マージ結果 `<hash>`、Submodule は `--internal-submodule-diff`）。
 
 ---

@@ -359,33 +359,7 @@ fn build_window_settings(size: Size, min_size: Option<Size>) -> iced::window::Se
 /// 指定ファイルに対して `git gui blame` をバックグラウンドで起動します。
 fn run_blame(working_dir: &std::path::Path, anchor_path: &std::path::Path) {
     let target = relative_repo_path(working_dir, anchor_path);
-    let gui_encoding = std::fs::read(anchor_path)
-        .ok()
-        .and_then(|bytes| encoding::detect_and_decode(&bytes).format.git_gui_encoding());
-
-    let mut args: Vec<String> = Vec::new();
-    if let Some(enc) = gui_encoding {
-        args.push("-c".to_string());
-        args.push(format!("gui.encoding={enc}"));
-    }
-    args.push("gui".to_string());
-    args.push("blame".to_string());
-    args.push("--".to_string());
-    args.push(target.clone());
-
-    logger::log_line(
-        "BLAME",
-        &format!("cwd={:?} cmd=`git {}`", working_dir, args.join(" ")),
-    );
-
-    // 解決済みの git 絶対パスと CREATE_NO_WINDOW を使用して起動する
-    let mut cmd = git_runner::new_bare_git_command();
-    cmd.current_dir(git_runner::strip_unc_prefix(working_dir))
-        .args(&args)
-        .stdin(std::process::Stdio::null());
-
-    if let Err(e) = cmd.spawn() {
-        let msg = format!("Failed to launch 'git gui blame {target}': {e}");
+    if let Err(msg) = git_runner::launch_git_gui_blame(working_dir, &target, None) {
         logger::log_line("ERROR", &msg);
         show_error_dialog("CrustGit - Blame Error", msg);
     }

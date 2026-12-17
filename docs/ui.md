@@ -135,7 +135,7 @@
 | `copy` | `\u{ebcc}` | Copy | Changes / Logs |
 | `share` | `\u{ec25}` | Export | Logs 固有操作 |
 | `folder-opened` | `\u{eaf7}` | Open / Open in Explorer | Changes / Logs |
-| `search-sparkle` | `\u{ec50}` | Blame | DLL コンテキストメニュー |
+| `search-sparkle` | `\u{ec50}` | Blame | DLL コンテキストメニュー / Logs |
 | `warning` | `\u{ea6c}` | Warning / Conflict バッジ | 全画面共通 |
 | `cloud` | `\u{ebaa}` | Remote 追跡・リモート参照バッジ | 全画面共通 |
 | `location` | `\u{eb1a}` | Local HEAD 先端バッジ | Logs |

@@ -442,6 +442,7 @@
 | `Restore` | ON | ON | ・削除ファイル `D`・Submodule・特殊状態時は対象外（不可）。<br>・`git checkout <newest> -- <file>` を実行し、完了後に `Changes` 画面を起動する。 |
 | `Copy Relative Path` / `Copy Full Path` | ON | ON | クリップボードへコピーする。 |
 | `Log` | ON | OFF | 対象ファイル単体の履歴へ絞り込む。 |
+| `Blame` | ON | OFF | ・削除ファイル `D`・Submodule は対象外（不可）。<br>・選択コミット（複数コミット選択時は `<newest>`）時点のファイル内容を `git cat-file -p` で取得して文字コード（UTF-8 / Shift-JIS / UTF-16LE / UTF-16BE）を事前判定する。<br>・`-c gui.encoding=<...>` を付与して `git gui blame <hash> <file>` を起動する（`git gui blame` のパーサ不具合回避のため `--` は付与しない）。 |
 | `Open in Explorer` | ON | ON | 対象ファイルを含むフォルダを OS 標準ファイラで開く。 |
 
 ### 4.4. Branch / Tag 画面 (専用 UI)
