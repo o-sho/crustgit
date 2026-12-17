@@ -3726,10 +3726,10 @@ fn format_file_row_fields(f: &LogFileChange) -> (String, String, String) {
     } else {
         file_name
     };
-    let changes_str = if f.is_binary {
-        "Binary".to_string()
-    } else if f.is_submodule {
+    let changes_str = if f.is_submodule {
         "Submodule".to_string()
+    } else if f.is_binary {
+        "Binary".to_string()
     } else {
         format!("+{} / -{}", f.added.unwrap_or(0), f.deleted.unwrap_or(0))
     };
@@ -4478,6 +4478,23 @@ mod tests {
             restore: LogsLoadRestore::SelectIndex(Some(0)),
         });
         assert!(!app.is_loading_files);
+    }
+
+    #[test]
+    fn test_format_file_row_fields_submodule_takes_priority_over_binary() {
+        let f = LogFileChange {
+            status: "M".to_string(),
+            path: "libs/sub".to_string(),
+            old_path: None,
+            added: None,
+            deleted: None,
+            is_binary: true,
+            is_submodule: true,
+        };
+        let (file_name, dir_name, changes_str) = format_file_row_fields(&f);
+        assert_eq!(file_name, "sub");
+        assert_eq!(dir_name, "libs/");
+        assert_eq!(changes_str, "Submodule");
     }
 }
 

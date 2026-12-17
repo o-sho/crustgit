@@ -971,8 +971,121 @@ pub fn fetch_merge_resolution_file_changes(
         &num_out.stdout,
         &submodule_paths,
     );
+    files = normalize_remerge_file_changes(files);
     sort_file_changes_by_path(&mut files);
     Ok(files)
+}
+
+/// `--remerge-diff` 出力における衝突サフィックス（例: `path~90aeae2 (msg)` / `path~HEAD`）を除去し、
+/// 同一パスへ解決されたエントリを 1 行に統合します。
+fn normalize_remerge_file_changes(changes: Vec<LogFileChange>) -> Vec<LogFileChange> {
+    let mut order: Vec<String> = Vec::new();
+    let mut merged: HashMap<String, LogFileChange> = HashMap::new();
+
+    for mut item in changes {
+        let norm_path = strip_remerge_conflict_suffix(&item.path).to_string();
+        let norm_old = item
+            .old_path
+            .as_deref()
+            .map(|p| strip_remerge_conflict_suffix(p).to_string());
+
+        item.path = norm_path.clone();
+        if let Some(ref old) = norm_old {
+            if old == &item.path {
+                // 仮想衝突パスからの R/C は実質同一パスの変更（または解決）として扱う
+                item.old_path = None;
+                if item.status == "R" || item.status == "C" {
+                    item.status = "M".to_string();
+                }
+            } else {
+                item.old_path = Some(old.clone());
+            }
+        }
+
+        if let Some(existing) = merged.get_mut(&norm_path) {
+            existing.status = merge_remerge_statuses(&existing.status, &item.status);
+            if existing.old_path.is_none() {
+                existing.old_path = item.old_path;
+            }
+            existing.added = match (existing.added, item.added) {
+                (Some(a), Some(b)) => Some(a.saturating_add(b)),
+                (Some(a), None) | (None, Some(a)) => Some(a),
+                (None, None) => None,
+            };
+            existing.deleted = match (existing.deleted, item.deleted) {
+                (Some(a), Some(b)) => Some(a.saturating_add(b)),
+                (Some(a), None) | (None, Some(a)) => Some(a),
+                (None, None) => None,
+            };
+            existing.is_binary |= item.is_binary;
+            existing.is_submodule |= item.is_submodule;
+        } else {
+            order.push(norm_path.clone());
+            merged.insert(norm_path, item);
+        }
+    }
+
+    order
+        .into_iter()
+        .filter_map(|k| merged.remove(&k))
+        .collect()
+}
+
+/// `--remerge-diff` の仮想ツリーで付与される衝突サフィックスを除去します。
+///
+/// 対象パターン:
+/// - `<path>~<hex7+> (<subject>)` （`git show --remerge-diff` の標準形式）
+/// - `<path>~<hex7+>`
+/// - `<path>~HEAD` / `<path>~MERGE_HEAD`
+///
+/// 通常のファイル名に含まれる `~`（例: `foo~1.txt`, `file.txt~`）は誤爆しないようそのまま返します。
+fn strip_remerge_conflict_suffix(path: &str) -> &str {
+    let file_part_start = path.rfind('/').map(|idx| idx + 1).unwrap_or(0);
+    let file_part = &path[file_part_start..];
+    let Some(tilde_rel) = file_part.rfind('~') else {
+        return path;
+    };
+    let suffix = &file_part[tilde_rel + 1..];
+    if is_remerge_conflict_suffix(suffix) {
+        &path[..file_part_start + tilde_rel]
+    } else {
+        path
+    }
+}
+
+fn is_remerge_conflict_suffix(suffix: &str) -> bool {
+    if suffix.is_empty() {
+        return false;
+    }
+    if suffix == "HEAD" || suffix == "MERGE_HEAD" {
+        return true;
+    }
+    // `<hex7+> (<subject>)`
+    if let Some((oid_part, rest)) = suffix.split_once(" (")
+        && rest.ends_with(')')
+        && is_short_or_full_hex_oid(oid_part)
+    {
+        return true;
+    }
+    // `<hex7+>`
+    is_short_or_full_hex_oid(suffix)
+}
+
+fn is_short_or_full_hex_oid(s: &str) -> bool {
+    (7..=64).contains(&s.len()) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn merge_remerge_statuses(a: &str, b: &str) -> String {
+    if a == b {
+        return a.to_string();
+    }
+    // D と A/M/R/C/T が混在する場合は最終的にファイルが存在するため M へ統合
+    match (a, b) {
+        ("D", "A") | ("A", "D") | ("D", "M") | ("M", "D") => "M".to_string(),
+        ("D", other) | (other, "D") => other.to_string(),
+        ("M", _) | (_, "M") => "M".to_string(),
+        _ => a.to_string(),
+    }
 }
 
 /// 変更ファイル一覧をパス名の昇順（大文字・小文字を区別しない比較を優先）でソートします。
@@ -993,12 +1106,16 @@ pub fn parse_submodule_paths_from_raw_z(raw: &[u8]) -> HashSet<String> {
     while i < tokens.len() {
         let meta = String::from_utf8_lossy(tokens[i]);
         // 例: ":160000 160000 <old> <new> M"
-        let is_gitlink = meta.contains("160000");
+        // オブジェクトハッシュ内の偶然の "160000" 一致を避けるため、先頭2つのモードフィールドのみを確認する
+        let mut meta_parts = meta.split_whitespace();
+        let old_mode = meta_parts.next().unwrap_or("").trim_start_matches(':');
+        let new_mode = meta_parts.next().unwrap_or("");
         let status_char = meta
             .split_whitespace()
             .last()
             .and_then(|s| s.chars().next())
             .unwrap_or(' ');
+        let is_gitlink = new_mode == "160000" || (status_char == 'D' && old_mode == "160000");
         if status_char == 'R' || status_char == 'C' {
             // リネーム・コピー時は old_path, new_path の 2 トークンを消費する
             if i + 2 < tokens.len() {
@@ -1113,17 +1230,41 @@ fn parse_numstat_z(numstat_raw: &[u8]) -> HashMap<String, (Option<usize>, Option
             // `-z` のリネーム/コピー時は `<added>\t<deleted>\t\0<old_path>\0<new_path>\0` となるため 2 トークン消費する
             if i + 2 < tokens.len() {
                 let new_path = String::from_utf8_lossy(tokens[i + 2]).to_string();
-                map.insert(new_path, (added, deleted, is_binary));
+                merge_numstat_entry(&mut map, new_path, added, deleted, is_binary);
                 i += 3;
                 continue;
             }
         } else {
-            map.insert(rest_path.to_string(), (added, deleted, is_binary));
+            merge_numstat_entry(&mut map, rest_path.to_string(), added, deleted, is_binary);
         }
         i += 1;
     }
 
     map
+}
+
+fn merge_numstat_entry(
+    map: &mut HashMap<String, (Option<usize>, Option<usize>, bool)>,
+    path: String,
+    added: Option<usize>,
+    deleted: Option<usize>,
+    is_binary: bool,
+) {
+    map.entry(path)
+        .and_modify(|e| {
+            e.0 = match (e.0, added) {
+                (Some(a), Some(b)) => Some(a.saturating_add(b)),
+                (Some(a), None) | (None, Some(a)) => Some(a),
+                (None, None) => None,
+            };
+            e.1 = match (e.1, deleted) {
+                (Some(a), Some(b)) => Some(a.saturating_add(b)),
+                (Some(a), None) | (None, Some(a)) => Some(a),
+                (None, None) => None,
+            };
+            e.2 |= is_binary;
+        })
+        .or_insert((added, deleted, is_binary));
 }
 
 #[cfg(test)]
@@ -1254,6 +1395,92 @@ mod tests {
         assert_eq!(changes[1].added, None);
         assert_eq!(changes[1].deleted, None);
         assert!(changes[1].is_binary);
+    }
+
+    #[test]
+    fn test_normalize_remerge_file_changes_strips_conflict_suffixes_and_merges() {
+        let input = vec![
+            LogFileChange {
+                status: "R".to_string(),
+                path: "libs/sub".to_string(),
+                old_path: Some("libs/sub~90aeae2 (m)".to_string()),
+                added: Some(0),
+                deleted: Some(0),
+                is_binary: false,
+                is_submodule: true,
+            },
+            LogFileChange {
+                status: "D".to_string(),
+                path: "libs/sub~1111111 (feat)".to_string(),
+                old_path: None,
+                added: Some(0),
+                deleted: Some(1),
+                is_binary: false,
+                is_submodule: true,
+            },
+            LogFileChange {
+                status: "D".to_string(),
+                path: "docs/conflict.txt~HEAD".to_string(),
+                old_path: None,
+                added: Some(0),
+                deleted: Some(2),
+                is_binary: false,
+                is_submodule: false,
+            },
+            LogFileChange {
+                status: "A".to_string(),
+                path: "docs/conflict.txt".to_string(),
+                old_path: None,
+                added: Some(3),
+                deleted: Some(0),
+                is_binary: false,
+                is_submodule: false,
+            },
+            LogFileChange {
+                status: "M".to_string(),
+                path: "docs/notes~1.txt".to_string(),
+                old_path: None,
+                added: Some(1),
+                deleted: Some(0),
+                is_binary: false,
+                is_submodule: false,
+            },
+            LogFileChange {
+                status: "M".to_string(),
+                path: "backup.txt~".to_string(),
+                old_path: None,
+                added: Some(1),
+                deleted: Some(1),
+                is_binary: false,
+                is_submodule: false,
+            },
+        ];
+
+        let out = normalize_remerge_file_changes(input);
+        assert_eq!(out.len(), 4);
+
+        assert_eq!(out[0].path, "libs/sub");
+        assert_eq!(out[0].status, "M");
+        assert_eq!(out[0].old_path, None);
+        assert!(out[0].is_submodule);
+        assert_eq!(out[0].added, Some(0));
+        assert_eq!(out[0].deleted, Some(1));
+
+        assert_eq!(out[1].path, "docs/conflict.txt");
+        assert_eq!(out[1].status, "M");
+        assert_eq!(out[1].added, Some(3));
+        assert_eq!(out[1].deleted, Some(2));
+
+        assert_eq!(out[2].path, "docs/notes~1.txt");
+        assert_eq!(out[3].path, "backup.txt~");
+    }
+
+    #[test]
+    fn test_parse_submodule_paths_from_raw_z_ignores_hash_collision() {
+        let raw = b":100644 100644 abc160000def def160000abc M\0src/main.rs\0:160000 160000 1111111 2222222 M\0libs/sub\0";
+        let subs = parse_submodule_paths_from_raw_z(raw);
+        assert!(!subs.contains("src/main.rs"));
+        assert!(subs.contains("libs/sub"));
     }
 
     fn make_dummy_commit(full_hash: &str) -> CommitEntry {

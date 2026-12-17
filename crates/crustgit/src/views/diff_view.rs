@@ -823,20 +823,46 @@ fn fetch_remerge_left_bytes(
             "git show --remerge-diff",
         ));
     }
-    Ok(apply_reverse_unified_patch(right_bytes, &output.stdout))
+    Ok(apply_reverse_unified_patch_for_path(
+        right_bytes,
+        &output.stdout,
+        Some(rel_path),
+    ))
 }
 
 /// unified diff パッチを右側（変更後）バイト列に逆適用して左側（変更前）バイト列を復元します。
+#[cfg_attr(not(test), allow(dead_code))]
 fn apply_reverse_unified_patch(right_bytes: &[u8], patch_bytes: &[u8]) -> Vec<u8> {
+    apply_reverse_unified_patch_for_path(right_bytes, patch_bytes, None)
+}
+
+/// 対象パス（指定時）に一致するセクションの unified diff ハンクのみを右側バイト列に逆適用します。
+fn apply_reverse_unified_patch_for_path(
+    right_bytes: &[u8],
+    patch_bytes: &[u8],
+    target_path: Option<&str>,
+) -> Vec<u8> {
     let right_lines: Vec<&[u8]> = right_bytes.split_inclusive(|&b| b == b'\n').collect();
     let patch_lines: Vec<&[u8]> = patch_bytes.split_inclusive(|&b| b == b'\n').collect();
 
     let mut out = Vec::with_capacity(right_bytes.len());
     let mut right_idx: usize = 0;
     let mut i: usize = 0;
+    let mut in_target_file = true;
 
     while i < patch_lines.len() {
         let line = patch_lines[i];
+        if let Some(target) = target_path {
+            if line.starts_with(b"diff --git ") {
+                in_target_file = diff_git_header_matches_path(line, target);
+                i += 1;
+                continue;
+            }
+            if !in_target_file {
+                i += 1;
+                continue;
+            }
+        }
         if let Some((old_count, new_start, new_count)) = parse_hunk_header(line) {
             let target_idx = if new_count == 0 {
                 new_start.min(right_lines.len())
@@ -887,6 +913,17 @@ fn apply_reverse_unified_patch(right_bytes: &[u8], patch_bytes: &[u8]) -> Vec<u8
         right_idx += 1;
     }
     out
+}
+
+fn diff_git_header_matches_path(line: &[u8], target_path: &str) -> bool {
+    let s = String::from_utf8_lossy(line);
+    let trimmed = s.trim_end_matches(['\r', '\n']);
+    let b_suffix = format!(" b/{target_path}");
+    if trimmed.ends_with(&b_suffix) {
+        return true;
+    }
+    let quoted_suffix = format!("\"b/{target_path}\"");
+    trimmed.ends_with(&quoted_suffix)
 }
 
 /// `@@ -old_start(,old_count)? +new_start(,new_count)? @@` 形式のハンクヘッダをパースします。
@@ -1460,6 +1497,14 @@ mod tests {
         let patch = b"--- a/file.txt\n+++ b/file.txt\n@@ -2 +2 @@\n-old2\n+new2\n@@ -3,0 +4 @@\n+added4\n";
         let left = apply_reverse_unified_patch(right, patch);
         assert_eq!(left, b"line1\nold2\nline3\n");
+    }
+
+    #[test]
+    fn test_apply_reverse_unified_patch_for_path_skips_other_files() {
+        let right = b"alpha\nbeta-new\ngamma\n";
+        let patch = b"diff --git a/other.txt b/other.txt\n--- a/other.txt\n+++ b/other.txt\n@@ -1 +1 @@\n-foo\n+bar\ndiff --git a/target.txt b/target.txt\n--- a/target.txt\n+++ b/target.txt\n@@ -2 +2 @@\n-beta-old\n+beta-new\n";
+        let left = apply_reverse_unified_patch_for_path(right, patch, Some("target.txt"));
+        assert_eq!(left, b"alpha\nbeta-old\ngamma\n");
     }
 
     #[test]
