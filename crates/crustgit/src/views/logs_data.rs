@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::process::Stdio;
 
 use crate::git_runner::{
     decode_git_output, format_git_command_error, new_git_command, resolve_git_dir,
@@ -890,70 +891,72 @@ pub fn fetch_commit_file_changes(
     Ok(files)
 }
 
-/// マージコミット作成時の手動修正・コンフリクト解消ファイルのみを `git diff-tree --cc` で取得します。
+/// マージコミット作成時の手動修正・コンフリクト解消ファイルのみを `git show --remerge-diff` で取得します。
 pub fn fetch_merge_resolution_file_changes(
     working_dir: &Path,
     merge_full_hash: &str,
 ) -> Result<Vec<LogFileChange>, String> {
-    let second_parent = format!("{merge_full_hash}^2");
     let (ns_res, num_res, raw_res) = std::thread::scope(|s| {
         let h_ns = s.spawn(|| {
             new_git_command(working_dir, false)
                 .args([
-                    "diff-tree",
-                    "--cc",
-                    "--no-commit-id",
-                    "-r",
-                    "--no-renames",
+                    "show",
+                    "--remerge-diff",
+                    "--format=",
                     "--name-status",
                     "-z",
                     merge_full_hash,
                 ])
+                .stdin(Stdio::null())
                 .output()
         });
         let h_num = s.spawn(|| {
             new_git_command(working_dir, false)
                 .args([
-                    "diff-tree",
-                    "--no-commit-id",
-                    "-r",
-                    "--no-renames",
+                    "show",
+                    "--remerge-diff",
+                    "--format=",
                     "--numstat",
                     "-z",
-                    &second_parent,
                     merge_full_hash,
                 ])
+                .stdin(Stdio::null())
                 .output()
         });
         let h_raw = s.spawn(|| {
             new_git_command(working_dir, false)
                 .args([
-                    "diff-tree",
-                    "--cc",
-                    "--no-commit-id",
-                    "-r",
-                    "--no-renames",
+                    "show",
+                    "--remerge-diff",
+                    "--format=",
                     "--raw",
                     "-z",
                     merge_full_hash,
                 ])
+                .stdin(Stdio::null())
                 .output()
         });
         (h_ns.join(), h_num.join(), h_raw.join())
     });
 
     let ns_out = ns_res
-        .map_err(|_| "Worker thread panicked for git diff-tree --cc --name-status".to_string())?
-        .map_err(|e| format!("Failed to run git diff-tree --cc --name-status: {e}"))?;
+        .map_err(|_| "Worker thread panicked for git show --remerge-diff --name-status".to_string())?
+        .map_err(|e| format!("Failed to run git show --remerge-diff --name-status: {e}"))?;
     if !ns_out.status.success() {
-        return Err(format_git_command_error(&ns_out, "git diff-tree --cc --name-status"));
+        return Err(format_git_command_error(
+            &ns_out,
+            "git show --remerge-diff --name-status",
+        ));
     }
 
     let num_out = num_res
-        .map_err(|_| "Worker thread panicked for git diff-tree --numstat".to_string())?
-        .map_err(|e| format!("Failed to run git diff-tree --numstat: {e}"))?;
+        .map_err(|_| "Worker thread panicked for git show --remerge-diff --numstat".to_string())?
+        .map_err(|e| format!("Failed to run git show --remerge-diff --numstat: {e}"))?;
     if !num_out.status.success() {
-        return Err(format_git_command_error(&num_out, "git diff-tree --numstat"));
+        return Err(format_git_command_error(
+            &num_out,
+            "git show --remerge-diff --numstat",
+        ));
     }
 
     let submodule_paths = raw_res
@@ -963,7 +966,7 @@ pub fn fetch_merge_resolution_file_changes(
         .map(|o| parse_submodule_paths_from_raw_z(&o.stdout))
         .unwrap_or_default();
 
-    let mut files = parse_cc_diff_tree_outputs(
+    let mut files = parse_diff_tree_outputs(
         &ns_out.stdout,
         &num_out.stdout,
         &submodule_paths,
@@ -1123,43 +1126,6 @@ fn parse_numstat_z(numstat_raw: &[u8]) -> HashMap<String, (Option<usize>, Option
     map
 }
 
-/// `--cc` の `--name-status -z` と `--numstat -z` の出力を結合して `LogFileChange` のリストを構築します。
-pub fn parse_cc_diff_tree_outputs(
-    name_status_raw: &[u8],
-    numstat_raw: &[u8],
-    submodule_paths: &HashSet<String>,
-) -> Vec<LogFileChange> {
-    let stats_map = parse_numstat_z(numstat_raw);
-    let tokens: Vec<&[u8]> = name_status_raw
-        .split(|&b| b == 0)
-        .filter(|t| !t.is_empty())
-        .collect();
-
-    let mut changes = Vec::new();
-    let mut i = 0;
-    while i + 1 < tokens.len() {
-        let status = String::from_utf8_lossy(tokens[i]).to_string();
-        let path = String::from_utf8_lossy(tokens[i + 1]).to_string();
-        let (added, deleted, is_binary) = stats_map
-            .get(&path)
-            .copied()
-            .unwrap_or((None, None, false));
-        let is_submodule = submodule_paths.contains(&path);
-        changes.push(LogFileChange {
-            status,
-            path,
-            old_path: None,
-            added,
-            deleted,
-            is_binary,
-            is_submodule,
-        });
-        i += 2;
-    }
-
-    changes
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1200,35 +1166,71 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_cc_diff_tree_outputs() {
-        let name_status = b"MM\0src/main.rs\0AM\0src/new.rs\0MM\0assets/icon.png\0";
-        let numstat = b"5\t2\tsrc/main.rs\x0010\t0\tsrc/new.rs\0-\t-\tassets/icon.png\0";
-        let mut submodules = HashSet::new();
-        submodules.insert("src/new.rs".to_string());
+    fn test_fetch_merge_resolution_file_changes_uses_remerge_diff() {
+        let base = std::env::temp_dir().join(format!(
+            "crustgit_test_remerge_list_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
 
-        let changes = parse_cc_diff_tree_outputs(name_status, numstat, &submodules);
-        assert_eq!(changes.len(), 3);
+        let git = |args: &[&str]| {
+            let out = new_git_command(&base, false)
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .expect("git command should run");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).to_string()
+        };
 
-        assert_eq!(changes[0].status, "MM");
-        assert_eq!(changes[0].path, "src/main.rs");
-        assert_eq!(changes[0].added, Some(5));
-        assert_eq!(changes[0].deleted, Some(2));
-        assert!(!changes[0].is_binary);
-        assert!(!changes[0].is_submodule);
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "user.name", "Test"]);
+        std::fs::write(base.join("auto.txt"), "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n").unwrap();
+        std::fs::write(base.join("conflict.txt"), "a\nb\nc\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "base"]);
 
-        assert_eq!(changes[1].status, "AM");
-        assert_eq!(changes[1].path, "src/new.rs");
-        assert_eq!(changes[1].added, Some(10));
-        assert_eq!(changes[1].deleted, Some(0));
-        assert!(!changes[1].is_binary);
-        assert!(changes[1].is_submodule);
+        git(&["checkout", "-b", "side"]);
+        std::fs::write(base.join("auto.txt"), "1\n2\n3\n4\n5\n6\n7\n8\n9\n10-side\n").unwrap();
+        std::fs::write(base.join("conflict.txt"), "a\nb-side\nc\n").unwrap();
+        git(&["commit", "-am", "side"]);
 
-        assert_eq!(changes[2].status, "MM");
-        assert_eq!(changes[2].path, "assets/icon.png");
-        assert_eq!(changes[2].added, None);
-        assert_eq!(changes[2].deleted, None);
-        assert!(changes[2].is_binary);
-        assert!(!changes[2].is_submodule);
+        git(&["checkout", "main"]);
+        std::fs::write(base.join("auto.txt"), "1-main\n2\n3\n4\n5\n6\n7\n8\n9\n10\n").unwrap();
+        std::fs::write(base.join("conflict.txt"), "a\nb-main\nc\n").unwrap();
+        git(&["commit", "-am", "main"]);
+
+        let _ = new_git_command(&base, false)
+            .args(["merge", "side"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        std::fs::write(base.join("conflict.txt"), "a\nb-resolved\nc\n").unwrap();
+        git(&["add", "conflict.txt"]);
+        git(&["commit", "--no-edit"]);
+
+        let merge_hash = git(&["rev-parse", "HEAD"]).trim().to_string();
+        let changes = fetch_merge_resolution_file_changes(&base, &merge_hash)
+            .expect("fetch_merge_resolution_file_changes should succeed");
+
+        // 自動マージのみの auto.txt は除外され、手動解決した conflict.txt のみが取得されること
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].path, "conflict.txt");
+        assert_eq!(changes[0].status, "M");
+        assert_eq!(changes[0].added, Some(1));
+        assert_eq!(changes[0].deleted, Some(5));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

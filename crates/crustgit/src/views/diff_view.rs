@@ -720,7 +720,13 @@ fn load_and_compute_diff(req: &DiffRequest) -> DiffLoadResult {
     };
     // 2. 比較元（左側）のバイト列を取得（--remerge-diff 時はパッチ逆適用で仮想マージ元を復元）
     let left_bytes = if req.remerge_diff {
-        match fetch_remerge_left_bytes(&req.working_dir, &req.right_rev, &req.path, &right_bytes) {
+        match fetch_remerge_left_bytes(
+            &req.working_dir,
+            &req.right_rev,
+            &req.path,
+            req.old_path.as_deref(),
+            &right_bytes,
+        ) {
             Ok(b) => b,
             Err(e) => return DiffLoadResult::Error(e),
         }
@@ -789,6 +795,7 @@ fn fetch_remerge_left_bytes(
     working_dir: &Path,
     merge_rev: &str,
     rel_path: &str,
+    old_path: Option<&str>,
     right_bytes: &[u8],
 ) -> Result<Vec<u8>, String> {
     let mut cmd = new_git_command(working_dir, false);
@@ -801,8 +808,12 @@ fn fetch_remerge_left_bytes(
         "--no-color",
         merge_rev,
         "--",
-        rel_path,
     ]);
+    if let Some(old) = old_path {
+        cmd.arg(old);
+    }
+    cmd.arg(rel_path);
+    cmd.stdin(Stdio::null());
     let output = cmd
         .output()
         .map_err(|e| format!("Failed to run git show --remerge-diff: {e}"))?;
@@ -1352,6 +1363,7 @@ pub fn launch_external_diff_with(
                     &req.working_dir,
                     &req.right_rev,
                     &req.path,
+                    req.old_path.as_deref(),
                     &right_bytes,
                 ) {
                     Ok(b) => b,
@@ -1597,5 +1609,91 @@ mod tests {
         assert_eq!(rows[2].text, "    same");
         assert_eq!(rows[3].kind, DiffLineKind::Insert);
         assert_eq!(rows[3].text, "    added");
+    }
+
+    #[test]
+    fn test_load_and_compute_diff_remerge_with_rename() {
+        let base = std::env::temp_dir().join(format!(
+            "crustgit_test_diff_remerge_rename_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+
+        let git = |args: &[&str]| {
+            let out = new_git_command(&base, false)
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .expect("git command should run");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).to_string()
+        };
+
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "user.name", "Test"]);
+        std::fs::write(base.join("old.txt"), "line1\nline2\nline3\nline4\nline5\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "base"]);
+
+        git(&["checkout", "-b", "side"]);
+        std::fs::write(base.join("other.txt"), "x\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "side"]);
+
+        git(&["checkout", "main"]);
+        std::fs::write(base.join("old.txt"), "line1\nline2-main\nline3\nline4\nline5\n").unwrap();
+        git(&["commit", "-am", "main"]);
+
+        git(&["merge", "--no-commit", "--no-ff", "side"]);
+        git(&["mv", "old.txt", "new.txt"]);
+        std::fs::write(
+            base.join("new.txt"),
+            "line1\nline2-main-edited\nline3\nline4\nline5\n",
+        )
+        .unwrap();
+        git(&["add", "new.txt"]);
+        git(&["commit", "--no-edit"]);
+
+        let merge_hash = git(&["rev-parse", "HEAD"]).trim().to_string();
+        let req = DiffRequest {
+            working_dir: base.clone(),
+            path: "new.txt".to_string(),
+            old_path: Some("old.txt".to_string()),
+            left_rev: format!("{merge_hash}^1"),
+            right_rev: merge_hash.clone(),
+            left_label: "parent".to_string(),
+            right_label: "merge".to_string(),
+            remerge_diff: true,
+        };
+
+        match load_and_compute_diff(&req) {
+            DiffLoadResult::Ready { rows, .. } => {
+                assert!(
+                    rows.iter()
+                        .any(|r| r.kind == DiffLineKind::Delete && r.text == "line2-main"),
+                    "expected deleted line2-main in {:?}",
+                    rows
+                );
+                assert!(
+                    rows.iter()
+                        .any(|r| r.kind == DiffLineKind::Insert && r.text == "line2-main-edited"),
+                    "expected inserted line2-main-edited in {:?}",
+                    rows
+                );
+            }
+            other => panic!("expected Ready, got {:?}", other),
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
