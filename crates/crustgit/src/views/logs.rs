@@ -29,8 +29,8 @@ use crate::views::logs_data::{
     RefBadge, SearchKind,
 };
 use crate::views::table_utils::{
-    app_default_font, col_resize_handle, ellipsized_text, measure_text_width, FilesColTarget,
-    FilesTableColumns,
+    app_default_font, col_resize_handle, ellipsized_text, fit_text_with_ellipsis,
+    measure_text_width, FilesColTarget, FilesTableColumns,
 };
 use crate::views::{badge_container, icon_menu_button};
 
@@ -360,6 +360,61 @@ impl std::fmt::Display for SearchKind {
         }
     }
 }
+
+/// Target ドロップダウン用の表示オプション（元値と末尾省略済みラベルを分離保持）。
+#[derive(Debug, Clone)]
+struct TargetOption {
+    value: String,
+    label: String,
+}
+
+impl PartialEq for TargetOption {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+impl Eq for TargetOption {}
+
+impl std::fmt::Display for TargetOption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+/// ウィンドウ幅と同列要素の実測幅から、Target ドロップダウンの適切な幅（px）を算出します。
+fn compute_target_dropdown_width(
+    window_width: f32,
+    has_scope_checkbox: bool,
+    scope_label: &str,
+    in_special_mode: bool,
+    exit_label: &str,
+) -> f32 {
+    let font = app_default_font();
+    let header_padding_x = 24.0;
+    let target_label_w = measure_text_width("Target:", font, Pixels(13.0));
+    let mut used = header_padding_x + target_label_w + 8.0;
+
+    if has_scope_checkbox {
+        let cb_text_w = measure_text_width(scope_label, font, Pixels(13.0));
+        // spacing(8) + checkbox(15) + inner_spacing(8) + text + 安全余白(8)
+        used += 8.0 + 15.0 + 8.0 + cb_text_w + 8.0;
+    }
+
+    if in_special_mode {
+        let exit_text_w = measure_text_width(exit_label, font, Pixels(12.0));
+        // spacing(8) + button padding_x(16) + text + 安全余白(8)
+        used += 8.0 + 16.0 + exit_text_w + 8.0;
+    }
+
+    let available = (window_width - used).max(120.0);
+    let preferred_max = if has_scope_checkbox { 320.0 } else { 360.0 };
+    if available < 180.0 {
+        available
+    } else {
+        available.clamp(180.0, preferred_max)
+    }
+}
 /// Logs 画面のアプリケーション状態全体を保持する構造体。
 pub struct LogsViewApp {
     /// Git リポジトリのルート作業ディレクトリ。
@@ -444,6 +499,12 @@ pub struct LogsViewApp {
     window_width: f32,
     /// 現在のウィンドウ高さ（px）。
     window_height: f32,
+    /// Target ドロップダウンの算出済み表示幅（px）。
+    target_dropdown_width: f32,
+    /// 末尾省略済み Target ドロップダウン候補一覧キャッシュ。
+    cached_target_options: Vec<TargetOption>,
+    /// 末尾省略済み 選択中 Target キャッシュ。
+    cached_selected_target: TargetOption,
     /// 上段コミット一覧のスクロール領域 ID。
     commits_scroll_id: iced::widget::Id,
     /// 上段コミット一覧の縦スクロールオフセット（px）。
@@ -522,6 +583,12 @@ impl LogsViewApp {
             mid_pane_height: 145.0,
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
+            target_dropdown_width: 320.0,
+            cached_target_options: Vec::new(),
+            cached_selected_target: TargetOption {
+                value: String::new(),
+                label: String::new(),
+            },
             commits_scroll_id: iced::widget::Id::unique(),
             commits_scroll_offset_y: 0.0,
             commits_viewport_height: 260.0,
@@ -534,6 +601,7 @@ impl LogsViewApp {
             last_file_click: None,
         };
         // 起動直後にヘッダー情報とコミット一覧を並列取得する
+        app.rebuild_target_options_cache();
         let task = app.trigger_refresh_all();
         (app, task)
     }
@@ -601,9 +669,47 @@ impl LogsViewApp {
         (selected_hashes, last_clicked_hash)
     }
 
+    /// Target ドロップダウンの幅および末尾省略済みオプション一覧キャッシュを再構築します。
+    fn rebuild_target_options_cache(&mut self) {
+        let has_scope_checkbox = !self.rel_anchor.is_empty();
+        let in_special_mode = self.special_mode != SpecialViewMode::Normal;
+        let width = compute_target_dropdown_width(
+            self.window_width,
+            has_scope_checkbox,
+            tr(self.lang, TextKey::ShowOutOfScope),
+            in_special_mode,
+            tr(self.lang, TextKey::ExitFocusedView),
+        );
+        self.target_dropdown_width = width;
+        // padding([3, 8]) の左右合計 16px + 右端の矢印アイコン領域 24px を差し引いた幅で省略する
+        let text_max_w = (width - 40.0).max(40.0);
+        let font = app_default_font();
+        let size = Pixels(13.0);
+
+        let mut raw_options = self.header.branches.clone();
+        if !raw_options.contains(&self.target_ref) {
+            raw_options.insert(0, self.target_ref.clone());
+        }
+
+        self.cached_target_options = raw_options
+            .into_iter()
+            .map(|value| {
+                let label = fit_text_with_ellipsis(&value, text_max_w, font, size);
+                TargetOption { value, label }
+            })
+            .collect();
+
+        let selected_label = fit_text_with_ellipsis(&self.target_ref, text_max_w, font, size);
+        self.cached_selected_target = TargetOption {
+            value: self.target_ref.clone(),
+            label: selected_label,
+        };
+    }
+
     /// 特殊表示モードへ切り替え、現在の検索・日付フィルタ・上限・選択・スクロール位置を一時退避します。
     fn enter_special_view_mode(&mut self, mode: SpecialViewMode) {
         self.special_mode = mode;
+        self.rebuild_target_options_cache();
         if self.saved_filters.is_none() {
             let (selected_hashes, last_clicked_hash) = self.capture_commit_selection();
             self.saved_filters = Some(SavedLogFilters {
@@ -676,6 +782,7 @@ impl LogsViewApp {
     fn trigger_refresh_all(&mut self) -> Task<Message> {
         self.special_mode = SpecialViewMode::Normal;
         let _ = self.restore_saved_filters();
+        self.rebuild_target_options_cache();
         self.ancestor_request_id += 1;
         self.action_ctrl.invalidate_cache();
         let wd = self.working_dir.clone();
@@ -755,6 +862,7 @@ impl LogsViewApp {
         restore: LogsLoadRestore,
     ) -> Task<Message> {
         self.special_mode = SpecialViewMode::Normal;
+        self.rebuild_target_options_cache();
         if reset_limit {
             self.limit = DEFAULT_LIMIT;
         }
@@ -983,6 +1091,7 @@ impl LogsViewApp {
                     self.target_ref = snap.current_branch.clone();
                 }
                 self.header = snap;
+                self.rebuild_target_options_cache();
             }
             Message::LogsLoaded {
                 req_id,
@@ -1886,6 +1995,7 @@ impl LogsViewApp {
                 self.window_width = size.width;
                 self.window_height = size.height;
                 self.files_table_cols.on_window_resized(size.width);
+                self.rebuild_target_options_cache();
             }
             Message::CommitsScrolled(vp) => {
                 self.commits_scroll_offset_y = vp.absolute_offset().y;
@@ -2098,30 +2208,44 @@ impl LogsViewApp {
             ));
         }
 
-        let mut target_options = self.header.branches.clone();
-        if !target_options.contains(&self.target_ref) {
-            target_options.insert(0, self.target_ref.clone());
-        }
-
         let in_special_mode = self.special_mode != SpecialViewMode::Normal;
+        let is_target_truncated = self.cached_selected_target.label != self.target_ref;
 
         let mut target_row = Row::new().spacing(8).align_y(Alignment::Center);
         target_row = target_row.push(text("Target:").size(13));
-        if in_special_mode {
-            target_row = target_row.push(
-                button(text(format!("{} v", self.target_ref)).size(13)).padding([3, 8]),
-            );
+        let target_control: Element<'_, Message> = if in_special_mode {
+            button(
+                text(format!("{} v", self.cached_selected_target.label))
+                    .size(13)
+                    .wrapping(text::Wrapping::None),
+            )
+            .width(Length::Fixed(self.target_dropdown_width))
+            .padding([3, 8])
+            .into()
         } else {
-            target_row = target_row.push(
-                pick_list(
-                    target_options,
-                    Some(self.target_ref.clone()),
-                    Message::TargetChanged,
-                )
-                .text_size(13)
-                .padding([3, 8]),
-            );
-        }
+            pick_list(
+                self.cached_target_options.clone(),
+                Some(self.cached_selected_target.clone()),
+                |opt: TargetOption| Message::TargetChanged(opt.value),
+            )
+            .width(Length::Fixed(self.target_dropdown_width))
+            .text_size(13)
+            .padding([3, 8])
+            .into()
+        };
+        let target_control = if is_target_truncated {
+            tooltip(
+                target_control,
+                container(text(&self.target_ref).size(12))
+                    .padding([4, 8])
+                    .style(crate::views::tooltip_container_style),
+                tooltip::Position::Top,
+            )
+            .into()
+        } else {
+            target_control
+        };
+        target_row = target_row.push(target_control);
         if !self.rel_anchor.is_empty() {
             let mut scope_cb = checkbox(self.show_out_of_scope)
                 .label(tr(self.lang, TextKey::ShowOutOfScope))
@@ -4702,6 +4826,69 @@ mod tests {
 
         // 表示順で 0..=2 の範囲にある [0, 3, 2] が選択され、idx 1 は含まれない
         assert_eq!(app.file_selection.sorted_indices(), vec![0, 2, 3]);
+    }
+
+    #[test]
+    fn test_compute_target_dropdown_width_bounds() {
+        let ja_scope = tr(Lang::Ja, TextKey::ShowOutOfScope);
+        let ja_exit = tr(Lang::Ja, TextKey::ExitFocusedView);
+
+        // チェックボックスなし・広幅では上限 360px
+        let w_root_wide = compute_target_dropdown_width(1400.0, false, ja_scope, false, ja_exit);
+        assert_eq!(w_root_wide, 360.0);
+
+        // チェックボックスあり・広幅では上限 320px
+        let w_sub_wide = compute_target_dropdown_width(1400.0, true, ja_scope, false, ja_exit);
+        assert_eq!(w_sub_wide, 320.0);
+
+        // 最小ウィンドウ幅 + 日本語チェックボックス + 特殊モードでも折り返さず 120..=320 に収まる
+        let w_min = compute_target_dropdown_width(
+            MIN_WINDOW_WIDTH,
+            true,
+            ja_scope,
+            true,
+            ja_exit,
+        );
+        assert!((120.0..=320.0).contains(&w_min));
+    }
+
+    #[test]
+    fn test_target_options_cache_ellipsizes_long_branches_and_preserves_value() {
+        let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+        app.rel_anchor = "crates/crustgit".to_string();
+
+        let long_branch = format!("origin/{}", "a".repeat(120));
+        let snap = LogsHeaderSnapshot {
+            current_branch: "main".to_string(),
+            branches: vec!["main".to_string(), long_branch.clone(), "origin/main".to_string()],
+            ..Default::default()
+        };
+        let _ = app.update(Message::HeaderLoaded(snap));
+
+        let main_opt = app
+            .cached_target_options
+            .iter()
+            .find(|o| o.value == "main")
+            .expect("main option should exist");
+        assert_eq!(main_opt.label, "main");
+
+        let long_opt = app
+            .cached_target_options
+            .iter()
+            .find(|o| o.value == long_branch)
+            .expect("long branch option should exist");
+        assert_eq!(long_opt.value, long_branch);
+        assert!(long_opt.label.ends_with("..."));
+        assert!(long_opt.label.len() < long_branch.len());
+
+        let text_max_w = (app.target_dropdown_width - 40.0).max(40.0);
+        let measured = measure_text_width(&long_opt.label, app_default_font(), Pixels(13.0));
+        assert!(measured <= text_max_w + 0.01);
+
+        // 選択中 Target が長いブランチの場合もキャッシュに省略表示が反映される
+        let _ = app.update(Message::TargetChanged(long_branch.clone()));
+        assert_eq!(app.cached_selected_target.value, long_branch);
+        assert!(app.cached_selected_target.label.ends_with("..."));
     }
 }
 
