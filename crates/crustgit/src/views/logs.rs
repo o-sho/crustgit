@@ -99,6 +99,24 @@ pub enum LogsLoadRestore {
     },
 }
 
+/// 変更ファイル一覧のソート対象カラム。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileSortColumn {
+    /// ファイル名（`File` 列）。
+    File,
+    /// ディレクトリ名（`Directory` 列）。
+    Directory,
+}
+
+/// テーブルソート方向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortDirection {
+    /// 昇順。
+    Asc,
+    /// 降順。
+    Desc,
+}
+
 /// ドラッグリサイズ対象となるペイン境界スプリッター。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DragTarget {
@@ -329,6 +347,8 @@ pub enum Message {
     FilesScrolled(scrollable::Viewport),
     /// 変更ファイル一覧のカラム境界押下（ダブルクリックで最大幅展開、ドラッグで幅調整）。
     FilesColHandlePressed(FilesColTarget),
+    /// 変更ファイル一覧のカラムヘッダークリック（ソート切り替え）。
+    FilesSortClicked(FileSortColumn),
 }
 
 impl std::fmt::Display for SearchKind {
@@ -440,6 +460,8 @@ pub struct LogsViewApp {
     files_table_cols: FilesTableColumns,
     /// `file_filter` 適用後の `commit_files` インデックスキャッシュ。
     cached_filtered_files: Vec<usize>,
+    /// 変更ファイル一覧のソート状態（`None` は取得時のフルパス昇順）。
+    file_sort: Option<(FileSortColumn, SortDirection)>,
     /// ファイル行のダブルクリック判定用（前回クリックした行インデックスと時刻）。
     last_file_click: Option<(usize, Instant)>,
 }
@@ -508,6 +530,7 @@ impl LogsViewApp {
             files_viewport_height: 260.0,
             files_table_cols: FilesTableColumns::new(DEFAULT_WINDOW_WIDTH),
             cached_filtered_files: Vec::new(),
+            file_sort: None,
             last_file_click: None,
         };
         // 起動直後にヘッダー情報とコミット一覧を並列取得する
@@ -907,7 +930,7 @@ impl LogsViewApp {
             .collect()
     }
 
-    /// `commit_files` に現在の `file_filter` を適用し、`cached_filtered_files` を再構築します。
+    /// `commit_files` に現在の `file_filter` と `file_sort` を適用し、`cached_filtered_files` を再構築します。
     fn rebuild_filtered_files_cache(&mut self) {
         let q = self.file_filter.trim().to_lowercase();
         self.cached_filtered_files = self
@@ -926,6 +949,27 @@ impl LogsViewApp {
             })
             .map(|(idx, _)| idx)
             .collect();
+
+        if let Some((col, dir)) = self.file_sort {
+            let files = &self.commit_files;
+            self.cached_filtered_files.sort_by(|&a_idx, &b_idx| {
+                let (file_a, dir_a) = split_file_and_dir(&files[a_idx].path);
+                let (file_b, dir_b) = split_file_and_dir(&files[b_idx].path);
+                let ord = match col {
+                    FileSortColumn::File => {
+                        compare_ci(file_a, file_b).then_with(|| compare_ci(dir_a, dir_b))
+                    }
+                    FileSortColumn::Directory => {
+                        compare_ci(dir_a, dir_b).then_with(|| compare_ci(file_a, file_b))
+                    }
+                };
+                let ord = match dir {
+                    SortDirection::Asc => ord,
+                    SortDirection::Desc => ord.reverse(),
+                };
+                ord.then_with(|| a_idx.cmp(&b_idx))
+            });
+        }
     }
 
     /// すべての UI イベント・非同期完了イベントを処理して状態を更新します。
@@ -1238,12 +1282,46 @@ impl LogsViewApp {
                     self.open_diff_for_file(idx);
                 } else {
                     self.last_file_click = Some((idx, now));
-                    self.file_selection.handle_left_click(
-                        idx,
-                        self.modifiers.control() || self.modifiers.command(),
-                        self.modifiers.shift(),
-                    );
+                    let ctrl = self.modifiers.control() || self.modifiers.command();
+                    let shift = self.modifiers.shift();
+                    if shift
+                        && let Some(anchor_idx) = self.file_selection.last_clicked
+                        && let (Some(pos_a), Some(pos_b)) = (
+                            self.cached_filtered_files
+                                .iter()
+                                .position(|&i| i == anchor_idx),
+                            self.cached_filtered_files.iter().position(|&i| i == idx),
+                        )
+                    {
+                        if !ctrl {
+                            self.file_selection.selected.clear();
+                        }
+                        let (start, end) = if pos_a <= pos_b {
+                            (pos_a, pos_b)
+                        } else {
+                            (pos_b, pos_a)
+                        };
+                        for &orig_idx in &self.cached_filtered_files[start..=end] {
+                            self.file_selection.selected.insert(orig_idx);
+                        }
+                    } else {
+                        self.file_selection.handle_left_click(idx, ctrl, shift);
+                    }
                 }
+            }
+            Message::FilesSortClicked(col) => {
+                if self.is_loading_files {
+                    return Task::none();
+                }
+                self.file_sort = match self.file_sort {
+                    Some((cur_col, SortDirection::Asc)) if cur_col == col => {
+                        Some((col, SortDirection::Desc))
+                    }
+                    Some((cur_col, SortDirection::Desc)) if cur_col == col => None,
+                    _ => Some((col, SortDirection::Asc)),
+                };
+                self.rebuild_filtered_files_cache();
+                return self.reset_files_scroll();
             }
             Message::FileDoubleClicked(idx) => {
                 if self.is_loading_files {
@@ -2615,6 +2693,40 @@ impl LogsViewApp {
         let changes_len = Length::Fixed(changes_w);
         let row_width = Length::Fixed(self.files_table_cols.row_total_width(self.window_width));
 
+        let sort_header =
+            |label: &'static str, col: FileSortColumn, width: Length| -> Element<'_, Message> {
+                let icon_el: Option<Element<'_, Message>> = match self.file_sort {
+                    Some((c, SortDirection::Asc)) if c == col => Some(
+                        text(icons::CHEVRON_UP.to_string())
+                            .font(ICON_FONT)
+                            .size(12)
+                            .into(),
+                    ),
+                    Some((c, SortDirection::Desc)) if c == col => Some(
+                        text(icons::CHEVRON_DOWN.to_string())
+                            .font(ICON_FONT)
+                            .size(12)
+                            .into(),
+                    ),
+                    _ => None,
+                };
+                let mut r = row![text(label).size(13).wrapping(text::Wrapping::None)]
+                    .spacing(4)
+                    .align_y(Alignment::Center);
+                if let Some(ic) = icon_el {
+                    r = r.push(ic);
+                }
+                let header_box = container(r).width(width).align_y(Alignment::Center);
+                if self.is_loading_files {
+                    header_box.into()
+                } else {
+                    mouse_area(header_box)
+                        .interaction(mouse::Interaction::Pointer)
+                        .on_press(Message::FilesSortClicked(col))
+                        .into()
+                }
+            };
+
         let col_header_row = container(
             row![
                 text("St")
@@ -2622,15 +2734,9 @@ impl LogsViewApp {
                     .width(Length::Fixed(28.0))
                     .wrapping(text::Wrapping::None),
                 Space::new().width(Length::Fixed(6.0)),
-                text("File")
-                    .size(13)
-                    .width(file_len)
-                    .wrapping(text::Wrapping::None),
+                sort_header("File", FileSortColumn::File, file_len),
                 col_resize_handle(Message::FilesColHandlePressed(FilesColTarget::File)),
-                text("Directory")
-                    .size(13)
-                    .width(dir_len)
-                    .wrapping(text::Wrapping::None),
+                sort_header("Directory", FileSortColumn::Directory, dir_len),
                 col_resize_handle(Message::FilesColHandlePressed(FilesColTarget::Directory)),
                 text("Changes")
                     .size(13)
@@ -3711,6 +3817,21 @@ fn compute_commit_scroll_offset(
     (clamped_idx as f32 * row_height - (vp_h - row_height) * 0.5).clamp(0.0, max_y)
 }
 
+/// パス文字列を `(ファイル名, ディレクトリ部分)` に分割します（ディレクトリ区切りなし時は `""`）。
+fn split_file_and_dir(path: &str) -> (&str, &str) {
+    match path.rsplit_once('/') {
+        Some((d, n)) => (n, d),
+        None => (path, ""),
+    }
+}
+
+/// 大文字・小文字を区別しない比較を優先し、同値時は元の文字列順で比較します。
+fn compare_ci(a: &str, b: &str) -> std::cmp::Ordering {
+    a.to_ascii_lowercase()
+        .cmp(&b.to_ascii_lowercase())
+        .then_with(|| a.cmp(b))
+}
+
 /// 変更ファイル一覧の1行分の表示文字列（表示ファイル名, ディレクトリ名, 変更数）を生成します。
 fn format_file_row_fields(f: &LogFileChange) -> (String, String, String) {
     let (file_name, dir_name) = match f.path.rsplit_once('/') {
@@ -4491,6 +4612,95 @@ mod tests {
         assert_eq!(file_name, "sub");
         assert_eq!(dir_name, "libs/");
         assert_eq!(changes_str, "Submodule");
+    }
+
+    #[test]
+    fn test_files_sort_by_file_and_directory_and_clear() {
+        let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+        app.is_loading_files = false;
+        let make = |path: &str| LogFileChange {
+            status: "M".to_string(),
+            path: path.to_string(),
+            old_path: None,
+            added: Some(1),
+            deleted: Some(0),
+            is_binary: false,
+            is_submodule: false,
+        };
+        app.commit_files = vec![
+            make("b/alpha.rs"),
+            make("a/zebra.rs"),
+            make("root.rs"),
+            make("a/beta.rs"),
+        ];
+        app.rebuild_filtered_files_cache();
+        assert_eq!(app.cached_filtered_files, vec![0, 1, 2, 3]);
+
+        // File 昇順: alpha.rs (0), beta.rs (3), root.rs (2), zebra.rs (1)
+        let _ = app.update(Message::FilesSortClicked(FileSortColumn::File));
+        assert_eq!(app.file_sort, Some((FileSortColumn::File, SortDirection::Asc)));
+        assert_eq!(app.cached_filtered_files, vec![0, 3, 2, 1]);
+
+        // File 降順
+        let _ = app.update(Message::FilesSortClicked(FileSortColumn::File));
+        assert_eq!(app.file_sort, Some((FileSortColumn::File, SortDirection::Desc)));
+        assert_eq!(app.cached_filtered_files, vec![1, 2, 3, 0]);
+
+        // 3回目クリックで解除 (None)
+        let _ = app.update(Message::FilesSortClicked(FileSortColumn::File));
+        assert_eq!(app.file_sort, None);
+        assert_eq!(app.cached_filtered_files, vec![0, 1, 2, 3]);
+
+        // Directory 昇順: "" (2: root.rs), "a" (3: beta.rs, 1: zebra.rs), "b" (0: alpha.rs)
+        let _ = app.update(Message::FilesSortClicked(FileSortColumn::Directory));
+        assert_eq!(
+            app.file_sort,
+            Some((FileSortColumn::Directory, SortDirection::Asc))
+        );
+        assert_eq!(app.cached_filtered_files, vec![2, 3, 1, 0]);
+
+        // 別カラム (File) クリック時は Asc に切り替わる
+        let _ = app.update(Message::FilesSortClicked(FileSortColumn::File));
+        assert_eq!(app.file_sort, Some((FileSortColumn::File, SortDirection::Asc)));
+        assert_eq!(app.cached_filtered_files, vec![0, 3, 2, 1]);
+
+        // フィルタ併用時もソート順を維持する ("a/" または "alpha" にマッチ: 0, 1, 3)
+        let _ = app.update(Message::FileFilterChanged("a".to_string()));
+        assert_eq!(app.cached_filtered_files, vec![0, 3, 1]);
+    }
+
+    #[test]
+    fn test_files_shift_selection_follows_sorted_display_order() {
+        let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+        app.is_loading_files = false;
+        let make = |path: &str| LogFileChange {
+            status: "M".to_string(),
+            path: path.to_string(),
+            old_path: None,
+            added: Some(1),
+            deleted: Some(0),
+            is_binary: false,
+            is_submodule: false,
+        };
+        app.commit_files = vec![
+            make("b/alpha.rs"), // idx 0
+            make("a/zebra.rs"), // idx 1
+            make("root.rs"),    // idx 2
+            make("a/beta.rs"),  // idx 3
+        ];
+        app.rebuild_filtered_files_cache();
+
+        // File 昇順 -> 表示順: [0 (alpha.rs), 3 (beta.rs), 2 (root.rs), 1 (zebra.rs)]
+        let _ = app.update(Message::FilesSortClicked(FileSortColumn::File));
+        assert_eq!(app.cached_filtered_files, vec![0, 3, 2, 1]);
+
+        // 1行目 (orig_idx 0) をクリック後、3行目 (orig_idx 2) を Shift+クリック
+        let _ = app.update(Message::FileClicked(0));
+        app.modifiers = Modifiers::SHIFT;
+        let _ = app.update(Message::FileClicked(2));
+
+        // 表示順で 0..=2 の範囲にある [0, 3, 2] が選択され、idx 1 は含まれない
+        assert_eq!(app.file_selection.sorted_indices(), vec![0, 2, 3]);
     }
 }
 
