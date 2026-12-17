@@ -967,6 +967,22 @@ pub fn has_oversized_line(text: &str) -> bool {
 }
 
 
+/// Diff 行テキストからタブ文字を半角スペース 4 つに展開し、制御文字を除去します。
+///
+/// Iced のテキスト描画では `\t` や制御文字が豆腐（□）として描画されるため、
+/// `TextDiff::from_lines` による差分比較後に表示用テキストをサニタイズします。
+fn sanitize_diff_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for ch in line.chars() {
+        if ch == '\t' {
+            out.push_str("    ");
+        } else if !ch.is_control() {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// `similar::TextDiff` を用いて Unified 1 ペイン用の `DiffRow` リストを構築します。
 pub fn build_diff_rows(left_text: &str, right_text: &str) -> Vec<DiffRow> {
     let diff = TextDiff::from_lines(left_text, right_text);
@@ -988,7 +1004,7 @@ pub fn build_diff_rows(left_text: &str, right_text: &str) -> Vec<DiffRow> {
                         left_line_no: Some(old_index + i + 1),
                         right_line_no: Some(new_index + i + 1),
                         kind: DiffLineKind::Equal,
-                        text: r_text.to_string(),
+                        text: sanitize_diff_line(r_text),
                     });
                 }
             }
@@ -1002,7 +1018,7 @@ pub fn build_diff_rows(left_text: &str, right_text: &str) -> Vec<DiffRow> {
                         left_line_no: Some(old_index + i + 1),
                         right_line_no: None,
                         kind: DiffLineKind::Delete,
-                        text: l_text.to_string(),
+                        text: sanitize_diff_line(l_text),
                     });
                 }
             }
@@ -1016,7 +1032,7 @@ pub fn build_diff_rows(left_text: &str, right_text: &str) -> Vec<DiffRow> {
                         left_line_no: None,
                         right_line_no: Some(new_index + i + 1),
                         kind: DiffLineKind::Insert,
-                        text: r_text.to_string(),
+                        text: sanitize_diff_line(r_text),
                     });
                 }
             }
@@ -1033,7 +1049,7 @@ pub fn build_diff_rows(left_text: &str, right_text: &str) -> Vec<DiffRow> {
                         left_line_no: Some(old_index + i + 1),
                         right_line_no: None,
                         kind: DiffLineKind::Delete,
-                        text: l_text.to_string(),
+                        text: sanitize_diff_line(l_text),
                     });
                 }
                 for i in 0..new_len {
@@ -1042,7 +1058,7 @@ pub fn build_diff_rows(left_text: &str, right_text: &str) -> Vec<DiffRow> {
                         left_line_no: None,
                         right_line_no: Some(new_index + i + 1),
                         kind: DiffLineKind::Insert,
-                        text: r_text.to_string(),
+                        text: sanitize_diff_line(r_text),
                     });
                 }
             }
@@ -1560,5 +1576,26 @@ mod tests {
 
         // 通常の Diff では何も表示しない（5桁分の空白）
         assert_eq!(format_line_no(None, false), "     ");
+    }
+
+    #[test]
+    fn test_sanitize_diff_line_and_build_diff_rows_tab_expansion() {
+        assert_eq!(sanitize_diff_line("\tfoo\tbar\r\x07"), "    foo    bar");
+        assert_eq!(sanitize_diff_line("\t日本語\tテスト"), "    日本語    テスト");
+
+        // タブとスペース4つの差異は差分として検出しつつ、表示テキストのタブは4スペースへ展開される
+        let left = "\tindent\n\tsame\n";
+        let right = "    indent\n\tsame\n\tadded\n";
+        let rows = build_diff_rows(left, right);
+
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].kind, DiffLineKind::Delete);
+        assert_eq!(rows[0].text, "    indent");
+        assert_eq!(rows[1].kind, DiffLineKind::Insert);
+        assert_eq!(rows[1].text, "    indent");
+        assert_eq!(rows[2].kind, DiffLineKind::Equal);
+        assert_eq!(rows[2].text, "    same");
+        assert_eq!(rows[3].kind, DiffLineKind::Insert);
+        assert_eq!(rows[3].text, "    added");
     }
 }

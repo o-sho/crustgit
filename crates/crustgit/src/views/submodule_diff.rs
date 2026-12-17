@@ -692,9 +692,11 @@ fn fetch_commit_info(
 fn parse_commit_log_output(stdout: &str) -> (String, String, String) {
     let trimmed = stdout.trim_end_matches(['\r', '\n']);
     let mut parts = trimmed.splitn(3, '\0');
-    let author = parts.next().unwrap_or("").trim().to_string();
+    let author = crate::git_runner::sanitize_display_text(parts.next().unwrap_or("").trim())
+        .replace('\n', " ");
     let date = parts.next().unwrap_or("").trim().to_string();
-    let subject = parts.next().unwrap_or("").trim().to_string();
+    let subject = crate::git_runner::sanitize_display_text(parts.next().unwrap_or("").trim())
+        .replace('\n', " ");
     (author, date, subject)
 }
 
@@ -757,13 +759,13 @@ mod tests {
             "- a1b2c3d4e5f60000000000000000000000000000"
         );
 
-        // git log 出力パース確認
+        // git log 出力パース確認（タブは4スペースに展開される）
         assert_eq!(
-            parse_commit_log_output("Alice\x002026/12/01 10:15:30\0feat: initial\n"),
+            parse_commit_log_output("Alice\x002026/12/01 10:15:30\0feat:\tinitial\n"),
             (
                 "Alice".to_string(),
                 "2026/12/01 10:15:30".to_string(),
-                "feat: initial".to_string()
+                "feat:    initial".to_string()
             )
         );
     }

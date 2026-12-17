@@ -769,7 +769,8 @@ impl SubmodulesView {
             layers.push(crate::views::message_modal(
                 crate::views::ModalSeverity::Error,
                 "Operation Failed",
-                scrollable(text(err_msg.replace('\t', "    ")).size(13)).height(Length::Fixed(120.0)),
+                scrollable(text(crate::git_runner::sanitize_display_text(err_msg)).size(13))
+                    .height(Length::Fixed(120.0)),
                 460.0,
                 Some(crate::views::ModalCopy {
                     tooltip_label: tr(self.lang, TextKey::CopyButton),
@@ -986,16 +987,17 @@ fn load_submodule_commit_tooltip(sub_dir: &Path, hash: &str) -> Option<String> {
     }
     let line = String::from_utf8_lossy(&out.stdout);
     let mut parts = line.trim_end().split('\x1f');
-    let author = parts.next()?;
+    let author = crate::git_runner::sanitize_display_text(parts.next()?).replace('\n', " ");
     let full_hash = parts.next()?;
     let date = parts.next()?;
-    let subject = parts.next().unwrap_or("");
+    let subject =
+        crate::git_runner::sanitize_display_text(parts.next().unwrap_or("")).replace('\n', " ");
     // コミットメッセージが長すぎる場合は最大文字数で切り詰める
     let truncated_subject: String = if subject.chars().count() > TOOLTIP_MSG_MAX_CHARS {
         let s: String = subject.chars().take(TOOLTIP_MSG_MAX_CHARS).collect();
         format!("{s}...")
     } else {
-        subject.to_string()
+        subject
     };
     Some(format!(
         "Author: {author}\nHash: {full_hash}\nDate: {date}\nMessage: {truncated_subject}"

@@ -922,7 +922,8 @@ impl MergeViewApp {
             return Some(crate::views::message_modal(
                 crate::views::ModalSeverity::Error,
                 "Operation Failed",
-                scrollable(text(err.replace('\t', "    ")).size(13)).height(100),
+                scrollable(text(crate::git_runner::sanitize_display_text(err)).size(13))
+                    .height(100),
                 460.0,
                 Some(crate::views::ModalCopy {
                     tooltip_label: tr(self.lang, TextKey::CopyButton),
@@ -1080,6 +1081,25 @@ impl MergeViewApp {
 }
 
 
+/// 表示専用の行サニタイズ（`\t` を半角スペース 4 つへ展開し、制御文字を除去します）。
+///
+/// 元の `MergeChunk` 文字列自体は変更せず、描画直前にのみ適用することで
+/// マージ解決・保存時のファイル内タブ文字をそのまま保持します。
+fn sanitize_display_line(line: &str) -> std::borrow::Cow<'_, str> {
+    if !line.contains('\t') && !line.chars().any(char::is_control) {
+        return std::borrow::Cow::Borrowed(line);
+    }
+    let mut out = String::with_capacity(line.len());
+    for ch in line.chars() {
+        if ch == '\t' {
+            out.push_str("    ");
+        } else if !ch.is_control() {
+            out.push(ch);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// 競合していない通常行（1行分）を行番号付きで描画します（仮想スクロール用）。
 fn render_normal_line<'a>(line_no: usize, line_text: &'a str) -> Element<'a, Message> {
     let mono = crate::fonts::mono_font();
@@ -1092,7 +1112,7 @@ fn render_normal_line<'a>(line_no: usize, line_text: &'a str) -> Element<'a, Mes
                     NORMAL_LINE_HEIGHT
                 )))
                 .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
-            text(line_text)
+            text(sanitize_display_line(line_text))
                 .font(mono)
                 .size(12.5)
                 .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
@@ -1152,7 +1172,11 @@ fn render_labeled_section<'a>(
     let body = if lines.is_empty() {
         "(empty)".to_string()
     } else {
-        lines.join("\n")
+        lines
+            .iter()
+            .map(|l| sanitize_display_line(l))
+            .collect::<Vec<_>>()
+            .join("\n")
     };
     container(
         column![
@@ -1712,5 +1736,30 @@ mod tests {
         for w in app.visual_items.windows(2) {
             assert!(w[0].bottom() <= w[1].y() + 0.001);
         }
+    }
+
+    #[test]
+    fn test_sanitize_display_line_and_preserve_tabs_on_assemble() {
+        // タブ・制御文字を含まない場合は Borrowed を返す
+        let plain = sanitize_display_line("plain text");
+        assert!(matches!(plain, std::borrow::Cow::Borrowed("plain text")));
+
+        // 表示用サニタイズはタブを4スペースへ展開し制御文字を除去する
+        assert_eq!(sanitize_display_line("\tlet x = 1;\r\x07"), "    let x = 1;");
+        assert_eq!(sanitize_display_line("\t日本語\t確認"), "    日本語    確認");
+
+        // パース → 解決 → 結合では元のタブ文字がそのまま保持される
+        let input = "\tbefore\n<<<<<<< HEAD\n\tours_tab\n=======\n\ttheirs_tab\n>>>>>>> feature\n\tafter\n";
+        let (mut chunks, malformed, format) = parse_conflict_bytes(input.as_bytes());
+        assert!(!malformed);
+
+        if let MergeChunk::Conflict { resolution, .. } = &mut chunks[1] {
+            *resolution = Some(ConflictResolution::Ours);
+        } else {
+            panic!("expected Conflict chunk");
+        }
+
+        let assembled = assemble_merged_text(&chunks, &format);
+        assert_eq!(assembled, "\tbefore\n\tours_tab\n\tafter");
     }
 }
