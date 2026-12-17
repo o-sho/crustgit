@@ -4,10 +4,13 @@
 
 ### 0.1. 基本サイズ規定 (初期サイズ / 最小サイズ) およびウィンドウタイトル表記規定
 
-すべての専用 UI は各画面規定の初期サイズおよび `iced::window::Position::Centered`（プライマリモニター中央配置）で起動する。各画面セクションに個別指定がある場合はそちらを優先する。
-
+- **起動位置・サイズ優先順位**:
+  - すべての専用 UI は、各画面規定の初期サイズで起動する。
+  - 起動時の配置は `iced::window::Position::Centered`（プライマリモニター中央配置）とする。
+  - 各画面セクションに個別指定がある場合は、そちらを優先する。
 - **ウィンドウタイトル表記統一ルール**:
-  - **専用 UI・コンソール付き実行画面（トップレベルウィンドウ）**: `CrustGit - <画面名>` 形式に統一する（対象パス付記時は `CrustGit - Diff (<path>)` / `CrustGit - Merge (<path>)` / `CrustGit - Submodule Diff (<path>)`）。
+  - **専用 UI・コンソール付き実行画面（トップレベルウィンドウ）**: `CrustGit - <画面名>` 形式に統一する。
+    - 対象パスを付記する場合は、`CrustGit - Diff (<path>)` / `CrustGit - Merge (<path>)` / `CrustGit - Submodule Diff (<path>)` 形式とする。
   - **小モーダル・確認ダイアログ・認証ダイアログ**: 簡潔な `<ダイアログ名>` のみとする（`CrustGit - ` プレフィックスなし）。
   - **ハッシュ付記**: `(<short_hash>)` 形式に統一する（例: `Create Tag (e4f5g6h)`, `Edit Message (e4f5g6h)`）。
 
@@ -32,42 +35,61 @@
 
 ### 0.2. 3 層パネル固定とスクロール領域の統一ルール (`iced::widget::column!`)
 
-ヘッダー情報や確定ボタンがスクロールに巻き込まれるのを防ぐため、全画面を `column!` による以下の 3 層構造で構築する（ポップアップメニューやモーダルを重ねる場合は外側を `stack!` でラップする）。
-
-1. **上部固定 (`header_container`: `Length::Shrink`)**: ブランチ情報・ステータスバッジ・検索バー・Refresh ボタン等（スクロール不可）。
-2. **中央可変 (`central_scrollable`: `Length::Fill`)**: 残余全領域を使用し、内部のリストやログ領域のみを `scrollable`（大量行は仮想スクロール `VirtualList`）でスクロールさせる。
-3. **下部固定 (`footer_container`: `Length::Shrink`)**:
-   - 全画面および小ダイアログの確定・閉じるボタン群を `row![horizontal_space(), ...]` により**右詰め**で配置する。
-   - ボタンラベルは汎用的な `[OK]` を避け、目的が明確な名称（`[Rename]` / `[Create]` / `[Save]` / `[Delete]` / `[Stash]` / `[Overwrite]` / `[Authenticate]` / `[Close]` 等）を使用する。
-   - キャンセルを伴う場合は右詰めで `[Action] [Cancel]` の順に揃える。
-   - 確認ダイアログや小モーダルは画面内オーバーレイモーダル（`stack!`）として親ウィンドウ中央に表示する（`Stash Manager` のみ別プロセス独立ウィンドウとして起動）。
+- **基本構造**:
+  - ヘッダー情報や確定ボタンがスクロールに巻き込まれるのを防ぐため、全画面を `column!` による 3 層構造で構築する。
+  - ポップアップメニューやモーダルを重ねる場合は、外側を `stack!` でラップする。
+- **各層の仕様**:
+  1. **上部固定 (`header_container`: `Length::Shrink`)**:
+     - ブランチ情報・ステータスバッジ・検索バー・Refresh ボタン等を配置する（スクロール不可）。
+  2. **中央可変 (`central_scrollable`: `Length::Fill`)**:
+     - 残余全領域を使用する。
+     - 内部のリストやログ領域のみを `scrollable`（大量行は仮想スクロール `VirtualList`）でスクロールさせる。
+  3. **下部固定 (`footer_container`: `Length::Shrink`)**:
+     - 全画面および小ダイアログの確定・閉じるボタン群を、`row![horizontal_space(), ...]` により**右詰め**で配置する。
+     - ボタンラベルは汎用的な `[OK]` を避け、目的が明確な名称（`[Rename]` / `[Create]` / `[Save]` / `[Delete]` / `[Stash]` / `[Overwrite]` / `[Authenticate]` / `[Close]` 等）を使用する。
+     - キャンセルを伴う場合は、右詰めで `[Action] [Cancel]` の順に揃える。
+     - 確認ダイアログや小モーダルは、画面内オーバーレイモーダル（`stack!`）として親ウィンドウ中央に表示する。
+       - 例外: `Stash Manager` のみ別プロセス独立ウィンドウとして起動する。
 
 ### 0.3. リストの複数選択・全幅行・右クリック操作の統一ルール
 
-対象: Changes 画面の各ファイルリスト、Branch / Tag 画面の参照リスト、Logs 画面のコミット一覧・変更ファイル一覧、Stash Manager の一覧。
-
+- **対象画面**:
+  - Changes 画面の各ファイルリスト
+  - Branch / Tag 画面の参照リスト
+  - Logs 画面のコミット一覧・変更ファイル一覧
+  - Stash Manager の一覧
 - **行全体幅 (Full-Width) 描画**:
-  - 各行は `button` / `container`（`width(Length::Fill).height(24.0)`、他画面の従来リストは `22.0`）を `mouse_area` でラップし、選択状態・ホバー状態・ゼブラ背景に応じたスタイルを描画する。
+  - 各行は `button` / `container` を `mouse_area` でラップし、選択状態・ホバー状態・ゼブラ背景に応じたスタイルを描画する。
+    - 行サイズ: `width(Length::Fill).height(24.0)`（他画面の従来リストは `22.0`）。
   - Iced の `text` ウィジェットは標準で非選択であるため、I ビームカーソル化や右クリック阻害は発生しない。
-- **リネーム表記統一**: `path_dst [← path_src]` 形式で移動先パスを主役にして表示する。
+- **リネーム表記統一**:
+  - `path_dst [← path_src]` 形式で移動先パスを主役にして表示する。
 - **クリック操作 (`mouse_area` + `keyboard::Modifiers`)**:
-  - **左クリック**: 単一選択（既存選択を解除）。リスト外の余白 `mouse_area` クリック時は選択解除。
-  - **Ctrl + 左クリック**: クリック行の選択状態をトグル。
-  - **Shift + 左クリック**: アンカー行（直前クリック行）からクリック行まで連続範囲選択。
-  - **右クリック (`on_right_press`)**: 未選択行は単一選択へ切替後にコンテキストメニュー座標をセット、選択済み行は複数選択を維持してコンテキストメニューを表示。
-- **右クリックメニューオーバーレイ (`stack!`)**: 画面最前面のオーバーレイ層にクリック座標配置のフローティングメニュー `container` を描画し、固定幅アイコン枠（`22.0px`）＋固定インデント（`+26.0px`）でラベル開始位置を揃える。
+  - **左クリック**: 単一選択を行う（既存選択を解除）。
+    - リスト外の余白 `mouse_area` クリック時は選択を解除する。
+  - **Ctrl + 左クリック**: クリック行の選択状態をトグルする。
+  - **Shift + 左クリック**: アンカー行（直前クリック行）からクリック行まで連続範囲選択する。
+  - **右クリック (`on_right_press`)**:
+    - 未選択行の場合: 単一選択へ切替後にコンテキストメニュー座標をセットする。
+    - 選択済み行の場合: 複数選択を維持してコンテキストメニューを表示する。
+- **右クリックメニューオーバーレイ (`stack!`)**:
+  - 画面最前面のオーバーレイ層に、クリック座標配置のフローティングメニュー `container` を描画する。
+  - 固定幅アイコン枠（`22.0px`）＋固定インデント（`+26.0px`）でラベル開始位置を揃える。
 
 ### 0.4. UI 表示言語・入力制限・警告バッジの統一規定
 
 - **表示言語**:
-  - DLL（エクスプローラー右クリックメニュー）は英語固定とする。
-  - EXE 側の多言語対象文言（警告・確認ダイアログ・補足説明文・一部ボタン／ラベル等）は `Settings` の `Language`（`日本語` / `English`、初回は OS 言語自動判定）および `i18n.rs` に応じて切り替える（第 9 章参照）。
+  - **DLL（エクスプローラー右クリックメニュー）**: 英語固定とする。
+  - **EXE 側**: 多言語対象文言（警告・確認ダイアログ・補足説明文・一部ボタン／ラベル等）を `Settings` の `Language`（`日本語` / `English`、初回は OS 言語自動判定）および `i18n.rs` に応じて切り替える（第 9 章参照）。
 - **ASCII 専用入力欄**:
-  - 対象: ブランチ名（Create New Branch / Rename Branch / Stash からの Create branch / Changes の New Branch）、タグ名（Create Tag）、リモート名、リポジトリ URL、Clone Depth。
-  - 制御: `text_input` の `on_input` ハンドラで全角文字・空白・Git Ref 禁止文字（`~ ^ : ? * [ \`）を即時除去する共通ヘルパーを使用する。
-  - 例外（日本語許可）: ファイル／フォルダの `Rename...`、コミットメッセージ、Stash メッセージ、検索フィルター。
-- **日本語 IME 入力ガード**: `iced`（`cosmic-text` + `winit`）のネイティブ IME プリエディット処理を使用し、変換確定の `Enter` による誤送信・フォーカス喪失を防ぐ。
-- **ワーニングバッジ配色統一**: 淡い文字色のみの表示を廃止し、`container::Style` による「背景色塗りつぶし＋白文字 (`Color::WHITE`)＋角丸 `4.0px`（`border::rounded(4.0)`）」で統一する。
+  - **対象**: ブランチ名（Create New Branch / Rename Branch / Stash からの Create branch / Changes の New Branch）、タグ名（Create Tag）、リモート名、リポジトリ URL、Clone Depth。
+  - **制御**: `text_input` の `on_input` ハンドラで、全角文字・空白・Git Ref 禁止文字（`~ ^ : ? * [ \`）を即時除去する共通ヘルパーを使用する。
+  - **例外（日本語許可）**: ファイル／フォルダの `Rename...`、コミットメッセージ、Stash メッセージ、検索フィルター。
+- **日本語 IME 入力ガード**:
+  - `iced`（`cosmic-text` + `winit`）のネイティブ IME プリエディット処理を使用し、変換確定の `Enter` による誤送信・フォーカス喪失を防ぐ。
+- **ワーニングバッジ配色統一**:
+  - 淡い文字色のみの表示を廃止する。
+  - `container::Style` による「背景色塗りつぶし＋白文字 (`Color::WHITE`)＋角丸 `4.0px`（`border::rounded(4.0)`）」で統一する。
 
 | 警告種別 | 背景 RGB (`Color::from_rgb8`) | 文字色 | 角丸 |
 |---|---|---|---|
@@ -76,8 +98,12 @@
 
 ### 0.5. コンテキストメニューのアイコン・インデント統一規定 (Codicons マッピング)
 
-共通ヘルパー（`icon_menu_button`）で左端に `22.0px` の固定アイコン枠（`container(text(icon).font(ICON_FONT)).width(22.0).center_x(22.0)`）を確保し、`4.0px` のスペーシング（`+26.0px` 位置）からラベルを左寄せ描画する。
-アイコンは埋め込み済みの **Microsoft Codicons（`codicon.ttf`）** を使用する（`crustgit-common::icons` に集約）。
+- **配置・共通ヘルパー**:
+  - 共通ヘルパー（`icon_menu_button`）を使用する。
+  - 左端に `22.0px` の固定アイコン枠（`container(text(icon).font(ICON_FONT)).width(22.0).center_x(22.0)`）を確保する。
+  - `4.0px` のスペーシング（`+26.0px` 位置）からラベルを左寄せ描画する。
+- **アイコンフォント**:
+  - 埋め込み済みの **Microsoft Codicons（`codicon.ttf`）** を使用する（`crustgit-common::icons` に集約）。
 
 | Codicons 名 | Unicode (`char`) | 対応操作 | 適用画面 |
 |---|---|---|---|
@@ -132,30 +158,51 @@
   - **大見出し (`20.0`)**: About 画面のアプリ名等。
   - **画面ヘッダータイトル (`15.0` 〜 `16.0`)**: `console.rs` 等の画面種別タイトル（アイコン＋タイトル）。
   - **セクション見出し (`13.0` Bold)**: `Unmerged` / `Staged Changes` / `Local Branches` 等。
-  - **標準 UI テキスト (`13.0`)**: ラベル、`text_input`、`text_editor`、チェックボックス (`text_size(13)`)、リスト／表領域内のテキスト要素（ファイル名、ステータスコード、リネーム元パス・Submodule 補足、親ディレクトリ列、ブランチ名、タグ名、短縮ハッシュ、日時）、標準フッターボタン（`[Commit]`, `[Close]` 等）。
+  - **標準 UI テキスト (`13.0`)**:
+    - ラベル、`text_input`、`text_editor`、チェックボックス (`text_size(13)`)
+    - リスト／表領域内のテキスト要素（ファイル名、ステータスコード、リネーム元パス・Submodule 補足、親ディレクトリ列、ブランチ名、タグ名、短縮ハッシュ、日時）
+    - 標準フッターボタン（`[Commit]`, `[Close]` 等）
   - **補助・コンパクト UI (`12.0`)**: ヘッダー内のコンパクトボタン（`[Stash...]`, `[Abort]`, `[Continue]`, `[Unlock]`）、バッジ内テキスト。
   - **極小記号 (`11.0`)**: 折りたたみトグル矢印（`▼` / `▶`）。
 - **余白・スペーシング・コントロール寸法**:
-  - **ウィンドウ／パネル外側余白**: 画面全体の外側を `padding(12)` で囲み、3 層パネル（ヘッダー・中央・フッター）間は `spacing(10)` で配置する（`console.rs` 準拠）。
-  - **要素間スペーシング**: ヘッダー内行間 `8.0` / フッター内行間 `6.0` / 横並び要素間 `6.0` 〜 `8.0` / アイコン＋テキスト間 `4.0`。
+  - **ウィンドウ／パネル外側余白**:
+    - 画面全体の外側を `padding(12)` で囲む。
+    - 3 層パネル（ヘッダー・中央・フッター）間は `spacing(10)` で配置する（`console.rs` 準拠）。
+  - **要素間スペーシング**:
+    - ヘッダー内行間: `8.0`
+    - フッター内行間: `6.0`
+    - 横並び要素間: `6.0` 〜 `8.0`
+    - アイコン＋テキスト間: `4.0`
   - **標準ボタンパディング**: `padding([5, 12])` 〜 `padding([6, 14])`（フッター確定・閉じるボタン等）。
   - **コンパクトボタンパディング**: `padding([2, 6])` 〜 `padding([3, 8])`（ヘッダー行内アクションボタン等）。
-  - **リスト行高さ**: `Changes` / `Branch & Tag` はデータ行 `24.0` (`ROW_HEIGHT`)・セクション見出し行 `28.0` (`HEADER_ROW_HEIGHT`、本体 `22px` ＋下マージン `6px` 込み)。その他画面の仮想スクロール・選択リストは `22.0`。
+  - **リスト行高さ**:
+    - `Changes` / `Branch & Tag`: データ行 `24.0` (`ROW_HEIGHT`)、セクション見出し行 `28.0` (`HEADER_ROW_HEIGHT`、本体 `22px` ＋下マージン `6px` 込み)。
+    - その他画面の仮想スクロール・選択リスト: `22.0`。
   - **チェックボックス寸法**: `size(15)` + `text_size(13)`。
-  - **複数行メッセージ入力欄**: ダイアログ等では `height(96.0)`（`text_editor` 固定高さ）、`Changes` 画面フッターではタイトル欄（`text_input`）＋ボディ欄（`text_editor`・`height(Length::Fill)`）構成でスプリッターによりフッター全体高さを可変とする（初期 `180.0`）。
-- **メイン UI 共通ヘッダー1行目**（Changes / Logs / Branch & Tag / Stash / Console / Built-in Diff / Built-in Merge 等、小モーダル等の子画面は除外）:
-  - `[icon] <画面名> | <path>` の形式で配置し、区切り線（`horizontal_rule`）は引かず、余白（マージン / `spacing(8)`）で本体領域と区切る。
-  - アイコン・画面名は `16.0px`（アイコン色 `rgb(110, 180, 255)`）、区切り `|` と `<path>` は `14.0px`。
+  - **複数行メッセージ入力欄**:
+    - ダイアログ等: `height(96.0)`（`text_editor` 固定高さ）。
+    - `Changes` 画面フッター: タイトル欄（`text_input`）＋ボディ欄（`text_editor`・`height(Length::Fill)`）構成とし、スプリッターによりフッター全体高さを可変とする（初期 `180.0`）。
+- **メイン UI 共通ヘッダー 1 行目**:
+  - **対象**: Changes / Logs / Branch & Tag / Stash / Console / Built-in Diff / Built-in Merge 等（小モーダル等の子画面は除外）。
+  - **配置形式**: `[icon] <画面名> | <path>` の形式で配置する。
+  - **区切り**: 区切り線（`horizontal_rule`）は引かず、余白（マージン / `spacing(8)`）で本体領域と区切る。
+  - **フォントサイズ・色**:
+    - アイコン・画面名: `16.0px`（アイコン色 `rgb(110, 180, 255)`）。
+    - 区切り `|` と `<path>`: `14.0px`。
 
 
 ### 0.7. テーマ・カラーパレット仕様 (`theme.rs`)
 
-外部クレートを使用せず、`theme.rs` にセマンティックカラートークン（`ColorKey`）と解決済みテーマ（`ResolvedTheme::{Dark, Light}`）を定義し、`color(theme, key) -> Color` でコンパイル時網羅チェック付きの色解決を行う。
-
+- **設計方針**:
+  - 外部クレートを使用しない。
+  - `theme.rs` にセマンティックカラートークン（`ColorKey`）と解決済みテーマ（`ResolvedTheme::{Dark, Light}`）を定義する。
+  - `color(theme, key) -> Color` でコンパイル時網羅チェック付きの色解決を行う。
 - **3 種テーマ設定 (`ThemePreference`)**:
-  - `System`（既定）: OS のアプリテーマ設定を自動判定する（Windows は `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` の `AppsUseLightTheme` を参照し、`0` = `Dark`、`1` = `Light`、取得失敗時は `Dark` フォールバック）。
-  - `Dark`: ダークテーマ固定。
-  - `Light`: ライトテーマ固定。
+  - **`System`（既定）**: OS のアプリテーマ設定を自動判定する。
+    - Windows は `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` の `AppsUseLightTheme` を参照する。
+    - 値のマッピング: `0` = `Dark`、`1` = `Light`、取得失敗時は `Dark` フォールバック。
+  - **`Dark`**: ダークテーマ固定。
+  - **`Light`**: ライトテーマ固定。
 - **代表カラートークン（Dark / Light 対照）**:
 
 | カテゴリ | `ColorKey` | Dark (`rgb8` / `rgba8`) | Light (`rgb8` / `rgba8`) |
@@ -179,11 +226,13 @@
 - **基本サイズ**: 初期 `720 x 520` px / 最小 `500 x 360` px
 - **配色**:
   - コンソールログ領域は黒背景 `container::Style` を基調として描画する。
-  - `fatal:` / `error:` / `warning:` / `hint:` 等の行は ANSI カラー未付与時も自動で色付け（`rich_text!` の `Span`）を行う。
+  - `fatal:` / `error:` / `warning:` / `hint:` 等の行は、ANSI カラー未付与時も自動で色付け（`rich_text!` の `Span`）を行う。
 - **フッター・ボタン制御**:
-  - `[Execute]` ボタンは設定フェーズのみ表示して 2 度押しを防止する。
-  - 結果要約（`CHECK` + `Success` / `WARNING` + `Completed with warnings` / `X` + `Failed`）は背景色付き＋白文字バッジで表示する。
-- **スクロール領域**: 上部設定フェーズと最下部ステータスフッターを固定し、中央ログ領域のみ `scrollable`（新着ログ追従オートスクロール `scrollable::snap_to` 付き）とする。
+  - `[Execute]` ボタンは設定フェーズのみ表示し、2 度押しを防止する。
+  - 結果要約（`CHECK` + `Success` / `WARNING` + `Completed with warnings` / `X` + `Failed`）は、背景色付き＋白文字バッジで表示する。
+- **スクロール領域**:
+  - 上部設定フェーズと最下部ステータスフッターを固定する。
+  - 中央ログ領域のみ `scrollable`（新着ログ追従オートスクロール `scrollable::snap_to` 付き）とする。
 
 ### 1.1. Clone 実行画面 (設定フェーズ ＋ 実行・確認フェーズ)
 
@@ -278,29 +327,75 @@
 ## 2. Changes 画面 (変更一覧・競合解決)
 
 - **基本サイズ**: 初期 `900 x 650` px / 最小 `640 x 450` px
-- **スクロール領域**: 上部ヘッダーと下部アクション領域（水平スプリッターで高さ調整可能なフッター `初期 180.0px` 内に、単一行タイトル `text_input` ＋ 残余領域を埋める `Length::Fill` の複数行ボディ `text_editor` ＋確定ボタン群を配置）を固定し、中央ファイルリスト領域全体を 1 つの仮想 `scrollable`（`VirtualList`）とする。
+- **スクロール領域・フッター**:
+  - 上部ヘッダーと下部アクション領域を固定し、中央ファイルリスト領域全体を 1 つの仮想 `scrollable`（`VirtualList`）とする。
+  - 下部アクション領域は、水平スプリッターで高さ調整可能なフッター（初期 `180.0px`）とする。
+    - 内部に単一行タイトル `text_input`、残余領域を埋める `Length::Fill` の複数行ボディ `text_editor`、確定ボタン群を配置する。
 - **ヘッダー構成**:
-  - どのサブフォルダから開いた場合も常にリポジトリ全体の変更を表示する（サブモジュールフォルダではサブモジュールルート）。
-  - 1行目: `[icon] Changes | <working_dir>`（アイコンは `git-branch-changes` (`\u{ec6c}`)、読み込み中・処理中は右端に `Loading...`）。
-  - 2行目: `Branch:` ラベルは通常色のまま、現在ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調し、`GLOBE` アイコン、`[↑ N / ↓ M]`、Detached HEAD 時は `DETACHED HEAD` バッジを表示。右端に `[Stash...]` `[Stashes (N)]` `[↻]` を配置する。
-  - 3行目: 特殊ステータス検知時（`[! MERGING] [Abort] [Continue]`、`[Abort]` 押下時は誤操作防止のため確認モーダルを表示）および `index.lock` 残留検知時（`[! index.lock] [ロック解除]`）のみ表示し、通常時は行ごと非表示にする。
-  - 4行目: フィルタ入力欄（プレースホルダー `Filter files...` / `ファイルを絞り込み...`、`Filter:` ラベルなし、クリア用 `x` ボタン付き）と `[ ] Show ignored`（既定: OFF）。
+  - どのサブフォルダから開いた場合も、常にリポジトリ全体の変更を表示する（サブモジュールフォルダではサブモジュールルート）。
+  - **1 行目**: `[icon] Changes | <working_dir>` を表示する。
+    - アイコンは `git-branch-changes`（`\u{ec6c}`）を使用する。
+    - 読み込み中・処理中は右端に `Loading...` を表示する。
+  - **2 行目**:
+    - `Branch:` ラベルは通常色のまま、現在ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調する。
+    - `GLOBE` アイコンおよび `[↑ N / ↓ M]` を表示する。
+    - Detached HEAD 時は `DETACHED HEAD` バッジを表示する。
+    - 右端に `[Stash...]` `[Stashes (N)]` `[↻]` を配置する。
+  - **3 行目**:
+    - 特殊ステータス検知時（`[! MERGING] [Abort] [Continue]`）および `index.lock` 残留検知時（`[! index.lock] [ロック解除]`）のみ表示し、通常時は行ごと非表示にする。
+    - `[Abort]` 押下時は誤操作防止のため確認モーダルを表示する。
+  - **4 行目**:
+    - フィルタ入力欄（プレースホルダー `Filter files...` / `ファイルを絞り込み...`、`Filter:` ラベルなし、クリア用 `x` ボタン付き）を配置する。
+    - `[ ] Show ignored` チェックボックス（既定: OFF）を配置する。
 - **セクション見出し・リスト行**:
   - リストコンテナ全体を `SurfacePanelBg` ＋ `1px` 枠線（`SurfacePanelBorder`、角丸 `4.0px`）で囲む。
-  - `Unmerged` / `Staged Changes` / `Unstaged Changes` / `Ignored`（`Show ignored` ON 時のみ）は帯なし・色強調なし・下線なしの `▼` / `▶` 折りたたみトグル＋ `TextPrimary` Bold (`13.0`) 見出し（高さ `22.0px`）＋下マージン `6px`（見出し行高さ `28.0px`）で統一し、`Unmerged` 横のみクリムゾン背景＋白文字の `Conflict` バッジ（Codicons `WARNING` アイコン付き）を添える。
-  - `Staged Changes` / `Unstaged Changes` 右端に枠なしフラットボタン（`[-]` / `[+]`）を配置する（`Ignored` には配置しない）。
-  - 全行 Full-Width 描画（行高さ `24.0px`、余白クリックで選択解除）。背景色は「選択中 (`RowSelectedBg`) ＞ ホバー (`TableRowHoverBg`) ＞ 偶数インデックス行 (`TableRowAltBg`) ＞ 奇数インデックス行 (`Transparent`)」の優先順位で適用する。
-  - 行内のテキスト要素は `13.0` に統一し、固定幅（`28.0px`）ステータスコードに続けて左から連続した相対パス表示（親ディレクトリ部分は `TextMuted`、ファイル名部分は `TextPrimary`、ウィンドウ幅を超える場合はファイル名を優先して残し親ディレクトリ部分を中央省略）を行い、その右側にリネーム元 `[← old_path]`（`TextMuted`）＋ Submodule 補足（`GitRenamed`）を並べる。各リストはパス名昇順で自動ソートする。
-  - Submodule 行は `[Submodule: a1b2c3d → e4f5g6h]` を添え、ダブルクリック／`Diff` 時はツール設定に関わらず `--internal-submodule-diff` を起動する。
-  - 全セクションを単一の仮想スクロール（`VirtualList`）で描画する。
-  - `Filter:` 入力中は `path` およびリネーム元パス（`orig_path`）を大文字・小文字非区別で部分一致照合し、見出しを `表示件数 / 全件数` 表記として一括 `[+]` / `[-]` ボタンを非活性化する（フィルタ変更・クリア時は選択状態をクリアする）。
-  - 変更 0 件時は「変更はありません」を表示し `[Commit]` / `[Commit & Push]` を無効化する（コミットメッセージ未入力時、および `REBASING` 中も同様に無効化し、`REBASING` 中はヘッダーの `[Continue]` ボタンを使用する）。特殊ステータス中（`MERGING` / `REBASING` / `CHERRY-PICKING` / `REVERTING`）は誤操作防止のため `[ ] Amend`（自動 OFF）および `[ ] New Branch` を非活性化する。内蔵ビューア（`BuiltIn`）選択時のみ、バイナリファイルの Diff / Merge 起動をスキップする（ダブルクリック時はバイナリ非対応ダイアログを表示。外部ツール選択時はそのまま外部ツールへ渡す）。
+  - **セクション見出し**:
+    - 対象: `Unmerged` / `Staged Changes` / `Unstaged Changes` / `Ignored`（`Show ignored` ON 時のみ）。
+    - スタイルは帯なし・色強調なし・下線なしの `▼` / `▶` 折りたたみトグル＋ `TextPrimary` Bold (`13.0`) 見出し（高さ `22.0px`）＋下マージン `6px`（見出し行高さ `28.0px`）で統一する。
+    - `Unmerged` 横のみ、クリムゾン背景＋白文字の `Conflict` バッジ（Codicons `WARNING` アイコン付き）を添える。
+    - `Staged Changes` / `Unstaged Changes` 右端に枠なしフラットボタン（`[-]` / `[+]`）を配置する（`Ignored` には配置しない）。
+  - **リスト行描画**:
+    - 全行 Full-Width 描画（行高さ `24.0px`、余白クリックで選択解除）とする。
+    - 背景色の優先順位: 「選択中 (`RowSelectedBg`) ＞ ホバー (`TableRowHoverBg`) ＞ 偶数インデックス行 (`TableRowAltBg`) ＞ 奇数インデックス行 (`Transparent`)」。
+    - 行内のテキスト要素は `13.0` に統一する。
+    - 固定幅（`28.0px`）ステータスコードに続けて、左から連続した相対パス表示を行う。
+      - 親ディレクトリ部分は `TextMuted`、ファイル名部分は `TextPrimary` とする。
+      - ウィンドウ幅を超える場合は、ファイル名を優先して残し親ディレクトリ部分を中央省略する。
+    - 相対パスの右側に、リネーム元 `[← old_path]`（`TextMuted`）＋ Submodule 補足（`GitRenamed`）を並べる。
+    - 各リストはパス名昇順で自動ソートする。
+    - 全セクションを単一の仮想スクロール（`VirtualList`）で描画する。
+  - **Submodule 行**:
+    - `[Submodule: a1b2c3d → e4f5g6h]` を添える。
+    - ダブルクリック／`Diff` 時は、ツール設定に関わらず `--internal-submodule-diff` を起動する。
+  - **フィルタ動作**:
+    - `Filter:` 入力中は `path` およびリネーム元パス（`orig_path`）を大文字・小文字非区別で部分一致照合する。
+    - 見出しを `表示件数 / 全件数` 表記とし、一括 `[+]` / `[-]` ボタンを非活性化する。
+    - フィルタ変更・クリア時は選択状態をクリアする。
+  - **空状態・各種ボタンの活性制御**:
+    - 変更 0 件時は「変更はありません」を表示し、`[Commit]` / `[Commit & Push]` を無効化する。
+    - コミットメッセージ未入力時および `REBASING` 中も同様に `[Commit]` / `[Commit & Push]` を無効化する（`REBASING` 中はヘッダーの `[Continue]` ボタンを使用する）。
+    - 特殊ステータス中（`MERGING` / `REBASING` / `CHERRY-PICKING` / `REVERTING`）は、誤操作防止のため `[ ] Amend`（自動 OFF）および `[ ] New Branch` を非活性化する。
+  - **バイナリファイルの Diff / Merge ガード**:
+    - 内蔵ビューア（`BuiltIn`）選択時のみ、バイナリファイルの Diff / Merge 起動をスキップする。
+    - ダブルクリック時はバイナリ非対応ダイアログを表示する。
+    - 外部ツール選択時はそのまま外部ツールへ渡す。
 - **デフォルトメッセージ自動読込・ディスパッチ**:
-  - 特殊ステータス時は `<git_dir>/MERGE_MSG`（Rebase 時は `rebase-merge/message` / `rebase-apply/final-commit`）を読み込む。マージ中は 1 行目に ` into <current_branch>` を自動補完し、`# Conflicts:` ブロックは `#` を除去せず `#` 付きコメントアウト形式のまま保持する（Merge 以外の特殊状態にも共通適用）。
-  - 通常状態時は `.git/SQUASH_MSG` が存在すれば同様に読み込み、それも存在しない場合に限り `git config commit.template` のテンプレートファイルを読み込む（優先順位：`MERGE_MSG` 等 ＞ `SQUASH_MSG` ＞ `commit.template`）。
-  - `[Commit & Push]` はコミット完了後に `crustgit.exe push <working_dir> --exec` を自動起動する。
-  - `Amend` ON 時（空欄時）や履歴選択、デフォルトメッセージ読込時はまずタイトル・ボディをクリアしたうえで、1 行目をタイトル欄へ、2 行目が空行なら 3 行目以降（2 行目が非空なら 2 行目以降）をボディ欄へ分割して反映し、コミット実行時はタイトル＋空行（`\n\n`）＋ボディへ結合して Git に渡す（`Commit` / `Commit & Push` 完了後はタイトル・ボディをクリア）。`Amend` ON 時にすでにタイトルまたはボディに入力がある場合は確認モーダル（「メッセージを上書きしますか？ / Yes・No」）を表示し、`Yes` 選択時のみ直前コミットメッセージで上書きする。
-  - フッター最下段左端の `[メッセージ履歴]`（`[Message History]`）アイコンボタンから直近 20 件のコミットメッセージ履歴モーダルを開き、選択してタイトル／ボディ入力欄を上書きできる。
+  - **読込優先順位**: `MERGE_MSG` 等 ＞ `SQUASH_MSG` ＞ `commit.template`
+    - 特殊ステータス時は `<git_dir>/MERGE_MSG`（Rebase 時は `rebase-merge/message` / `rebase-apply/final-commit`）を読み込む。
+      - マージ中は 1 行目に ` into <current_branch>` を自動補完する。
+      - `# Conflicts:` ブロックは `#` を除去せず `#` 付きコメントアウト形式のまま保持する（Merge 以外の特殊状態にも共通適用）。
+    - 通常状態時は `.git/SQUASH_MSG` が存在すれば同様に読み込む。
+    - それも存在しない場合に限り、`git config commit.template` のテンプレートファイルを読み込む。
+  - **メッセージ分割・結合仕様**:
+    - `Amend` ON 時（空欄時）や履歴選択、デフォルトメッセージ読込時は、まずタイトル・ボディをクリアしたうえで以下のように分割して反映する。
+      - 1 行目をタイトル欄へ反映する。
+      - 2 行目が空行なら 3 行目以降を、2 行目が非空なら 2 行目以降をボディ欄へ反映する。
+    - コミット実行時は、タイトル＋空行（`\n\n`）＋ボディへ結合して Git に渡す。
+    - `Commit` / `Commit & Push` 完了後はタイトル・ボディをクリアする。
+    - `Amend` ON 時にすでにタイトルまたはボディに入力がある場合は、確認モーダル（「メッセージを上書きしますか？ / Yes・No」）を表示し、`Yes` 選択時のみ直前コミットメッセージで上書きする。
+  - **Commit & Push / 履歴**:
+    - `[Commit & Push]` はコミット完了後に `crustgit.exe push <working_dir> --exec` を自動起動する。
+    - フッター最下段左端の `[メッセージ履歴]`（`[Message History]`）アイコンボタンから直近 20 件のコミットメッセージ履歴モーダルを開き、選択してタイトル／ボディ入力欄を上書きできる。
 
 ```
 （通常時のヘッダー構成）
@@ -348,22 +443,73 @@
 
 - **基本サイズ**: 初期 `800 x 660` px / 最小 `780 x 460` px
 - **3 ペイン構成とサイズ調整**:
-  - 上部検索コントロールを固定し、中央に ①コミット一覧（初期 `190px`）、②詳細プレビュー（初期 `145px`）、③変更ファイル一覧（残余高さ `Length::Fill`）を配置する。
+  - 上部検索コントロールを固定し、中央に以下の 3 ペインを配置する。
+    1. コミット一覧（初期 `190px`）
+    2. 詳細プレビュー（初期 `145px`）
+    3. 変更ファイル一覧（残余高さ `Length::Fill`）
   - 各ペインは独立した縦スクロール（`scrollable`）を持つ。
   - ペイン境界にドラッグ可能な水平セパレータ（`mouse_area` + `Interaction::ResizingVertically`）を配置する。
-- **挙動仕様**:
-  - ヘッダーの `Branch:` ラベルは通常色のまま、現在ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調する（Detached HEAD 時は背景色＋白文字バッジ）。現在ブランチに上流追跡ブランチが設定されている場合は、ブランチ名の直後に追跡アイコン（`GLOBE`、ホバーで `Upstream: <upstream>` ツールチップ）を表示する。
-  - 通常時は `Status: Normal` を表示せず、特殊ステータス時のみ警告バッジを描画して変更操作（`Reset`, `Revert`, `Cherry-pick`, `Edit Message`, `復元`）を一括ロックする。
-  - ロード中は中央にローディング表示、0 件時は「該当するコミットが見つかりません」を表示する。
-  - 初期表示・条件リセット時は日付未指定（空欄＝期間制限なし）＋初期上限 `1000` 件（`-n 1000`）で取得する（取得結果の日付を `Date` 欄へ自動設定しない）。`Date:` 欄は ReadOnly 表示枠とし、右横の `[CAL]` ボタン（または枠クリック）で開く日付範囲選択ダイアログ（開始日・終了日を指定して `[Apply]`）からのみ設定可能とし、`[x]`（クリア）ボタン押下で日付絞り込みを解除する。
-  - コミット一覧テーブルの上部（ヘッダー行）に、取得済みコミットの範囲と件数（`yyyy/MM/dd HH:mm:ss ~ yyyy/MM/dd HH:mm:ss (N 件)`）を ReadOnly 表示し、取得件数が上限（`1000` 件単位）に達している場合のみ同サマリー行の右端に `[さらに読み込む (+1000件)]` ボタンを配置する（`[さらに読み込む (+1000件)]` 実行時は選択していたコミットとスクロール位置を維持し、検索・Target 等の条件変更時は上限を `1000` へリセット）。
+- **ヘッダー・ステータス・基本挙動**:
   - ヘッダーに基準フォルダ（`Folder: <anchor_path>`）を表示する。
-  - 4 カラム（`Date`（`yyyy/MM/dd HH:mm:ss`） / `Hash` / `Author` / `Message`）すべてヘッダードラッグで幅調整可能。
-  - `origin/HEAD` は除外。対象ブランチ固有の追跡リモートを解決し双方を起点に取得する。
-  - `Hash` カラム: 未 Push＝薄い青、未 Pull / 分岐＝薄い赤でセル背景を塗り分け、短縮ハッシュ（等幅フォント、Windows は `Cascadia Mono`（未導入時は `Consolas` へフォールバック））の前に第 1 親本線（`git rev-list --first-parent`）か否か・マージコミットか否かに応じた 4 種のコミットタイプ記号（本流通常: `circle-large-filled` (`COMMIT_MAINLINE`)、本流マージ: `circle-large` (`COMMIT_MERGE_MAINLINE`)、本線外通常: `circle-filled` (`COMMIT_MERGED`)、本線外マージ: `circle` (`COMMIT_MERGE_MERGED`)）を表示し、`[アイコン] ハッシュ [PIN / GLOBE / TAG]`（各最大 1 つ詰め、Codicons）の構成とする（ホバーで詳細表示）。全画面のハッシュ表示にも同様に等幅フォントを適用する。
-  - 詳細プレビューペイン: 単一選択時はタグ名・リモート名を省略なしで列挙し、マージコミット時は `Merged Commits (N)` も列挙する。複数選択時は `N commits selected` を表示する。
-  - 右クリックから `Show surrounding commits`（前後 50 件）、マージ時に `Show merged commits`（マージ内子コミット一覧）、および親コミット移動（通常: `Move to Parent (<hash>)`、マージ: `Move to Mainline Parent (<hash>)` / `Move to Merged Parent (<hash>)`、一覧内に無ければ `Show surrounding commits` へフォールバック）を実行可能。特殊表示モード中は `Target`・`スコープ外も表示`・`Search`・`Date` の各検索条件コントロールを操作不可（ロック）とし、ヘッダー右上の `絞り込み解除`（英語: `Exit Focused View`）押下時は突入前に退避した検索条件・取得上限・選択コミット・スクロール位置を復元する（元のコミットが履歴から消えて見つからない場合のみ先頭選択・スクロール先頭へフォールバック）。
-  - 変更ファイル一覧: パス名の昇順（大文字・小文字を区別しない比較を優先）でソートして表示する。リネームは `name_dst [← name_src]`、バイナリは `Binary` 表記＋内蔵ビューア選択時のみ Diff 抑止（ダブルクリック時はバイナリ非対応の `Notice` ダイアログを表示。外部ツール選択時は起動可）。上部に `Filter:` パス名フィルタ入力欄（クリア用 `x` ボタン付き）を配置し、`path` およびリネーム元パス（`old_path`）に対する大文字・小文字を区別しない部分一致で絞り込む（変更時は選択クリア・スクロールリセット）。`Filter:` 入力欄および `x` ボタンの直後には、現在の比較対象ハッシュ範囲を示す READONLY 表示 `[<hash> ~ <hash>]`（等幅フォント、選択あり時は `[parent7 ~ hash7]` / `[(Empty) ~ hash7]` / `[oldest7 ~ newest7]` 等、未選択時は `[- ~ -]`）を常時配置する。マージコミット単一選択時のみ上部に `[ ] マージ時の手動修正のみ表示`（既定: OFF、別コミット選択・複数選択切替時は自動 OFF リセット）を表示し、OFF 時は第 1 親（`^1`）との全変更ファイル、ON 時は `git show --remerge-diff` による自動マージ結果とマージ結果 `<hash>` に差分がある手動修正・コンフリクト解消ファイルのみに絞り込む（0 件時は「マージ時の手動修正はありません（自動マージのみ）」を表示、Diff ビューア起動時は内蔵・外部ツールともに `git show --remerge-diff` により自動マージ結果 vs `<hash>` を表示）。また、複数コミット選択時は同じ位置に `[ ] 直前のコミットからの差分も含める`（英語: `Include diff from previous commit`、既定: OFF、ツールチップ付き）を表示し、OFF 時は純粋な 2 点間（`<oldest> → <newest>`）、ON 時は最古選択コミットの第 1 親（`<oldest>^1 → <newest>`、初回コミット時は空ツリー）を比較基準とする。
+  - `Branch:` ラベルは通常色のまま、現在ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調する（Detached HEAD 時は背景色＋白文字バッジ）。
+  - 現在ブランチに上流追跡ブランチが設定されている場合は、ブランチ名の直後に追跡アイコン（`GLOBE`）を表示する（ホバーで `Upstream: <upstream>` ツールチップ）。
+  - 通常時は `Status: Normal` を表示しない。
+  - 特殊ステータス時のみ警告バッジを描画し、変更操作（`Reset`, `Revert`, `Cherry-pick`, `Edit Message`, `復元`）を一括ロックする。
+  - ロード中は中央にローディング表示、0 件時は「該当するコミットが見つかりません」を表示する。
+- **検索・日付フィルタ・追加読み込み**:
+  - 初期表示・条件リセット時は日付未指定（空欄＝期間制限なし）＋初期上限 `1000` 件（`-n 1000`）で取得する（取得結果の日付を `Date` 欄へ自動設定しない）。
+  - `Date:` 欄は ReadOnly 表示枠とし、右横の `[CAL]` ボタン（または枠クリック）で開く日付範囲選択ダイアログ（開始日・終了日を指定して `[Apply]`）からのみ設定可能とする。
+    - `[x]`（クリア）ボタン押下で日付絞り込みを解除する。
+  - コミット一覧テーブルの上部（ヘッダー行）に、取得済みコミットの範囲と件数（`yyyy/MM/dd HH:mm:ss ~ yyyy/MM/dd HH:mm:ss (N 件)`）を ReadOnly 表示する。
+  - 取得件数が上限（`1000` 件単位）に達している場合のみ、同サマリー行の右端に `[さらに読み込む (+1000件)]` ボタンを配置する。
+    - `[さらに読み込む (+1000件)]` 実行時は、選択していたコミットとスクロール位置を維持する。
+    - 検索・Target 等の条件変更時は、上限を `1000` へリセットする。
+- **コミット一覧テーブル**:
+  - 4 カラム（`Date`（`yyyy/MM/dd HH:mm:ss`） / `Hash` / `Author` / `Message`）すべてヘッダードラッグで幅調整可能とする。
+  - `origin/HEAD` は除外する。対象ブランチ固有の追跡リモートを解決し、双方を起点に取得する。
+  - **`Hash` カラム**:
+    - セル背景を未 Push＝薄い青、未 Pull / 分岐＝薄い赤で塗り分ける。
+    - 短縮ハッシュは等幅フォント（Windows は `Cascadia Mono`、未導入時は `Consolas` へフォールバック）で表示する（全画面のハッシュ表示にも同様に等幅フォントを適用）。
+    - ハッシュの前に、第 1 親本線（`git rev-list --first-parent`）か否か・マージコミットか否かに応じた 4 種のコミットタイプ記号を表示する。
+      - 本流通常: `circle-large-filled` (`COMMIT_MAINLINE`)
+      - 本流マージ: `circle-large` (`COMMIT_MERGE_MAINLINE`)
+      - 本線外通常: `circle-filled` (`COMMIT_MERGED`)
+      - 本線外マージ: `circle` (`COMMIT_MERGE_MERGED`)
+    - 全体の構成は `[アイコン] ハッシュ [PIN / GLOBE / TAG]`（各最大 1 つ詰め、Codicons）とし、ホバーで詳細を表示する。
+- **詳細プレビューペイン**:
+  - 単一選択時はタグ名・リモート名を省略なしで列挙する。
+  - マージコミット時は `Merged Commits (N)` も列挙する。
+  - 複数選択時は `N commits selected` を表示する。
+- **右クリック操作・特殊表示モード**:
+  - 右クリックから以下を実行できる。
+    - `Show surrounding commits`（前後 50 件）
+    - マージ時: `Show merged commits`（マージ内子コミット一覧）
+    - 親コミット移動:
+      - 通常: `Move to Parent (<hash>)`
+      - マージ: `Move to Mainline Parent (<hash>)` / `Move to Merged Parent (<hash>)`
+      - 一覧内に無い場合は `Show surrounding commits` へフォールバックする。
+  - 特殊表示モード中は、`Target`・`スコープ外も表示`・`Search`・`Date` の各検索条件コントロールを操作不可（ロック）とする。
+  - ヘッダー右上の `絞り込み解除`（英語: `Exit Focused View`）押下時は、突入前に退避した検索条件・取得上限・選択コミット・スクロール位置を復元する。
+    - 元のコミットが履歴から消えて見つからない場合のみ、先頭選択・スクロール先頭へフォールバックする。
+- **変更ファイル一覧**:
+  - パス名の昇順（大文字・小文字を区別しない比較を優先）でソートして表示する。
+  - リネームは `name_dst [← name_src]` で表記する。
+  - バイナリは `Binary` 表記とし、内蔵ビューア選択時のみ Diff を抑止する。
+    - ダブルクリック時はバイナリ非対応の `Notice` ダイアログを表示する。
+    - 外部ツール選択時は起動可とする。
+  - **上部コントロール**:
+    - `Filter:` パス名フィルタ入力欄（クリア用 `x` ボタン付き）を配置し、`path` およびリネーム元パス（`old_path`）に対する大文字・小文字を区別しない部分一致で絞り込む（変更時は選択クリア・スクロールリセット）。
+    - `Filter:` 入力欄および `x` ボタンの直後には、現在の比較対象ハッシュ範囲を示す READONLY 表示 `[<hash> ~ <hash>]`（等幅フォント）を常時配置する。
+      - 選択あり時: `[parent7 ~ hash7]` / `[(Empty) ~ hash7]` / `[oldest7 ~ newest7]` 等。
+      - 未選択時: `[- ~ -]`。
+    - **マージコミット単一選択時のみ**: `[ ] マージ時の手動修正のみ表示`（既定: OFF、別コミット選択・複数選択切替時は自動 OFF リセット）を表示する。
+      - OFF 時: 第 1 親（`^1`）との全変更ファイルを表示する。
+      - ON 時: `git show --remerge-diff` による自動マージ結果とマージ結果 `<hash>` に差分がある手動修正・コンフリクト解消ファイルのみに絞り込む。
+      - 0 件時は「マージ時の手動修正はありません（自動マージのみ）」を表示する。
+      - Diff ビューア起動時は、内蔵・外部ツールともに `git show --remerge-diff` により自動マージ結果 vs `<hash>` を表示する。
+    - **複数コミット選択時のみ**: 同じ位置に `[ ] 直前のコミットからの差分も含める`（英語: `Include diff from previous commit`、既定: OFF、ツールチップ付き）を表示する。
+      - OFF 時: 純粋な 2 点間（`<oldest> → <newest>`）を比較する。
+      - ON 時: 最古選択コミットの第 1 親（`<oldest>^1 → <newest>`、初回コミット時は空ツリー）を比較基準とする。
 
 ```text
 +------------------------------------------------------------------------+
@@ -411,23 +557,50 @@ Select Date Range画面
 
 - **基本サイズ**: 初期 `900 x 650` px / 最小 `640 x 450` px
 - **タブ構成・スクロール領域**:
-  - 上部固定ヘッダー: `[icon] Branch / Tag | <path>`、検索バー（`Filter branches / tags...`、入力時のみクリアボタン `[x]` 表示）、`[Fetch]` ボタン、`[↻]`（Refresh）ボタン、状態バナー（特殊状態時・Detached HEAD 時のみ）、およびタブ切り替えバー（`Branches (N)` / `Tags (N)`、各件数はフィルタ後の表示件数に連動）を固定する。
-  - 中央可変領域: `SurfacePanelBg` ＋ `1px` 枠線（`SurfacePanelBorder`、角丸 `4.0px`）で囲まれた単一の仮想 `scrollable`（`VirtualList`、データ行 `ROW_HEIGHT = 24.0` / 見出し行 `HEADER_ROW_HEIGHT = 28.0`）。該当 0 件時は `"No matching items."` を中央表示し、余白クリックで選択を解除する。
-    - **Branches タブ**: `Local Branches (N)` および `Remote Branches (N)` の折りたたみ可能なセクションヘッダー（帯なし・色強調なし・下線なし、`▼` / `▶` ＋ `TextPrimary` Bold `13.0`（高さ `22.0px`）＋下マージン `6px`）＋リストを表示する。
+  - **上部固定ヘッダー**:
+    - `[icon] Branch / Tag | <path>`
+    - 検索バー（`Filter branches / tags...`、入力時のみクリアボタン `[x]` 表示）
+    - `[Fetch]` ボタン、`[↻]`（Refresh）ボタン
+    - 状態バナー（特殊状態時・Detached HEAD 時のみ）
+    - タブ切り替えバー（`Branches (N)` / `Tags (N)`、各件数はフィルタ後の表示件数に連動）
+  - **中央可変領域**:
+    - `SurfacePanelBg` ＋ `1px` 枠線（`SurfacePanelBorder`、角丸 `4.0px`）で囲まれた単一の仮想 `scrollable`（`VirtualList`、データ行 `ROW_HEIGHT = 24.0` / 見出し行 `HEADER_ROW_HEIGHT = 28.0`）。
+    - 該当 0 件時は `"No matching items."` を中央表示し、余白クリックで選択を解除する。
+    - **Branches タブ**: `Local Branches (N)` および `Remote Branches (N)` の折りたたみ可能なセクションヘッダー＋リストを表示する。
+      - セクションヘッダーは帯なし・色強調なし・下線なしの `▼` / `▶` ＋ `TextPrimary` Bold `13.0`（高さ `22.0px`）＋下マージン `6px` とする。
     - **Tags タブ**: `Tags` 一覧のみを仮想リストで表示する。
-  - 下部固定フッター: 独立ウィンドウのため `[Close]` ボタンは配置せず、ステータス表示（ロード中は `Loading...`、通常時は `Local: N / Remote: M` または `Tags: N`）のみを左寄せで配置する。
+  - **下部固定フッター**:
+    - 独立ウィンドウのため `[Close]` ボタンは配置しない。
+    - ステータス表示（ロード中は `Loading...`、通常時は `Local: N / Remote: M` または `Tags: N`）のみを左寄せで配置する。
 - **参照情報・日時フォーマット**:
-  - 各行 Full-Width 描画（クリックで選択、右クリックでコンテキストメニュー表示、行内の個別アクションボタンは配置しない）。背景色は「選択中 (`RowSelectedBg`) ＞ ホバー (`TableRowHoverBg`) ＞ 偶数インデックス行 (`TableRowAltBg`) ＞ 奇数インデックス行 (`Transparent`)」の優先順位で適用し、行内テキストは `13.0` に統一する。長い参照名は中央省略（`head...tail`）で表示する。
-  - 現在ブランチは `CHECK` アイコン＋青系強調色で表示する。右端に短縮ハッシュとコミット日時（`yyyy/MM/dd HH:mm:ss`、固定幅 `155.0px` 右寄せで全行の縦ラインを揃える）。
-  - Local Branch 追跡表示: 追跡中は `GLOBE` アイコン（ホバーで追跡先ツールチップ）および `[↑ N ↓ M]` バッジ（差分あり時のみ）、追跡先削除済みは `[remote deleted]` バッジ（アンバー系）、未追跡は非表示。
-  - Tag 行: リモートに存在しないローカル限定タグには `[local only]` バッジ（ニュートラル系）を表示する（`git ls-remote --tags` でバックグラウンド判定）。注釈付きタグはデリファレンス先（`*`）の対象コミットのハッシュ・日時を表示し、タグ名横の `INFO` アイコンホバー時のツールチップに注釈内容（Tagger・日時・メッセージ）を表示する。
+  - **行描画**:
+    - 各行 Full-Width 描画（クリックで選択、右クリックでコンテキストメニュー表示、行内の個別アクションボタンは配置しない）。
+    - 背景色の優先順位: 「選択中 (`RowSelectedBg`) ＞ ホバー (`TableRowHoverBg`) ＞ 偶数インデックス行 (`TableRowAltBg`) ＞ 奇数インデックス行 (`Transparent`)」。
+    - 行内テキストは `13.0` に統一する。
+    - 長い参照名は中央省略（`head...tail`）で表示する。
+  - **現在ブランチ・日時**:
+    - 現在ブランチは `CHECK` アイコン＋青系強調色で表示する。
+    - 右端に短縮ハッシュとコミット日時（`yyyy/MM/dd HH:mm:ss`、固定幅 `155.0px` 右寄せで全行の縦ラインを揃える）を表示する。
+  - **Local Branch 追跡表示**:
+    - 追跡中: `GLOBE` アイコン（ホバーで追跡先ツールチップ）および `[↑ N ↓ M]` バッジ（差分あり時のみ）。
+    - 追跡先削除済み: `[remote deleted]` バッジ（アンバー系）。
+    - 未追跡: 非表示。
+  - **Tag 行**:
+    - リモートに存在しないローカル限定タグには `[local only]` バッジ（ニュートラル系）を表示する（`git ls-remote --tags` でバックグラウンド判定）。
+    - 注釈付きタグはデリファレンス先（`*`）の対象コミットのハッシュ・日時を表示する。
+    - タグ名横の `INFO` アイコンホバー時のツールチップに注釈内容（Tagger・日時・メッセージ）を表示する。
 - **操作・状態ガード**:
   - ダブルクリックによる `Switch` は行わず、右クリックメニューへ統一する。
   - 通常時（非特殊状態・非 Detached HEAD）はステータス行を省略する。
-  - 特殊状態時（`MERGING` / `REBASING` / `CHERRY-PICKING` / `REVERTING`）は警告バッジ、`[Open Changes]`、ロック案内文言を表示し、右クリックメニュー上部にロック通知を表示して全項目を非活性化する（`[Fetch]` も非活性）。
-  - Detached HEAD 時は Codicons `WARNING` アイコン付き `Detached HEAD (<short_hash>)` と `[Create branch here...]` を表示し、`Merge into ...` は非活性とする。
+  - **特殊状態時（`MERGING` / `REBASING` / `CHERRY-PICKING` / `REVERTING`）**:
+    - 警告バッジ、`[Open Changes]`、ロック案内文言を表示する。
+    - 右クリックメニュー上部にロック通知を表示し、全項目を非活性化する（`[Fetch]` も非活性）。
+  - **Detached HEAD 時**:
+    - Codicons `WARNING` アイコン付き `Detached HEAD (<short_hash>)` と `[Create branch here...]` を表示する。
+    - `Merge into ...` は非活性とする。
 - **大量データ対策・仮想スクロール**:
-  - 件数制限なしで全件を軽快にスクロール閲覧でき、検索入力時はブランチ名・タグ名を対象にメモリ上の全件からインクリメンタル検索する（フィルタ結果をキャッシュしてスクロール時の再計算を回避）。
+  - 件数制限なしで全件を軽快にスクロール閲覧できる。
+  - 検索入力時は、ブランチ名・タグ名を対象にメモリ上の全件からインクリメンタル検索する（フィルタ結果をキャッシュしてスクロール時の再計算を回避）。
 
 ```
 +------------------------------------------------------------+
@@ -452,9 +625,31 @@ Select Date Range画面
 ```
 
 - **右クリックメニュー**:
-  - **Local Branch**: `Switch` / `Create new branch...` / `Pull...`（現在ブランチかつ追跡あり時のみ） / `Fast-forward pull`（非現在・追跡あり・`ahead == 0 && behind >= 1` 時のみ） / `Push...`（現在ブランチ時のみ） / `Merge into '<current>'` / `Log`（`--target <branch>` で Logs 画面を起動） / `Copy Name`（特殊状態ロック中も有効） / `Rename`（`main`・`master` 以外かつ未追跡時のみ） / `Delete`（非現在ブランチ時のみ、未マージ時は 2 段階強制削除確認）
-  - **Remote Branch**: `Switch (Create local track)` / `Create local branch`（切替なし、同名・同追跡のローカル未存在時のみ） / `Create new branch...` / `Merge into '<current>'` / `Log`（`--target <remote>/<branch>` で Logs 画面を起動） / `Copy Name`（特殊状態ロック中も有効） / `Delete`（`*/HEAD`・`*/main`・`*/master`・`init.defaultBranch`・`refs/remotes/*/HEAD` の指す保護ブランチは非活性）
-  - **Tag**: `Create new branch...` / `Switch (Detached HEAD)` / `Push to remote`（未プッシュタグ時のみ活性） / `Copy Name`（特殊状態ロック中も有効） / `Delete`（リモート存在かつプッシュ済み時は確認ダイアログに「リモートからも削除する」チェック付き）
+  - **Local Branch**:
+    - `Switch`
+    - `Create new branch...`
+    - `Pull...`（現在ブランチかつ追跡あり時のみ）
+    - `Fast-forward pull`（非現在・追跡あり・`ahead == 0 && behind >= 1` 時のみ）
+    - `Push...`（現在ブランチ時のみ）
+    - `Merge into '<current>'`
+    - `Log`（`--target <branch>` で Logs 画面を起動）
+    - `Copy Name`（特殊状態ロック中も有効）
+    - `Rename`（`main`・`master` 以外かつ未追跡時のみ）
+    - `Delete`（非現在ブランチ時のみ、未マージ時は 2 段階強制削除確認）
+  - **Remote Branch**:
+    - `Switch (Create local track)`
+    - `Create local branch`（切替なし、同名・同追跡のローカル未存在時のみ）
+    - `Create new branch...`
+    - `Merge into '<current>'`
+    - `Log`（`--target <remote>/<branch>` で Logs 画面を起動）
+    - `Copy Name`（特殊状態ロック中も有効）
+    - `Delete`（`*/HEAD`・`*/main`・`*/master`・`init.defaultBranch`・`refs/remotes/*/HEAD` の指す保護ブランチは非活性）
+  - **Tag**:
+    - `Create new branch...`
+    - `Switch (Detached HEAD)`
+    - `Push to remote`（未プッシュタグ時のみ活性）
+    - `Copy Name`（特殊状態ロック中も有効）
+    - `Delete`（リモート存在かつプッシュ済み時は確認ダイアログに「リモートからも削除する」チェック付き）
 
 ---
 
@@ -463,7 +658,10 @@ Select Date Range画面
 ### 5.1. Settings 画面
 
 - **基本サイズ**: 初期 `500 x 300` px
-- **挙動仕様**: 言語設定（初回は OS 言語自動判定）、テーマ設定（`System` / `Dark` / `Light`、既定 `System`）、および Diff / Merge ツール設定（VS Code / WinMerge は自動検出し、未検出時は `radio` ウィジェット無効化）を保存する。
+- **挙動仕様**: 以下の設定を保存する。
+  - **言語設定**: `日本語` / `English`（初回は OS 言語自動判定）。
+  - **テーマ設定**: `System` / `Dark` / `Light`（既定 `System`）。
+  - **Diff / Merge ツール設定**: VS Code / WinMerge は自動検出し、未検出時は `radio` ウィジェットを無効化する。
 
 ```
 +-------------------------------------------------------+
@@ -541,7 +739,8 @@ Select Date Range画面
 
 - **基本サイズ**: 初期 `440 x 220` px（サイズ固定）
 - **挙動仕様**:
-  - `Base: <branch or hash>` の `INFO` アイコン（および行ラベル）ホバー時に、派生元コミットのツールチップ（Author / ハッシュ / 日時 `yyyy/MM/dd HH:mm:ss` / コミットメッセージ 1 行目・長文省略）を表示する。
+  - `Base: <branch or hash>` の `INFO` アイコン（および行ラベル）ホバー時に、派生元コミットのツールチップを表示する。
+    - 表示内容: Author / ハッシュ / 日時 `yyyy/MM/dd HH:mm:ss` / コミットメッセージ 1 行目（長文省略）。
   - Branch / Tag 画面から起動し、派生元ローカルブランチに未 Pull（`Behind >= 1`）がある場合のみ、遅れ警告バッジとリモート最新起点チェックボックス（既定 ON）を表示する。
 
 ```
@@ -612,8 +811,11 @@ Select Date Range画面
 
 - **基本サイズ**: 初期 `520 x 300` px / 最小 `400 x 240` px
 - **挙動仕様**:
-  - 元のフルメッセージを初期表示し、空または空白のみの場合は `[Save]` を非活性化する。
-  - `[Save]` 押下時、一時ファイルへ書き出し、`HEAD` は `git commit --amend --only -F <tmp_msg>`、過去コミットは `CRUSTGIT_EDIT_MSG_FILE=<tmp_msg>` ＋自動 `reword` リベースを実行する。
+  - 元のフルメッセージを初期表示する。
+  - 空または空白のみの場合は `[Save]` を非活性化する。
+  - `[Save]` 押下時、一時ファイルへ書き出し、対象に応じて以下を実行する。
+    - `HEAD`: `git commit --amend --only -F <tmp_msg>`
+    - 過去コミット: `CRUSTGIT_EDIT_MSG_FILE=<tmp_msg>` ＋自動 `reword` リベース
   - 対象コミットの Author が現在の `git config user.email`（未設定時は `user.name`）と不一致の場合は、モーダル上部にアンバー背景（`Color::from_rgb8(150, 75, 0)`）＋白文字の注意バッジを表示する。
 
 ```
@@ -632,11 +834,22 @@ Select Date Range画面
 
 ### 6.7. Stash Manager 画面 (Changes 画面 `[Stashes (N)]` より独立ウィンドウ起動)
 
-- **基本サイズ**: 初期 `780 x 520` px / 最小 `520 x 360` px（別プロセス独立ウィンドウとして起動し、終了時・フォーカス復帰時に Changes 画面を自動リフレッシュ）
-- **スクロール領域**: 上部共通ヘッダー（`[icon] Stash | <path>`、右端に `[Clear All] [Refresh]`）を固定し、中央を上下 2 ペイン（上: Stash 一覧 `45%` / 下: 変更ファイル一覧 `55%`）で個別 `scrollable` させる（独立ウィンドウのため `[Close]` ボタンおよび `[Diff]` ボタンは配置しない。`Apply` / `Pop` / `Create branch...` / `Drop` は Stash 行の右クリックメニューから実行する）。
+- **基本サイズ**: 初期 `780 x 520` px / 最小 `520 x 360` px
+  - 別プロセス独立ウィンドウとして起動し、終了時・フォーカス復帰時に Changes 画面を自動リフレッシュする。
+- **スクロール領域・ボタン配置**:
+  - 上部共通ヘッダー（`[icon] Stash | <path>`、右端に `[Clear All] [Refresh]`）を固定する。
+  - 中央を上下 2 ペイン（上: Stash 一覧 `45%` / 下: 変更ファイル一覧 `55%`）で個別 `scrollable` させる。
+  - 独立ウィンドウのため `[Close]` ボタンおよび `[Diff]` ボタンは配置しない。
+  - `Apply` / `Pop` / `Create branch...` / `Drop` は Stash 行の右クリックメニューから実行する。
 - **操作仕様**:
-  - 上ペイン: Full-Width 描画。`stash@{n}` バッジ、メッセージ（1 行クリップ表示）、右端に日時（`yyyy/MM/dd HH:mm:ss`）を表示。余白クリックで選択解除、右クリックメニューから `Apply` / `Pop` / `Create branch...` / `Drop` を実行可能。
-  - 下ペイン: 選択中 Stash の変更ファイル一覧を表示（リネームは `path_dst [← path_src]` 表記）。余白クリックで選択解除、ダブルクリック・右クリックメニュー（`Diff`）で差分ビューアを起動する（Submodule はツール設定に関わらず `--internal-submodule-diff` を起動）。
+  - **上ペイン**:
+    - Full-Width 描画とする。
+    - `stash@{n}` バッジ、メッセージ（1 行クリップ表示）、右端に日時（`yyyy/MM/dd HH:mm:ss`）を表示する。
+    - 余白クリックで選択解除し、右クリックメニューから `Apply` / `Pop` / `Create branch...` / `Drop` を実行可能とする。
+  - **下ペイン**:
+    - 選択中 Stash の変更ファイル一覧を表示する（リネームは `path_dst [← path_src]` 表記）。
+    - 余白クリックで選択解除する。
+    - ダブルクリック・右クリックメニュー（`Diff`）で差分ビューアを起動する（Submodule はツール設定に関わらず `--internal-submodule-diff` を起動）。
 
 ```
 +-------------------------------------------------------+
@@ -663,13 +876,22 @@ Select Date Range画面
 - **基本サイズ**: 初期 `900 x 720` px / 最小 `640 x 480` px
 - **起動方式**: `crustgit.exe --internal-diff ...` の独立別プロセス（複数ファイル同時比較・最大化対応）。
 - **レイアウト・ヘッダー**:
-  - 上部ヘッダー1行目に `[icon] Diff | <path>`（アイコンは `git-compare` `\u{eafd}`）と、右詰めで変更箇所（ハンク）ジャンプ用の `Changes: M / N` バッジおよび `[▲ Prev]` `[Next ▼]` ボタンを配置する。
-  - 2行目に比較元（`Left`）・比較先（`Right`）それぞれの `[リビジョンラベル | エンコード | 改行コード]` バッジを並べて配置する（通常文字色で描画）。
-  - 片側が `EMPTY_TREE_HASH` または 0 バイト（新規・削除）の場合は `-` 表示で比較対象外とし誤警告を抑止する。
-  - 両側実体ありで `.gitattributes` の `working-tree-encoding` 考慮後に差異がある場合はアンバー帯（`Color::from_rgb8(150, 75, 0)`＋白文字）、`Mixed` 改行検知時は差異有無に関わらずクリムゾン帯（`Color::from_rgb8(150, 40, 40)`＋白文字）で強調する。
+  - **1 行目**:
+    - `[icon] Diff | <path>`（アイコンは `git-compare` `\u{eafd}`）を配置する。
+    - 右詰めで変更箇所（ハンク）ジャンプ用の `Changes: M / N` バッジおよび `[▲ Prev]` `[Next ▼]` ボタンを配置する。
+  - **2 行目**:
+    - 比較元（`Left`）・比較先（`Right`）それぞれの `[リビジョンラベル | エンコード | 改行コード]` バッジを並べて配置する（通常文字色で描画）。
+    - 片側が `EMPTY_TREE_HASH` または 0 バイト（新規・削除）の場合は `-` 表示で比較対象外とし、誤警告を抑止する。
+    - 両側実体ありで `.gitattributes` の `working-tree-encoding` 考慮後に差異がある場合は、アンバー帯（`Color::from_rgb8(150, 75, 0)`＋白文字）で強調する。
+    - `Mixed` 改行検知時は、差異有無に関わらずクリムゾン帯（`Color::from_rgb8(150, 40, 40)`＋白文字）で強調する。
 - **ガード・スクロール**:
-  - バイナリはスキップ案内を表示。5MB 超または 1 行 10,000 文字超はスキップして外部ツール誘導。
-  - **1 ペイン統合表示（Unified Diff）**: 各行を `[旧行番号(5桁) | 新行番号(5桁) | +/- マーカー | コード本文]` の 1 行構成（行番号が存在しない側は `-` を右寄せ表示、折り返しなし `Wrapping::None`）とし、単一の仮想スクロール（`scrollable::Direction::Both`、子要素は `Length::Shrink` で水平 `Fill` 伝播を回避）で縦横スクロール描画する。Submodule は 7.3 項へルーティング。
+  - バイナリはスキップ案内を表示する。
+  - 5MB 超または 1 行 10,000 文字超はスキップして外部ツールへ誘導する。
+  - **1 ペイン統合表示（Unified Diff）**:
+    - 各行を `[旧行番号(5桁) | 新行番号(5桁) | +/- マーカー | コード本文]` の 1 行構成とする。
+    - 行番号が存在しない側は `-` を右寄せ表示し、折り返しなし（`Wrapping::None`）とする。
+    - 単一の仮想スクロール（`scrollable::Direction::Both`、子要素は `Length::Shrink` で水平 `Fill` 伝播を回避）で縦横スクロール描画する。
+  - Submodule は 7.3 項へルーティングする。
 
 #### Diff / Submodule Diff 高コントラスト配色表
 
@@ -701,11 +923,18 @@ Select Date Range画面
 - **基本サイズ**: 初期 `900 x 720` px / 最小 `640 x 480` px
 - **起動方式**: `crustgit.exe --internal-merge <WorkingDirectory> <Path>` の独立別プロセス。
 - **ガード仕様**:
-  - 5MB 超はパースをスキップして外部ツール誘導。
-  - 閉じマーカー（`>>>>>>>`）欠落などの破損コンフリクト検知時はクリムゾン警告バッジ表示＋保存非活性。
-- **スクロール領域**:
-  - 上部ナビゲーションバー（`[icon] Merge | <path>`（アイコンは `git-merge` `\u{eafe}`）、`[エンコード | 改行コード]` バッジ、`Unresolved: M / N`, `[▲ Prev]`, `[Next ▼]`, 条件付き `[Reload with Base (zdiff3)]`）と下部 `[Save & Stage]` `[Cancel]` を固定し、中央チャンク一覧を双方向 `scrollable`（`scrollable::Direction::Both`）で描画する。`Mixed` 改行検知時はエンコードバッジをクリムゾン帯（`Color::from_rgb8(150, 40, 40)`＋白文字）で強調する。
-  - 1 ペイン構成のためコード行は折り返しなし（`Wrapping::None`）とし、`scrollable` 内のコンテナ幅に `Length::Fill` を使わず `Length::Shrink` とすることで横スクロールとインデント維持を両立する。
+  - 5MB 超はパースをスキップして外部ツールへ誘導する。
+  - 閉じマーカー（`>>>>>>>`）欠落などの破損コンフリクト検知時は、クリムゾン警告バッジ表示＋保存非活性とする。
+- **スクロール領域・レイアウト**:
+  - **上部ナビゲーションバー（固定）**:
+    - `[icon] Merge | <path>`（アイコンは `git-merge` `\u{eafe}`）
+    - `[エンコード | 改行コード]` バッジ（`Mixed` 改行検知時はクリムゾン帯 `Color::from_rgb8(150, 40, 40)`＋白文字で強調）
+    - `Unresolved: M / N`、`[▲ Prev]`、`[Next ▼]`、条件付き `[Reload with Base (zdiff3)]`
+  - **下部フッター（固定）**: `[Save & Stage]` `[Cancel]`
+  - **中央チャンク一覧**:
+    - 双方向 `scrollable`（`scrollable::Direction::Both`）で描画する。
+    - 1 ペイン構成のためコード行は折り返しなし（`Wrapping::None`）とする。
+    - `scrollable` 内のコンテナ幅に `Length::Fill` を使わず `Length::Shrink` とすることで、横スクロールとインデント維持を両立する。
 - **挙動仕様**:
   - 生バイト列ベースでコンフリクトマーカー（行途中連結 `>>>>>>>` 含む）を分割し、`Normal` / `Ours` / `Base` / `Theirs` 各セクションごとに独立デコードして文字コード混在による文字化けを防ぐ。
   - 未解決 0 件 かつ `is_lossy == false` かつ パース破損なしの場合のみ `[Save & Stage]` を有効化し、元のエンコード・BOM・改行コードを維持して保存＋`git add` 後に閉じる。
@@ -737,10 +966,13 @@ Select Date Range画面
 - **基本サイズ**: 初期 `560 x 320` px / 最小 `460 x 280` px
 - **起動方式**: Diff ツール設定に関わらず、Submodule（`160000`）の Diff 起動時に独立ウィンドウで起動する。
 - **表示・操作仕様**:
-  - ポインタ変更あり時: `From`（赤帯）と `To`（緑帯）の全幅フレームで「1行目: フルハッシュ / 2行目: 日時 (`yyyy/MM/dd HH:mm:ss`)＋更新ユーザー / 3行目: コミット 1 行目」の 3 行構成を描画する（配色は 7.1 項の表に準拠）。
-  - ポインタ変更なし時: `Commit: <full_hash> (No pointer change)` の下に日時＋更新ユーザー、コミット 1 行目を表示する。
-  - `Working` 比較時に内部が Dirty な場合は状態バッジ（Codicons `WARNING` アイコン付き、例: `Modified: 2 / Untracked: 1`）のみ表示し、個別ファイル一覧は出さない。
-  - 下部フッターに `[Submodule Changes]`、`[Submodule Logs]`、`[Close]` を配置する（未初期化時は起動ボタン非活性）。
+  - **ポインタ変更あり時**: `From`（赤帯）と `To`（緑帯）の全幅フレームで、以下の 3 行構成を描画する（配色は 7.1 項の表に準拠）。
+    - 1 行目: フルハッシュ
+    - 2 行目: 日時 (`yyyy/MM/dd HH:mm:ss`)＋更新ユーザー
+    - 3 行目: コミット 1 行目
+  - **ポインタ変更なし時**: `Commit: <full_hash> (No pointer change)` の下に日時＋更新ユーザー、コミット 1 行目を表示する。
+  - **`Working` 比較時**: 内部が Dirty な場合は状態バッジ（Codicons `WARNING` アイコン付き、例: `Modified: 2 / Untracked: 1`）のみ表示し、個別ファイル一覧は出さない。
+  - **下部フッター**: `[Submodule Changes]`、`[Submodule Logs]`、`[Close]` を配置する（未初期化時は起動ボタン非活性）。
 
 ```
 +-------------------------------------------------------+
@@ -770,11 +1002,25 @@ Select Date Range画面
 
 - **基本サイズ**: 初期 `760 x 460` px / 最小 `560 x 360` px
 - **3 層パネル構成**:
-  1. **上部固定 (`Length::Shrink`)**: 対象リポジトリパス、`[x] --recursive` チェックボックス（既定: ON）、`[↻]`（Refresh）ボタン。
-  2. **中央可変 (`Length::Fill`)**: 仮想スクロールテーブルによるサブモジュール一覧（単一・複数選択可、余白クリックで選択解除）。0 件時は「サブモジュールはありません」を表示。
-     - カラム: `Status`（`Synced` / `Uninitialized (-)` / `Modified (+)` / `Conflict (U)`） / `Path` / `Commit`（短縮ハッシュ、ホバー `tooltip` でコミット詳細表示） / `Branch`（`.gitmodules` の追従ブランチ、未設定時は `-`）
-     - 右クリックメニュー / ダブルクリック: `Open Changes`（ダブルクリック可・単一選択時）、`Open Logs`（単一選択時）。未初期化時は非活性。
-  3. **下部固定 (`Length::Shrink`)**: 選択件数表示と `[Init]` / `[Update]` ボタン（選択 0 件時は非活性）。
+  1. **上部固定 (`Length::Shrink`)**:
+     - 対象リポジトリパス
+     - `[x] --recursive` チェックボックス（既定: ON）
+     - `[↻]`（Refresh）ボタン
+  2. **中央可変 (`Length::Fill`)**:
+     - 仮想スクロールテーブルによるサブモジュール一覧（単一・複数選択可、余白クリックで選択解除）。
+     - 0 件時は「サブモジュールはありません」を表示する。
+     - **カラム構成**:
+       - `Status`: `Synced` / `Uninitialized (-)` / `Modified (+)` / `Conflict (U)`
+       - `Path`
+       - `Commit`: 短縮ハッシュ（ホバー `tooltip` でコミット詳細表示）
+       - `Branch`: `.gitmodules` の追従ブランチ（未設定時は `-`）
+     - **右クリックメニュー / ダブルクリック**:
+       - `Open Changes`（ダブルクリック可・単一選択時）
+       - `Open Logs`（単一選択時）
+       - 未初期化時は非活性とする。
+  3. **下部固定 (`Length::Shrink`)**:
+     - 選択件数表示
+     - `[Init]` / `[Update]` ボタン（選択 0 件時は非活性）
 
 ```
 +---------------------------------------------------------------+
@@ -798,9 +1044,19 @@ Select Date Range画面
 
 - **基本サイズ**: 初期 `760 x 560` px / 最小 `560 x 400` px
 - **3 層パネル構成**:
-  1. **上部固定 (`Length::Shrink`)**: 対象リポジトリパス、現在の状態バッジ（`Enabled (Cone)` / `Enabled (Non-cone)` / `Disabled`）、モード切替ラジオボタン（`Cone (フォルダ単位)` / `Non-cone (フォルダ＋ファイル)`）、`Filter:` 検索ボックス、`[↻]`（Refresh）ボタン。カスタムパターン（`*` / `?` / `!`）検知時は警告バナーを表示する。
-  2. **中央可変 (`Length::Fill`)**: 折りたたみ可能なフォルダ・ファイルツリー（`scrollable` / 仮想リスト）。`Cone` モード時はフォルダのみチェックボックスを表示し、ファイルは読み取り専用表示とする。`Non-cone` モード時はフォルダ・ファイル双方にチェックボックスを表示する。
-  3. **下部固定 (`Length::Shrink`)**: 選択件数表示と `[Disable]` / `[Apply]` / `[Close]` ボタン。
+  1. **上部固定 (`Length::Shrink`)**:
+     - 対象リポジトリパス
+     - 現在の状態バッジ（`Enabled (Cone)` / `Enabled (Non-cone)` / `Disabled`）
+     - モード切替ラジオボタン（`Cone (フォルダ単位)` / `Non-cone (フォルダ＋ファイル)`）
+     - `Filter:` 検索ボックス、`[↻]`（Refresh）ボタン
+     - カスタムパターン（`*` / `?` / `!`）検知時は警告バナーを表示する。
+  2. **中央可変 (`Length::Fill`)**:
+     - 折りたたみ可能なフォルダ・ファイルツリー（`scrollable` / 仮想リスト）。
+     - `Cone` モード時: フォルダのみチェックボックスを表示し、ファイルは読み取り専用表示とする。
+     - `Non-cone` モード時: フォルダ・ファイル双方にチェックボックスを表示する。
+  3. **下部固定 (`Length::Shrink`)**:
+     - 選択件数表示
+     - `[Disable]` / `[Apply]` / `[Close]` ボタン
 
 ```
 +---------------------------------------------------------------+
@@ -830,6 +1086,10 @@ Select Date Range画面
 
 ## 9. UI 表示文言定義（多言語対応 / i18n）
 
-- **DLL 側（エクスプローラー右クリックメニュー）**: 英語固定とする（DLL との設定共有なし）。
-- **EXE 側**: `Settings` の `Language` 設定（`Lang::En` / `Lang::Ja`、初回起動時は OS 言語自動判定）に応じて切り替える。
-- **文言定義の正本（Single Source of Truth）**: 個別の表示文言（英語 / 日本語）の一覧は本仕様書には重複記載せず、[`crates/crustgit/src/i18n.rs`](../crates/crustgit/src/i18n.rs)（`Lang`、`TextKey`、`tr()`、および `tr_*()` 系ヘルパー関数）を唯一の正として管理する。
+- **DLL 側（エクスプローラー右クリックメニュー）**:
+  - 英語固定とする（DLL との設定共有なし）。
+- **EXE 側**:
+  - `Settings` の `Language` 設定（`Lang::En` / `Lang::Ja`、初回起動時は OS 言語自動判定）に応じて切り替える。
+- **文言定義の正本（Single Source of Truth）**:
+  - 個別の表示文言（英語 / 日本語）の一覧は本仕様書には重複記載しない。
+  - [`crates/crustgit/src/i18n.rs`](../crates/crustgit/src/i18n.rs)（`Lang`、`TextKey`、`tr()`、および `tr_*()` 系ヘルパー関数）を唯一の正として管理する。

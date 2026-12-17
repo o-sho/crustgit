@@ -1,16 +1,27 @@
 # ビルド環境構築・リリース手順
 
-CrustGit は Windows 向けのデスクトップアプリ（`crustgit.exe`）およびエクスプローラー拡張 COM DLL（`crustgit_shell.dll`）で構成されています。  
-本ドキュメントでは、**Linux（クロスコンパイル）** および **Windows（ネイティブビルド）** における環境構築から、バージョン更新・パッキング・リリースまでの手順をまとめます。
+CrustGit は以下のコンポーネントで構成されています。
+
+- Windows 向けデスクトップアプリ（`crustgit.exe`）
+- エクスプローラー拡張 COM DLL（`crustgit_shell.dll`）
+
+本ドキュメントでは、**Linux（クロスコンパイル）** および **Windows（ネイティブビルド）** における以下の手順をまとめます。
+
+- ビルド環境の構築
+- バージョン更新・パッキング
+- リリースまでの手順
 
 ---
 
 ## 1. バージョン管理の仕組み
 
-ルートの `Cargo.toml` に定義された `[workspace.package]` により、ワークスペース内の全クレート（`crustgit` / `crustgit-shell` / `crustgit-common`）のバージョンを一元管理しています。
+ルートの `Cargo.toml` に定義された `[workspace.package]` で、ワークスペース内の全クレートのバージョンを一元管理しています。
 
-- `Cargo.toml` の `version` を更新すると、全クレートおよび About 画面の表記（`env!("CARGO_PKG_VERSION")`）が自動的に同期されます。
-- 手動編集による更新漏れを防ぐため、後述の `scripts/release.sh` を使用してバージョン更新とタグ付けを行います。
+- **対象クレート**: `crustgit` / `crustgit-shell` / `crustgit-common`
+- **自動同期**: `Cargo.toml` の `version` を更新すると、以下が自動的に同期されます。
+  - 全クレートのバージョン
+  - About 画面の表記（`env!("CARGO_PKG_VERSION")`）
+- **運用ルール**: 手動編集による更新漏れを防ぐため、バージョン更新とタグ付けには後述の `scripts/release.sh` を使用します。
 
 ---
 
@@ -25,7 +36,11 @@ CrustGit は Windows 向けのデスクトップアプリ（`crustgit.exe`）お
 
 ### A. Linux 環境（クロスコンパイル推奨構成）
 
-Linux 上から `cargo-xwin` を用いて Windows (MSVC) 向けバイナリのビルド、アイコンリソース埋め込み、Zip パッキングまで完結できます。
+Linux 上から `cargo-xwin` を用いて、以下の作業を一貫して完結できます。
+
+- Windows (MSVC) 向けバイナリのビルド
+- アイコンリソース埋め込み
+- Zip パッキング
 
 1. **Windows ターゲットの追加**
    ```bash
@@ -38,8 +53,8 @@ Linux 上から `cargo-xwin` を用いて Windows (MSVC) 向けバイナリの�
    ```
 
 3. **必要パッケージのインストール（Ubuntu / Debian 系の場合）**
-   - `llvm-rc`（`winresource` が `.ico` リソースを埋め込むために使用）
-   - `zip`（配布パッケージ圧縮用）
+   - `llvm-rc`: `winresource` が `.ico` リソースを埋め込むために使用
+   - `zip`: 配布パッケージ圧縮用
    ```bash
    sudo apt update
    sudo apt install -y llvm zip
@@ -58,7 +73,10 @@ Linux 上から `cargo-xwin` を用いて Windows (MSVC) 向けバイナリの�
 Windows 実機上でビルド・テストを行う場合の環境構成です。
 
 1. **Visual Studio Build Tools のインストール**
-   - [Visual Studio Build Tools](https://visualstudio.microsoft.com/ja/downloads/) から **「C++ によるデスクトップ開発」** ワークロード（MSVC ツールセットおよび Windows SDK / `rc.exe` を含む）をインストールします。
+   - [Visual Studio Build Tools](https://visualstudio.microsoft.com/ja/downloads/) をインストールします。
+   - インストール時に **「C++ によるデスクトップ開発」** ワークロードを選択します（以下が含まれます）。
+     - MSVC ツールセット
+     - Windows SDK / `rc.exe`
 
 2. **Rust ツールチェーンの準備**
    ```powershell
@@ -66,8 +84,11 @@ Windows 実機上でビルド・テストを行う場合の環境構成です。
    ```
 
 3. **シェルスクリプト実行環境（Git Bash 等）**
-   - `scripts/release.sh` および `scripts/package.sh` は Bash スクリプトのため、**Git for Windows** に付属する **Git Bash** から実行します。
-   - `scripts/package.sh` は `zip` コマンドと `python3` を使用します。Git Bash に `zip` が含まれていない場合は、MSYS2 等で導入するか、生成されたファイルを任意の方法で圧縮してください。
+   - `scripts/release.sh` および `scripts/package.sh` は Bash スクリプトです。**Git for Windows** に付属する **Git Bash** から実行してください。
+   - `scripts/package.sh` は `zip` コマンドと `python3` を使用します。
+     - Git Bash に `zip` が含まれていない場合は、以下のいずれかで対応してください。
+       - MSYS2 等で `zip` を導入する
+       - 生成されたファイルを任意の方法で圧縮する
 
 ---
 
@@ -75,19 +96,23 @@ Windows 実機上でビルド・テストを行う場合の環境構成です。
 
 ### Step 1: バージョン更新・タグ作成・プッシュ
 
-作業ツリーに未コミットの変更がない状態（クリーンな状態）で、`scripts/release.sh` を実行します。  
-タグは必ず `vX.X.X` 形式で指定してください。
+- **実行条件**: 作業ツリーに未コミットの変更がないこと（クリーンな状態）
+- **タグ形式**: 必ず `vX.X.X` 形式で指定すること
 
 ```bash
 ./scripts/release.sh v0.1.0
 ```
 
 このスクリプトは以下を自動実行します。
-1. タグ形式（`vX.X.X`）、重複タグの有無、ワーキングツリーのクリーン状態を検証
-2. ルート `Cargo.toml` の `[workspace.package]` バージョンを `0.1.0` に更新
-3. `cargo check --workspace` を実行して `Cargo.lock` を同期・検証
-4. `chore: release v0.1.0` でコミットし、注釈付きタグ `v0.1.0` を作成
-5. `origin` へコミットとタグをプッシュ
+
+1. 以下を検証する
+   - タグ形式（`vX.X.X`）
+   - 重複タグの有無
+   - ワーキングツリーのクリーン状態
+2. ルート `Cargo.toml` の `[workspace.package]` バージョンを `0.1.0` に更新する
+3. `cargo check --workspace` を実行し、`Cargo.lock` を同期・検証する
+4. `chore: release v0.1.0` でコミットし、注釈付きタグ `v0.1.0` を作成する
+5. `origin` へコミットとタグをプッシュする
 
 > **ローカルのみでタグ作成まで行いたい場合**（プッシュを後回しにする場合）:
 > ```bash
@@ -98,13 +123,17 @@ Windows 実機上でビルド・テストを行う場合の環境構成です。
 
 ### Step 2: ビルド・パッキング
 
-`scripts/package.sh` を実行すると、Windows 向けリリースビルドとライセンス収集、Zip 圧縮が実行されます。
+`scripts/package.sh` を実行すると、以下が順に実行されます。
+
+- Windows 向けリリースビルド
+- ライセンス収集
+- Zip 圧縮
 
 ```bash
 ./scripts/package.sh
 ```
 
-出力先を変更したい場合は第 1 引数にディレクトリを指定できます（デフォルトは `dist/`）。
+- **出力先の変更**: デフォルトの出力先は `dist/` です。変更したい場合は第 1 引数にディレクトリを指定します。
 
 ```bash
 ./scripts/package.sh /path/to/output
@@ -130,18 +159,24 @@ CrustGit/
 ### Step 3: 動作確認と GitHub Release への公開
 
 1. **アイコンリソース埋め込みの確認（Linux 上での簡易チェック）**
-   `llvm-readobj` がある環境では、`ICON (ID 3)` が埋め込まれているか確認できます。
+   - `llvm-readobj` がある環境では、`ICON (ID 3)` が埋め込まれているか確認できます。
    ```bash
    llvm-readobj --coff-resources target/x86_64-pc-windows-msvc/release/crustgit.exe
    llvm-readobj --coff-resources target/x86_64-pc-windows-msvc/release/crustgit_shell.dll
    ```
 
 2. **Windows 実機での動作確認**
-   - 生成した Zip を Windows 環境へ展開し、`crustgit.exe` の起動・About 画面のバージョン表記、`install.bat` によるコンテキストメニュー登録とアイコン表示を確認します。
+   - 生成した Zip を Windows 環境へ展開し、以下を確認します。
+     - `crustgit.exe` の起動
+     - About 画面のバージョン表記
+     - `install.bat` によるコンテキストメニュー登録とアイコン表示
 
 3. **GitHub Release へのアップロード**
-   - GitHub リポジトリの **Releases** ページから、プッシュしたタグ（`v0.1.0`）を選択してリリースを作成し、`dist/CrustGit-v0.1.0-win-x64.zip` を添付して公開します。
-   - GitHub CLI（`gh`）を使用する場合は以下のコマンドでも公開できます。
+   - **Web UI から公開する場合**:
+     - GitHub リポジトリの **Releases** ページを開く
+     - プッシュしたタグ（`v0.1.0`）を選択してリリースを作成する
+     - `dist/CrustGit-v0.1.0-win-x64.zip` を添付して公開する
+   - **GitHub CLI（`gh`）を使用する場合**:
      ```bash
      gh release create v0.1.0 dist/CrustGit-v0.1.0-win-x64.zip --generate-notes
      ```
@@ -151,9 +186,11 @@ CrustGit/
 ## 4. トラブルシューティング
 
 - **`Error: Working tree is not clean.` が表示される**
-  - `release.sh` はリリースコミットに無関係な変更が混入するのを防ぐため、未コミットの変更がある場合は中断します。事前に変更をコミットまたは `git stash` してください。
+  - **原因**: `release.sh` はリリースコミットに無関係な変更が混入するのを防ぐため、未コミットの変更がある場合は処理を中断します。
+  - **対処**: 事前に変更をコミットするか、`git stash` で退避してください。
 - **Linux ビルド時にアイコンリソースが埋め込まれない**
-  - `llvm-rc` にパスが通っているか確認してください（`which llvm-rc`）。`crates/crustgit/build.rs` および `crates/crustgit-shell/build.rs` は `winresource` 経由で `llvm-rc` を呼び出します。
+  - **仕組み**: `crates/crustgit/build.rs` および `crates/crustgit-shell/build.rs` は、`winresource` 経由で `llvm-rc` を呼び出します。
+  - **対処**: `llvm-rc` にパスが通っているか確認してください（`which llvm-rc`）。
 - **手動でリリースビルドだけ試したい場合**
   - Linux: `cargo xwin build --release --workspace --target x86_64-pc-windows-msvc`
   - Windows: `cargo build --release --workspace --target x86_64-pc-windows-msvc`

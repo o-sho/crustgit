@@ -6,7 +6,10 @@
 
 ### 1.1. 配布パッケージおよびコンポーネント
 
-専用インストーラーや Rust 側のレジストリ登録処理は持たず、以下の 4 ファイルを同梱した Zip アーカイブとして配布する。Iced のソフトウェアレンダラ（`tiny-skia`）を標準有効化することで、ハードウェアアクセラレーション非対応の VM 環境でも外部 DLL（`opengl32.dll` 等）なしで単体動作する。
+専用インストーラーや Rust 側のレジストリ登録処理は持たず、以下の 4 ファイルを同梱した Zip アーカイブとして配布する。
+
+- Iced のソフトウェアレンダラ（`tiny-skia`）を標準有効化する。
+- これにより、ハードウェアアクセラレーション非対応の VM 環境でも外部 DLL（`opengl32.dll` 等）なしで単体動作する。
 
 | ファイル名 | 役割 |
 |---|---|
@@ -17,7 +20,8 @@
 
 ### 1.2. プロセス間通信 (IPC)
 
-DLL からの起動および専用 UI からのディスパッチ起動は、統一された**コマンドライン引数**で行う。認証プロンプト・リベース補助・内蔵ビューア起動時は環境変数または隠し引数を使用する。
+- DLL からの起動および専用 UI からのディスパッチ起動は、統一された**コマンドライン引数**で行う。
+- 認証プロンプト・リベース補助・内蔵ビューア起動時は、環境変数または隠し引数を使用する。
 
 | 起動モード | 起動コマンド / 引数 | 環境変数・前提条件 | 役割 |
 |---|---|---|---|
@@ -31,8 +35,8 @@ DLL からの起動および専用 UI からのディスパッチ起動は、統
 
 - **Windows 版 Git (`sh.exe`) 向けパス正規化（ヘッドレス Reword）**:
   - 空白やシングルクォートを含むパスが崩れないよう、一時ファイルパスは環境変数 `CRUSTGIT_EDIT_MSG_FILE` 経由で渡す。
-  - `GIT_SEQUENCE_EDITOR` / `GIT_EDITOR` には `\` を `/` に正規化しシングルクォートで囲んだ実行パスのみを設定する。
-  - 例:
+  - `GIT_SEQUENCE_EDITOR` / `GIT_EDITOR` には、`\` を `/` に正規化してシングルクォートで囲んだ実行パスのみを設定する。
+  - 設定例:
     - `GIT_SEQUENCE_EDITOR="'C:/Program Files/CrustGit/crustgit.exe' --internal-reword-todo"`
     - `GIT_EDITOR="'C:/Program Files/CrustGit/crustgit.exe' --internal-apply-msg"`
 
@@ -56,16 +60,20 @@ DLL 自体は自己登録関数を持たず、バッチファイルから以下�
 | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved` | 承認済みシェル拡張の登録 |
 
 - **配置ディレクトリの権限境界（Binary Planting 対策）**:
-  システム全体（`HKCR` / `HKLM`）へ DLL の絶対パスを登録する性質上、一般ユーザーが書き込み可能なディレクトリに配置すると、非特権ユーザーや別プロセスによる `crustgit_shell.dll` / `crustgit.exe` の差し替え（管理者権限エクスプローラー等での任意コード実行）を許すリスクがある。複数ユーザー環境やセキュリティを重視する環境では、`C:\Program Files\CrustGit` など**管理者のみ書き込み可能なディレクトリ**への配置を推奨・前提とする（その場合、ログ出力は自動的に `%TEMP%\crustgit\crustgit.log` へフォールバックする）。
+  - システム全体（`HKCR` / `HKLM`）へ DLL の絶対パスを登録するため、一般ユーザーが書き込み可能なディレクトリへの配置は危険である。
+  - 非特権ユーザーや別プロセスによる `crustgit_shell.dll` / `crustgit.exe` の差し替え（管理者権限エクスプローラー等での任意コード実行）を許すリスクがある。
+  - 複数ユーザー環境やセキュリティ重視環境では、`C:\Program Files\CrustGit` など**管理者のみ書き込み可能なディレクトリ**への配置を推奨・前提とする。
+  - その場合、ログ出力は自動的に `%TEMP%\crustgit\crustgit.log` へフォールバックする。
 
 #### リポジトリ判定・HEAD 取得・状態警告ロジック
 - **アンカーパス特定**:
   - 右クリックされた単一のアンカーパスのみを取得する（複数選択時もアンカー以外は無視）。
-  - 背景右クリック（`Directory\Background`）時は `IDataObject` を参照せず、必ず `IShellExtInit::Initialize` の `pidlFolder` に対し `SHGetPathFromIDListW` で解決する。
+  - 背景右クリック（`Directory\Background`）時は `IDataObject` を参照しない。
+  - 代わりに `IShellExtInit::Initialize` の `pidlFolder` に対し、`SHGetPathFromIDListW` で必ず解決する。
 - **実体 Git ディレクトリ (`git_dir`) の解決**:
   - 上位ディレクトリへ遡り `.git` エントリを探索する。
   - `.git` がディレクトリの場合はそのパスを使用する。
-  - `.git` がファイル（`git submodule` / `git worktree`）の場合は先頭行の `gitdir: <path>` を読み取り絶対パスへ解決する。
+  - `.git` がファイル（`git submodule` / `git worktree`）の場合は先頭行の `gitdir: <path>` を読み取り、絶対パスへ解決する。
 - **HEAD 状態の優先取得（`Branch/Tag ... [...]` 表示用）**:
   1. `<git_dir>/HEAD` をパースし、ブランチ名であれば採用する。
   2. ハッシュ（Detached HEAD）の場合、`<git_dir>/refs/tags/` および `<git_dir>/packed-refs`（ワークツリー時は `commondir` 先も含む）と照合し、一致すればタグ名を採用する。
@@ -73,22 +81,27 @@ DLL 自体は自己登録関数を持たず、バッチファイルから以下�
 - **状態警告の高速判定とメニュー構築**:
   - 右クリックラグ防止のため、Git プロセス（`git status` 等）は絶対に起動しない。
   - `Path::exists()` で `<git_dir>/MERGE_HEAD` 等の特殊ファイル存在を高速判定する。
-  - 存在時はアンバー色の警告アイコンを付与したクリック可能な警告項目（押下で `Changes` 画面を起動）を最上部に追加し、直下に `MF_SEPARATOR` を挿入する。
+  - 特殊ファイル存在時は、アンバー色の警告アイコン付き警告項目を最上部に追加し、直下に `MF_SEPARATOR` を挿入する（押下で `Changes` 画面を起動）。
 - **条件付きメニュー (`Rename...`)**:
-  - アンカーがリポジトリ内の**ファイル**または**サブフォルダ**かつ単一選択の場合のみ `Rename...` を追加し、`rename` アクションで `crustgit.exe` を起動する（リポジトリルート・背景右クリックは除外）。
+  - アンカーがリポジトリ内の**ファイル**または**サブフォルダ**かつ単一選択の場合のみ `Rename...` を追加する（リポジトリルート・背景右クリックは除外）。
+  - クリック時は `rename` アクションで `crustgit.exe` を起動する。
 
 #### メニューアイコン描画と寿命管理（32bit ARGB `HBITMAP`）
 - **ビットマップ生成**:
   - システム標準スモールアイコンサイズ（`GetSystemMetrics(SM_CXSMICON)` × `SM_CYSMICON`、最小 `16px`）のトップダウン 32bit DIBSection（`CreateDIBSection`）を生成する。
   - `MENUITEMINFOW` の `MIIM_BITMAP`（`hbmpItem`）経由で設定する。
-- **親メニュー項目 (`"CrustGit"`)**: 埋め込み `common/assets/crustgit.ico` から変換した 32bit ARGB `HBITMAP` を割り当てる。
+- **親メニュー項目 (`"CrustGit"`)**:
+  - 埋め込み `common/assets/crustgit.ico` から変換した 32bit ARGB `HBITMAP` を割り当てる。
 - **サブメニュー各項目**:
-  - 共通クレート `crustgit-common` 内に埋め込んだ Microsoft Codicons フォントリソース（`crates/common/assets/codicon.ttf`）を Direct2D（`ID2D1DCRenderTarget`）＋ DirectWrite（`IDWriteInMemoryFontFileLoader`、`D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE`）で描画する。
-  - 描画失敗時はパニックせずテキストのみでフォールバックする。
-- **寿命管理**: 生成した全 `HBITMAP` ハンドルを `CrustGitShellExt.bitmaps` に保持し、`Drop` 時に `DeleteObject` で確実に破棄して GDI リソースリークを防ぐ。
+  - 共通クレート `crustgit-common` 内に埋め込んだ Microsoft Codicons フォントリソース（`crates/common/assets/codicon.ttf`）を使用する。
+  - Direct2D（`ID2D1DCRenderTarget`）＋ DirectWrite（`IDWriteInMemoryFontFileLoader`、`D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE`）で描画する。
+  - 描画失敗時はパニックせず、テキストのみでフォールバックする。
+- **寿命管理**:
+  - 生成した全 `HBITMAP` ハンドルを `CrustGitShellExt.bitmaps` に保持する。
+  - `Drop` 時に `DeleteObject` で確実に破棄し、GDI リソースリークを防ぐ。
 
 #### プロセス起動 (`ShellExecuteW`)
-- 確定済み作業ディレクトリと単一アンカーパスを渡して非同期で `crustgit.exe` を起動する。
+- 確定済み作業ディレクトリと単一アンカーパスを渡して、非同期で `crustgit.exe` を起動する。
 - 日本語・空白を含むパスはダブルクォートで囲む。
 - ドライブ直下（`D:\` 等）の末尾 `\` が `\"` としてエスケープ解釈されないよう、末尾 `\` を `\\` にエスケープする（ルート以外は末尾 `\` をトリム）。
 
@@ -100,29 +113,41 @@ DLL 自体は自己登録関数を持たず、バッチファイルから以下�
 
 #### 2.2.1. レンダラー・フォント・IME・ASCII 制限・多言語・永続化
 - **レンダリングバックエンド制御（VM 環境最適化）**:
-  - ハードウェアアクセラレーションの効かない VM（KVM / SPICE / Hyper-V 等）での CPU 負荷増大と DXGI/GPU エラーを防ぐため、起動直後に環境変数 `ICED_BACKEND=tiny-skia` を設定（または `Cargo.toml` で `tiny-skia` フィーチャを優先有効化）し、CPU 向け 2D ベクターラスタライザ `tiny-skia` で描画する。
-  - Iced の差分描画により、ユーザー操作や非同期完了イベントが発生しないアイドル時は再描画を停止し、CPU 負荷をほぼ 0% に抑える。
+  - ハードウェアアクセラレーション非対応 VM（KVM / SPICE / Hyper-V 等）での CPU 負荷増大と DXGI/GPU エラーを防ぐ。
+  - 起動直後に環境変数 `ICED_BACKEND=tiny-skia` を設定（または `Cargo.toml` で `tiny-skia` フィーチャを優先有効化）し、CPU 向け 2D ベクターラスタライザ `tiny-skia` で描画する。
+  - Iced の差分描画により、ユーザー操作や非同期完了イベントがないアイドル時は再描画を停止し、CPU 負荷をほぼ 0% に抑える。
 - **フォント初期化（Codicons + システムフォントフォールバック）**:
-  - アイコン描画用には **Microsoft Codicons（`codicon.ttf`、約 150KB、CC-BY-4.0 License）** を共通クレート `crustgit-common` 経由で `include_bytes!` でバイナリ内に埋め込み、`iced::Settings::fonts` で起動時に登録する。
-  - `crustgit-common::icons` にアイコンの Unicode コードポイント（`char`）定数を集約し、`crustgit` 側の `fonts.rs` で `ICON_FONT` 定数と `icons` を再エクスポートして `text(icon).font(ICON_FONT)` で描画する。
-  - 日本語・一般テキスト表示用には配布サイズ削減のため外部フォントを同梱せず、`iced` 内蔵の `cosmic-text` テキストエンジンによる OS システムフォントフォールバック（Windows 環境は `Meiryo` 優先（未導入時は `Yu Gothic UI` / `Yu Gothic` / `MS Gothic` へフォールバック） / `Segoe UI Emoji` 等）を利用する。環境により絵文字が豆腐化する場合は Codicons グリフまたは ASCII バッジへフォールバック可能とする。
+  - **アイコンフォント**:
+    - **Microsoft Codicons（`codicon.ttf`、約 150KB、CC-BY-4.0 License）** を共通クレート `crustgit-common` 経由で `include_bytes!` 埋め込みし、`iced::Settings::fonts` で起動時登録する。
+    - `crustgit-common::icons` に Unicode コードポイント（`char`）定数を集約する。
+    - `crustgit` 側の `fonts.rs` で `ICON_FONT` 定数と `icons` を再エクスポートし、`text(icon).font(ICON_FONT)` で描画する。
+  - **日本語・一般テキストフォント**:
+    - 配布サイズ削減のため外部フォントは同梱しない。
+    - `iced` 内蔵 `cosmic-text` エンジンによる OS システムフォントフォールバックを利用する（Windows 環境は `Meiryo` 優先、未導入時は `Yu Gothic UI` / `Yu Gothic` / `MS Gothic`、および `Segoe UI Emoji` 等）。
+    - 環境により絵文字が豆腐化する場合は、Codicons グリフまたは ASCII バッジへフォールバック可能とする。
 - **日本語 IME 入力ガード**:
   - `iced`（`cosmic-text` + `winit`）はネイティブの IME プリエディット（変換中文字列表示）をサポートする。
-  - 検索ボックスや単一行入力モーダル（Askpass / Rename / Create Tag / Create New Branch / Create Stash 等）において、`text_input::on_submit` は IME 変換確定の `Enter` と区別して処理し、変換確定直後の誤送信やフォーカス喪失を防ぐ。
+  - 検索ボックスや単一行入力モーダル（Askpass / Rename / Create Tag / Create New Branch / Create Stash 等）では、`text_input::on_submit` と IME 変換確定の `Enter` を区別して処理し、誤送信やフォーカス喪失を防ぐ。
 - **ASCII 専用入力フィルタリング・引数インジェクション対策バリデーション**:
-  - ブランチ名（Changes の `New Branch` 含む）・タグ名・リモート名・リポジトリ URL・Clone Depth 等の入力欄では、`text_input` の `on_input` メッセージ処理時に全角文字・空白・Git Ref 禁止文字（`~ ^ : ? * [ \`）や制御文字を即時除去して `State` に格納する共通ヘルパーを適用する（URL / Clone フォルダ名は `sanitize_url_input` / `sanitize_dir_name_input` で制御文字を除去）。
-  - 例外（日本語入力を許可）: ファイル／フォルダの `Rename...`、コミットメッセージ、Stash メッセージ、検索フィルター、Clone 先ディレクトリ名（パス区切り・制御文字・`-` 始まりは拒否）。
-  - コマンド組み立て時およびクリップボード URL 自動読み取り時は、`git_runner::validate_git_url` / `validate_clone_dir_name` / `validate_git_ref_name` / `validate_remote_name` により、先頭が `-` で始まる値・制御文字・空白・不正スキーム（`ext::` / `fd::` / `file://` 等、許可は `http://` / `https://` / `ssh://` / `git://` / `user@host:path` のみ）・ディレクトリ名のパス区切りや `..` を拒否する。
+  - **即時サニタイズ（`on_input`）**:
+    - ブランチ名（Changes の `New Branch` 含む）・タグ名・リモート名・リポジトリ URL・Clone Depth 等が対象。
+    - 全角文字・空白・Git Ref 禁止文字（`~ ^ : ? * [ \`）や制御文字を即時除去して `State` に格納する共通ヘルパーを適用する。
+    - URL / Clone フォルダ名は `sanitize_url_input` / `sanitize_dir_name_input` で制御文字を除去する。
+  - **例外（日本語入力を許可）**:
+    - ファイル／フォルダの `Rename...`、コミットメッセージ、Stash メッセージ、検索フィルター、Clone 先ディレクトリ名（ただしパス区切り・制御文字・`-` 始まりは拒否）。
+  - **コマンド組み立て・クリップボード読取時のバリデーション**:
+    - `git_runner::validate_git_url` / `validate_clone_dir_name` / `validate_git_ref_name` / `validate_remote_name` を使用する。
+    - 先頭 `-`・制御文字・空白・不正スキーム（`ext::` / `fd::` / `file://` 等。許可は `http://` / `https://` / `ssh://` / `git://` / `user@host:path` のみ）・ディレクトリ名のパス区切りや `..` を拒否する。
 - **超軽量多言語モジュール (`i18n.rs`)**:
   - 外部クレートを使わず、`enum Lang { Ja, En }` と `enum TextKey` によるコンパイル時網羅チェック付き関数 `tr(lang: Lang, key: TextKey) -> &'static str` を実装する。
-  - 初回起動時は `GetUserDefaultUILanguage()` のプライマリ言語 ID が `LANG_JAPANESE` (`0x11`) なら `Lang::Ja`、それ以外は `Lang::En` を初期選択する。
-  - DLL 側（右クリックメニュー）は英語固定とし（DLL との設定共有なし）、EXE 側は `i18n.rs` に定義された文言（警告バナー・確認ダイアログ・補足説明文・一部ボタン／ラベル等）を `Settings` の言語設定に応じて切り替える。
+  - 初回起動時は `GetUserDefaultUILanguage()` のプライマリ言語 ID が `LANG_JAPANESE` (`0x11`) なら `Lang::Ja`、それ以外は `Lang::En` を選択する。
+  - DLL 側（右クリックメニュー）は英語固定とし、DLL との設定共有は行わない。
+  - EXE 側は `i18n.rs` の定義文言（警告バナー・確認ダイアログ・補足説明文・一部ボタン／ラベル等）を `Settings` に応じて切り替える。
 - **超軽量テーマカラーモジュール (`theme.rs`)**:
   - 外部クレートを使わず、`ThemePreference { System, Dark, Light }`・`ResolvedTheme { Dark, Light }`・`ColorKey` によるコンパイル時網羅チェック付き関数 `color(theme: ResolvedTheme, key: ColorKey) -> Color` を実装する。
-  - `System` 選択時は OS のアプリテーマ設定（Windows はレジストリ `AppsUseLightTheme`）を自動判定して `Dark` / `Light` へ解決する。
-
+  - `System` 選択時は OS のアプリテーマ設定（Windows はレジストリ `AppsUseLightTheme`）から `Dark` / `Light` を自動判定する。
 - **設定の永続化**:
-  - アプリケーション設定（言語、テーマ、Diff / Merge ツール、コミットメッセージ履歴最大 20 件）は `%APPDATA%\CrustGit\settings.json` へ JSON 永続化する（`#[serde(default)]` で後方互換維持）。
+  - アプリ設定（言語、テーマ、Diff / Merge ツール、コミットメッセージ履歴最大 20 件）は `%APPDATA%\CrustGit\settings.json` へ JSON 永続化する（`#[serde(default)]` で後方互換維持）。
   - 各ウィンドウは毎回デフォルトサイズかつ画面中央（`iced::window::Position::Centered`）で起動する。
 
 #### 2.2.2. コアデータ構造・共通選択モデル・共通 UI コンポーネント (Elm アーキテクチャ)
@@ -138,34 +163,57 @@ enum ViewState<T> {
 ```
 
 - **共通複数選択モデル (`SelectionState`)**:
-  - 対象: Changes 画面（Unmerged / Staged / Unstaged / Ignored）、Logs 画面（コミット一覧 / 変更ファイル一覧）。
-  - 状態フィールド: `selected: HashSet<usize>`、`last_clicked: Option<usize>`。
-  - 操作判定: `iced::keyboard::Modifiers`（`control()` / `command()`, `shift()`）と行の `mouse_area`（`on_press` / `on_right_press`）を組み合わせて制御する。
-  - 左クリック: 通常＝単一選択、`Ctrl+Click`＝トグル、`Shift+Click`＝`last_clicked` からの範囲選択、リスト外余白の `mouse_area` クリック＝`clear()`。
-  - 右クリック: 未選択行＝単一選択へ切替後にコンテキストメニュー表示、選択済み行＝複数選択を維持してコンテキストメニュー表示。
+  - **対象**: Changes 画面（Unmerged / Staged / Unstaged / Ignored）、Logs 画面（コミット一覧 / 変更ファイル一覧）。
+  - **状態フィールド**: `selected: HashSet<usize>`、`last_clicked: Option<usize>`。
+  - **操作判定**: `iced::keyboard::Modifiers`（`control()` / `command()`, `shift()`）と行の `mouse_area`（`on_press` / `on_right_press`）を組み合わせて制御する。
+  - **左クリック**:
+    - 通常: 単一選択
+    - `Ctrl+Click`: トグル
+    - `Shift+Click`: `last_clicked` からの範囲選択
+    - リスト外余白の `mouse_area` クリック: `clear()`
+  - **右クリック**:
+    - 未選択行: 単一選択へ切替後にコンテキストメニュー表示
+    - 選択済み行: 複数選択を維持してコンテキストメニュー表示
 - **全幅リスト行描画**:
-  - `container(...).width(Length::Fill).height(22.0)` を `mouse_area` でラップし、選択・ホバー背景（`container::Style`）および左右クリックメッセージを処理する。Iced の `text` ウィジェットは標準で非選択テキストであるため、テキスト選択による右クリック阻害は発生しない。
+  - `container(...).width(Length::Fill).height(22.0)` を `mouse_area` でラップし、選択・ホバー背景（`container::Style`）および左右クリックメッセージを処理する。
+  - Iced の `text` ウィジェットは標準で非選択テキストであるため、テキスト選択による右クリック阻害は発生しない。
 - **共通コンテキストメニューオーバーレイ (`ContextMenuOverlay`) & 固定インデントメニュー (`icon_menu_button`)**:
-  - Iced 標準にポップアップメニューがないため、画面ルートを `stack!` で構成し、最前面に全画面透明 `mouse_area`（左/右クリックで閉じる）とクリック座標（画面端クランプ付き）へ配置したフローティングメニュー `container` を重ねる。
+  - Iced 標準にポップアップメニューがないため、画面ルートを `stack!` で構成する。
+  - 最前面に全画面透明 `mouse_area`（左/右クリックで閉じる）と、クリック座標（画面端クランプ付き）へ配置したフローティングメニュー `container` を重ねる。
   - `icon_menu_button` は左端に固定幅 `22.0px` のアイコン枠（`Codicons` グリフを中央配置）を確保し、`4.0px` 間隔（計 `+26.0px`）からラベルを左寄せ描画する。
 - **共通警告バッジ**:
-  - `container` の `Style` で背景色塗りつぶし＋白文字 (`Color::WHITE`)＋角丸 `4.0px`（`border::rounded(4.0)`）を統一適用する。
-  - 注意・状態警告: `Color::from_rgb8(150, 75, 0)` / エラー・破壊的操作警告: `Color::from_rgb8(150, 40, 40)`。
+  - `container` の `Style` で「背景色塗りつぶし＋白文字 (`Color::WHITE`)＋角丸 `4.0px`（`border::rounded(4.0)`）」を統一適用する。
+  - 注意・状態警告: `Color::from_rgb8(150, 75, 0)`
+  - エラー・破壊的操作警告: `Color::from_rgb8(150, 40, 40)`
 - **共通仮想スクロールリスト (`VirtualList`)**:
-  - Iced 標準の `scrollable` は全子要素をレイアウト計算するため、数千行（Logs 1000 件や大量の Ignored）では `scrollable` の `on_scroll` ビューポート位置と固定行高（`22.0px`）から可視インデックス範囲 `[start..end)` を算出し、上部に `Space::with_height(start * 22.0)`、下部に `Space::with_height((total - end) * 22.0)` を配置して可視行のみを構築する。
+  - Iced 標準の `scrollable` は全子要素をレイアウト計算するため、数千行（Logs 1000 件や大量の Ignored）では負荷が高い。
+  - `scrollable` の `on_scroll` ビューポート位置と固定行高（`22.0px`）から可視インデックス範囲 `[start..end)` を算出する。
+  - 上部に `Space::with_height(start * 22.0)`、下部に `Space::with_height((total - end) * 22.0)` を配置し、可視行のみを構築する。
 
 #### 2.2.3. 非同期ワーカー・アーキテクチャ
 
-- **コンソールレス起動**: すべての `std::process::Command` に `creation_flags(0x08000000)`（`CREATE_NO_WINDOW`）を付与する。
-- **`git.exe` 絶対パス解決とキャッシュ (`OnceLock`)**: Binary Planting / Untrusted Search Path リスクを低減するため、`git_runner::resolve_git_executable` で `PATH`（`.`・空要素・相対パスを除外）および標準インストール先（`Program Files\Git\cmd\git.exe` 等）から正規の `git.exe` 絶対パスを初回解決して `OnceLock` に固定し、`get_git_version` や `git gui blame` を含む全 `git` 呼び出しで使用する（未検出時は `"git"` へフォールバックしない）。
-- **悪意あるリポジトリに対する信頼境界の前提**: 本アプリは Git CLI ラッパーであるため、信頼できないリポジトリを開いた場合に `.git/config`（`core.fsmonitor` / `core.sshCommand` / 外部ドライバ等）や `.git/hooks` が Git 本体により評価・実行されるリスクが存在する。そのため `safe.directory`（`dubious ownership`）保護はバイパスせず、信頼できるリポジトリのみを扱う前提とする。
-- **既定リモート解決 (`resolve_default_remote`)**: `git remote` 結果に `origin` があれば `Some("origin")`、なければ先頭 1 件、0 件時は `None` を返す（`origin` ハードコード排除）。
-- **パス正規化**: `std::fs::canonicalize()` が返す `\\?\` プレフィックスは MSYS2/MinGW 版 `git.exe` でエラーとなるため、実行前に必ず除去する。
-- **共通エンコード判定 (`encoding.rs`)**: `encoding_rs` を用い「BOM チェック → UTF-8 検証 → BOM なし UTF-16LE 判定 → バイナリ判定 → Shift-JIS フォールバック」の順で判定。`git gui blame` 起動時は `-c gui.encoding=<utf-8|cp932|utf-16le|utf-16be>` を付与する。
-- **`safe.directory` (`dubious ownership`) 明示**: `fatal: detected dubious ownership in repository` 時は 0 件扱いせず、エラー内容と `git config --global --add safe.directory ...` の案内を明示する。
+- **コンソールレス起動**:
+  - すべての `std::process::Command` に `creation_flags(0x08000000)`（`CREATE_NO_WINDOW`）を付与する。
+- **`git.exe` 絶対パス解決とキャッシュ (`OnceLock`)**:
+  - Binary Planting / Untrusted Search Path リスクを低減するため、`git_runner::resolve_git_executable` を使用する。
+  - `PATH`（`.`・空要素・相対パスを除外）および標準インストール先（`Program Files\Git\cmd\git.exe` 等）から正規の `git.exe` 絶対パスを初回解決して `OnceLock` に固定する。
+  - `get_git_version` や `git gui blame` を含む全 `git` 呼び出しで使用する（未検出時は `"git"` へフォールバックしない）。
+- **悪意あるリポジトリに対する信頼境界の前提**:
+  - 本アプリは Git CLI ラッパーであるため、信頼できないリポジトリを開くと `.git/config`（`core.fsmonitor` / `core.sshCommand` / 外部ドライバ等）や `.git/hooks` が Git 本体により評価・実行されるリスクがある。
+  - そのため `safe.directory`（`dubious ownership`）保護はバイパスせず、信頼できるリポジトリのみを扱う前提とする。
+- **既定リモート解決 (`resolve_default_remote`)**:
+  - `git remote` 結果に `origin` があれば `Some("origin")`、なければ先頭 1 件、0 件時は `None` を返す（`origin` ハードコード排除）。
+- **パス正規化**:
+  - `std::fs::canonicalize()` が返す `\\?\` プレフィックスは MSYS2/MinGW 版 `git.exe` でエラーとなるため、実行前に必ず除去する。
+- **共通エンコード判定 (`encoding.rs`)**:
+  - `encoding_rs` を用い、「BOM チェック → UTF-8 検証 → BOM なし UTF-16LE 判定 → バイナリ判定 → Shift-JIS フォールバック」の順で判定する。
+  - `git gui blame` 起動時は `-c gui.encoding=<utf-8|cp932|utf-16le|utf-16be>` を付与する。
+- **`safe.directory` (`dubious ownership`) 明示**:
+  - `fatal: detected dubious ownership in repository` 時は 0 件扱いせず、エラー内容と `git config --global --add safe.directory ...` の案内を明示する。
 - **オプション／引数インジェクション (Argument Injection) 対策**:
-  - 位置引数（URL、ディレクトリ名、ファイルパス、ブランチ名、タグ名、リモート名等）を渡す Git サブコマンド（`clone`, `remote add`, `push`, `switch`, `merge`, `branch`, `tag`, `revert`, `cherry-pick`, `stash`, `ls-remote`, `for-each-ref`, `mv`, `cat-file`, `merge-base`, `gui blame` 等）では、オプションと位置引数の間に必ず `--` セパレータを付与する（オプション引数は `--` より前に配置）。
-  - `git reset` や `git rev-parse` のように Git 仕様上 `--` がパススペック区切りとして解釈されるサブコマンドでは `--` を前置せず、`validate_revision_arg` により先頭 `-` や制御文字・空白を拒否する。
+  - 位置引数（URL、ディレクトリ名、ファイルパス、ブランチ名、タグ名、リモート名等）を渡す Git サブコマンドでは、オプションと位置引数の間に必ず `--` セパレータを付与する（オプション引数は `--` より前に配置）。
+    - 対象例: `clone`, `remote add`, `push`, `switch`, `merge`, `branch`, `tag`, `revert`, `cherry-pick`, `stash`, `ls-remote`, `for-each-ref`, `mv`, `cat-file`, `merge-base`, `gui blame` 等。
+  - `git reset` や `git rev-parse` のように Git 仕様上 `--` がパススペック区切りとして解釈されるサブコマンドでは `--` を前置せず、`validate_revision_arg` で先頭 `-`・制御文字・空白を拒否する。
 - **非同期実行 (`Task::perform` / `Subscription`) と世代管理**:
   - 単発コマンドやスナップショット読み込みは `iced::Task::perform` でバックグラウンド実行し、完了 `Message` を `update` へ返す。
   - ストリーミング出力（コンソール実行画面）は `iced::Subscription`（バックグラウンドスレッドの `BufRead` からチャネル経由でチャンク送信）で行単位に受信する。
@@ -188,18 +236,27 @@ enum ViewState<T> {
 ### 3.1. Changes 画面 (変更一覧・競合解決)
 
 #### 状態検知ロジック（更新時および `Show ignored` 切替時に実行）
-1. **特殊状態・ロック検知**: `git_dir` 配下の `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `rebase-merge/`, `rebase-apply/`, `index.lock` の存在をチェックする。
+1. **特殊状態・ロック検知**:
+   - `git_dir` 配下の `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `rebase-merge/`, `rebase-apply/`, `index.lock` の存在をチェックする。
 2. **デフォルトメッセージの読込・補完（優先順位）**:
-   - **優先 1（特殊ステータス時）**: `<git_dir>/MERGE_MSG`（Rebase 時は `rebase-merge/message` または `rebase-apply/final-commit`）を読み込む。
+   - **優先 1（特殊ステータス時）**:
+     - `<git_dir>/MERGE_MSG`（Rebase 時は `rebase-merge/message` または `rebase-apply/final-commit`）を読み込む。
      - マージ中（`MERGE_HEAD` 存在かつ非 Detached HEAD）のみ、1 行目が `"Merge "` で始まり `" into "` を含まない場合に末尾へ ` into <current_branch>` を自動付与する。
-     - `# Conflicts:` セクションおよび配下の競合ファイル行（タブ・スペース両インデント対応）は**先頭の `#` を残したまま保持**し、それ以外の案内コメント行のみ除外する（`Merging` / `CherryPicking` / `Reverting` / `Rebasing` に共通適用）。
-   - **優先 2（通常状態・`SQUASH_MSG` あり）**: `<git_dir>/SQUASH_MSG` が存在すれば同様に整形して読み込む。
-   - **優先 3（通常状態・`commit.template` あり）**: 上記がいずれも存在しない場合、`git config --path --get commit.template` で取得したテンプレートファイルを読み込む。
-3. **Stash 一覧取得**: `git stash list -z --format="%gd%x1f%H%x1f%gs%x1f%ci"` を実行・パースする。
-4. **変更ファイル取得**: `git status --porcelain -z`（`Show ignored` ON 時のみ `--ignored` 追加）＋ `git ls-files -s` / `git ls-tree` によるモード `160000` 判定を実行する。
+     - `# Conflicts:` セクションおよび配下の競合ファイル行（タブ・スペース両インデント対応）は**先頭の `#` を残したまま保持**する。
+     - それ以外の案内コメント行のみ除外する（`Merging` / `CherryPicking` / `Reverting` / `Rebasing` に共通適用）。
+   - **優先 2（通常状態・`SQUASH_MSG` あり）**:
+     - `<git_dir>/SQUASH_MSG` が存在すれば同様に整形して読み込む。
+   - **優先 3（通常状態・`commit.template` あり）**:
+     - 上記がいずれも存在しない場合、`git config --path --get commit.template` で取得したテンプレートファイルを読み込む。
+3. **Stash 一覧取得**:
+   - `git stash list -z --format="%gd%x1f%H%x1f%gs%x1f%ci"` を実行・パースする。
+4. **変更ファイル取得**:
+   - `git status --porcelain -z`（`Show ignored` ON 時のみ `--ignored` 追加）＋ `git ls-files -s` / `git ls-tree` によるモード `160000` 判定を実行する。
    - **リネーム・コピーの 2 パス消費**: `R` / `C` を含むエントリは `XY <new_path>\0<old_path>\0` の 2 トークンを必ず消費する。
    - **Submodule 判定 (`is_submodule: bool`)**: モード `160000`（gitlink）を検知し、`SubmoduleSummary`（`old_commit`, `new_commit`, `has_modified_content`, `has_untracked_content`）を構築する。
-   - **Worktree 扱い**: リンクされた Worktree を直接開いた場合は通常作業ツリーとして動作し、親リポジトリ配下の別 Worktree ディレクトリは未追跡ディレクトリ（`?? dir/`）として扱う。
+   - **Worktree 扱い**:
+     - リンクされた Worktree を直接開いた場合は通常作業ツリーとして動作する。
+     - 親リポジトリ配下の別 Worktree ディレクトリは未追跡ディレクトリ（`?? dir/`）として扱う。
 
 #### データモデル・ステータス分類
 同一パスへの重複状態（`MM`, `AM` 等）を上書きしないよう、Map ではなく `Vec<FileChange>` で保持する。
@@ -218,82 +275,191 @@ enum ViewState<T> {
   - `git ls-files --error-unmatch <path>` で追跡状態を判定し、追跡済みは `git mv -f <old> <new>`、未追跡は `std::fs::rename` を実行する。
 - **`Delete`（Changes 画面）**:
   - 確認ダイアログ後、追跡済みは `git rm -f <paths>`、未追跡または `Ignored` は `fs::remove_file` / `fs::remove_dir_all` を実行する（混在選択時は両方へ振り分け）。
-- **`Stage (Force add)`（`Ignored` 右クリック）**: `git add -f <paths>` で強制ステージングする（Unstage で元の `Ignored` へ戻る）。
+- **`Stage (Force add)`（`Ignored` 右クリック）**:
+  - `git add -f <paths>` で強制ステージングする（Unstage で元の `Ignored` へ戻る）。
 
 #### UI 表現・エッジケース・アクション仕様
-- **Unborn HEAD 対応**: `git rev-parse --verify HEAD` で `is_unborn` を判定。Unborn 時は Staged 一括アンステージに `git rm --cached -r .` を使用し、Staged Diff の比較元は空バイト列扱いとする。
-- **パスコピー (`Copy Full Path` / `Copy Relative Path`)**: 全セクション（`Unmerged` / `Staged` / `Unstaged` / `Ignored`）で単一・複数選択に対応し、選択パスを改行（`\n`）区切りでクリップボードへコピーする。削除済みファイル（`D`）にも対応するため `fs::canonicalize` は使用せず、`working_dir` からの `\\?\` プレフィックス除去・末尾スラッシュトリム・OS 標準セパレータ正規化（Windows は `\`）を行って結合する。
-- **ディレクトリ・バイナリ Diff 抑止**: 非 Submodule のディレクトリ（末尾 `/` または `is_dir()`）は Diff 起動を抑止。通常ファイルは先頭 8KB でバイナリ判定し、**内蔵ビューア（`BuiltIn`）選択時のみ** Diff / Merge をスキップする（ダブルクリック時はバイナリ非対応ダイアログを表示。外部ツール選択時はバイナリもそのまま外部ツールへ渡す）。
+- **Unborn HEAD 対応**:
+  - `git rev-parse --verify HEAD` で `is_unborn` を判定する。
+  - Unborn 時は Staged 一括アンステージに `git rm --cached -r .` を使用し、Staged Diff の比較元は空バイト列扱いとする。
+- **パスコピー (`Copy Full Path` / `Copy Relative Path`)**:
+  - 全セクション（`Unmerged` / `Staged` / `Unstaged` / `Ignored`）で単一・複数選択に対応し、選択パスを改行（`\n`）区切りでクリップボードへコピーする。
+  - 削除済みファイル（`D`）にも対応するため `fs::canonicalize` は使用しない。
+  - `working_dir` から `\\?\` プレフィックス除去・末尾スラッシュトリム・OS 標準セパレータ正規化（Windows は `\`）を行って結合する。
+- **ディレクトリ・バイナリ Diff 抑止**:
+  - 非 Submodule のディレクトリ（末尾 `/` または `is_dir()`）は Diff 起動を抑止する。
+  - 通常ファイルは先頭 8KB でバイナリ判定し、**内蔵ビューア（`BuiltIn`）選択時のみ** Diff / Merge をスキップする。
+    - ダブルクリック時はバイナリ非対応ダイアログを表示する。
+    - 外部ツール選択時はバイナリもそのまま外部ツールへ渡す。
 - **Submodule 行と専用 Diff**:
-  - 状態サマリー表示（ポインタ変化時: `libs/core [Submodule: a1b2c3d → e4f5g6h]`、内部変更時: `tr()` 経由で modified / untracked 表記）。
+  - 状態サマリー表示:
+    - ポインタ変化時: `libs/core [Submodule: a1b2c3d → e4f5g6h]`
+    - 内部変更時: `tr()` 経由で modified / untracked 表記
   - ダブルクリック／`Diff` 時はツール設定に関わらず `--internal-submodule-diff` を別プロセス起動する。
   - `Revert` 時は `git checkout -- <path>` に加え、サブモジュール内部の未コミット変更も破棄するか確認ダイアログで選択可能とする。
 - **ヘッダー・セクション見出し・フィルター**:
   - 通常時（非特殊状態・`index.lock` なし）は `Status: Normal` 行を省略し、`Branch:` 行右端に `[↻]` を配置する。
   - ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調する（Logs 画面ヘッダー・Branch / Tag 画面の現在ブランチ表示とも共通）。
-  - 見出しは折りたたみ可能な `▼` / `▶`（または Codicons 矢印）トグルボタン（`Unmerged`/`Staged`/`Unstaged` は既定展開、`Ignored` は既定折りたたみ）＋ Bold 体とし、`Unmerged` 横のみクリムゾン背景＋白文字の `Conflict` バッジ（Codicons 警告アイコン付き）を付与する。
-  - 全セクション（`Unmerged` / `Staged` / `Unstaged` / `Ignored`）を単一の仮想スクロール（`VirtualList`、固定行高 `22.0px`）で描画する。各リストはスナップショット読み込み時にパス名昇順（大文字・小文字非区別）でソートし、ステータスコード列は固定幅（`26.0px`）で描画してパス開始位置を揃える。
+  - 見出しは折りたたみ可能な `▼` / `▶`（または Codicons 矢印）トグルボタン＋ Bold 体とする（`Unmerged` / `Staged` / `Unstaged` は既定展開、`Ignored` は既定折りたたみ）。
+  - `Unmerged` 横のみクリムゾン背景＋白文字の `Conflict` バッジ（Codicons 警告アイコン付き）を付与する。
+  - 全セクションを単一の仮想スクロール（`VirtualList`、固定行高 `22.0px`）で描画する。
+  - 各リストはスナップショット読み込み時にパス名昇順（大文字・小文字非区別）でソートし、ステータスコード列は固定幅（`26.0px`）で描画してパス開始位置を揃える。
   - `Filter:` 入力時は選択状態をリセットし、見出しを `"{Section} ({filtered} / {total})"` として一括 `[-]` / `[+]` ボタンを無効化する。
 - **Continue / コミット / ディスパッチ**:
-  - `is_conflicted` が残る間はコミット無効。解消後の `[Continue]` 押下時、Merge / Cherry-pick / Revert は入力内容で `git commit`、Rebase は `rebase-merge/message`（または `rebase-apply/final-commit`）へ書き戻し `GIT_EDITOR=":"` ＋ **`-c commit.cleanup=whitespace`** 付きで `git rebase --continue` を実行して `#` 始まり行を保護する。
-  - コミットメッセージ入力欄はスプリッターで高さ調整可能なフッター（初期 `180.0px`・最小 `128.0px`）内に、単一行タイトル（`text_input`）＋複数行ボディ（`text_editor`・`height(Length::Fill)` で残余高さを占有・内部スクロール）を上下に分離して配置する。既定メッセージ・`Amend`・履歴適用時は 1 行目をタイトル、2 行目が空行なら 3 行目以降（非空なら 2 行目以降）をボディへ分割して反映し、コミット／`Continue` 時は空行（`\n\n`）で結合して渡す（タイトル未入力時はコミット無効）。フッター最下段に `[メッセージ履歴]`（`Message History`）ボタンを配置し、モーダル（`560 x 420` px）から直近 20 件の履歴をプレビュー・選択して入力欄を上書きできる。
-  - コミット成功時（通常コミット・`Commit & Push`・特殊状態 `Continue`）は `AppSettings::record_commit_message` で空白トリム・重複排除（先頭移動）・最大 20 件の切り捨てを行い `settings.json` へ自動保存する。
-  - `Amend` ON 時は `git commit --amend`（直前メッセージ読込時に既存入力がある場合は `views::message_modal` で上書き確認モーダルを表示し、`Yes` ならクリア後に上書き、`No` なら既存入力を維持）、`New Branch` ON 時は `git switch -c <branch>` 成功後に `git commit`（`Amend` ON 時および特殊ステータス中は `New Branch` 非活性）。
-  - `[Commit & Push]` はコミット成功後に `crustgit.exe push <working_dir> --exec` を別プロセス起動する。
+  - `is_conflicted` が残る間はコミット無効とする。
+  - 解消後の `[Continue]` 押下時:
+    - Merge / Cherry-pick / Revert: 入力内容で `git commit` を実行する。
+    - Rebase: `rebase-merge/message`（または `rebase-apply/final-commit`）へ書き戻し、`GIT_EDITOR=":"` ＋ **`-c commit.cleanup=whitespace`** 付きで `git rebase --continue` を実行して `#` 始まり行を保護する。
+  - コミットメッセージ入力欄（スプリッターで高さ調整可能なフッター、初期 `180.0px`・最小 `128.0px`）:
+    - 単一行タイトル（`text_input`）＋複数行ボディ（`text_editor`・`height(Length::Fill)` で残余高さを占有・内部スクロール）を上下に分離配置する。
+    - 既定メッセージ・`Amend`・履歴適用時は、1 行目をタイトル、2 行目が空行なら 3 行目以降（非空なら 2 行目以降）をボディへ分割して反映する。
+    - コミット／`Continue` 時は空行（`\n\n`）で結合して渡す（タイトル未入力時はコミット無効）。
+    - フッター最下段の `[メッセージ履歴]`（`Message History`）ボタンからモーダル（`560 x 420` px）を開き、直近 20 件の履歴をプレビュー・選択して上書きできる。
+  - コミット成功時（通常コミット・`Commit & Push`・特殊状態 `Continue`）:
+    - `AppSettings::record_commit_message` で空白トリム・重複排除（先頭移動）・最大 20 件切り捨てを行い、`settings.json` へ自動保存する。
+  - `Amend` ON 時:
+    - `git commit --amend` を実行する。
+    - 直前メッセージ読込時に既存入力がある場合は `views::message_modal` で上書き確認モーダルを表示する（`Yes` でクリア後に上書き、`No` で既存入力維持）。
+  - `New Branch` ON 時:
+    - `git switch -c <branch>` 成功後に `git commit` を実行する（`Amend` ON 時および特殊ステータス中は非活性）。
+  - `[Commit & Push]`:
+    - コミット成功後に `crustgit.exe push <working_dir> --exec` を別プロセス起動する。
 - **競合解決アクション**:
   - `Resolve Ours`: `git checkout --ours -- <paths>` ＋ `git add -- <paths>`（Ours 側に実体がない `DU` / `DD` / `UA` は `git rm -f -- <paths>`）。
   - `Resolve Theirs`: `git checkout --theirs -- <paths>` ＋ `git add -- <paths>`（Theirs 側に実体がない `UD` / `DD` / `AU` は `git rm -f -- <paths>`）。
   - `Resolve Current`: `git add -- <paths>`。
-  - `Merge`: 内蔵 Merge ビュー（`--internal-merge`）または外部ツール（単一選択かつ削除競合 `DU`/`UD`/`DD`・片側追加競合 `AU`/`UA`・Submodule 競合以外のみ有効、`BuiltIn` 時はバイナリ不可）。
-  - **多重実行ガード**: Git コマンド実行中（`busy == true`）は変更系アクション（Stage / Unstage / Revert / Delete / Resolve）のハンドラ実行をガードし、コンテキストメニュー上の変更系項目を非表示とする。
+  - `Merge`: 内蔵 Merge ビュー（`--internal-merge`）または外部ツールを起動する。
+    - 単一選択かつ削除競合（`DU` / `UD` / `DD`）・片側追加競合（`AU` / `UA`）・Submodule 競合以外のみ有効（`BuiltIn` 時はバイナリ不可）。
+  - **多重実行ガード**: Git コマンド実行中（`busy == true`）は変更系アクション（Stage / Unstage / Revert / Delete / Resolve）の実行をガードし、コンテキストメニュー上の変更系項目を非表示とする。
 - **Stash 連携ハンドラ**:
-  - `[Stash...]`: 変更 1 件以上・通常状態・競合 0 件のみ有効。`git stash push [-u] [--keep-index] [-m "<message>"]` を非同期実行して親画面を自動更新。
-  - `[Stashes (N)]`: 独立ウィンドウ（`crustgit.exe stash-manager`、上下 2 ペイン構成。上: Stash 一覧 / 下: 変更ファイル一覧、各ペインとも余白クリックで選択解除）。`git stash show -u --name-status -z <stash@{n}>`（`request_id` 世代管理付き）で変更ファイルを取得し、`git rev-parse --verify -q <stash@{n}>^3` による `^3` 存在確認および `git diff-tree --raw -z <stash@{n}>^ <stash@{n}>` による gitlink (`160000`) 判定を行い、リネームは `path_dst [← path_src]` 形式で表示。上ペイン行の右クリックメニューから `Apply` / `Pop` / `Create branch...` / `Drop`、下ペイン行の右クリックメニュー（`Diff`）・ダブルクリックから差分ビューアを起動し、ヘッダーから `Clear All` / `Refresh` を実行する。Diff 比較は追跡変更が `<stash@{n}>^` vs `<stash@{n}>`（リネーム `R` 時は `old_path` も引き継ぎ）、`-u` 未追跡ファイル（`^3` 由来）は空ツリーハッシュ `4b825dc642cb6eb9a060e54bf8d69288fbee4904` vs `<stash@{n}>^3`（Submodule はツール設定に関わらず `--internal-submodule-diff` を起動、外部ツール起動時は `launch_external_diff_with` を使用）。`Apply` / `Pop` / `Create branch...` は完了後にウィンドウを閉じ親画面を Refresh（コンフリクト時は通知ダイアログ後に `Unmerged` へ引き継ぎ）。
+  - **`[Stash...]`**:
+    - 変更 1 件以上・通常状態・競合 0 件のみ有効。
+    - `git stash push [-u] [--keep-index] [-m "<message>"]` を非同期実行し、親画面を自動更新する。
+  - **`[Stashes (N)]`（独立ウィンドウ `crustgit.exe stash-manager`）**:
+    - 上下 2 ペイン構成（上: Stash 一覧 / 下: 変更ファイル一覧）。各ペインとも余白クリックで選択解除。
+    - 変更ファイル取得（`request_id` 世代管理付き）:
+      - `git stash show -u --name-status -z <stash@{n}>` で変更ファイルを取得する。
+      - `git rev-parse --verify -q <stash@{n}>^3` による `^3` 存在確認、および `git diff-tree --raw -z <stash@{n}>^ <stash@{n}>` による gitlink (`160000`) 判定を行う。
+      - リネームは `path_dst [← path_src]` 形式で表示する。
+    - メニュー・アクション:
+      - 上ペイン行の右クリックメニュー: `Apply` / `Pop` / `Create branch...` / `Drop`
+      - 下ペイン行の右クリックメニュー（`Diff`）・ダブルクリック: 差分ビューアを起動
+      - ヘッダー: `Clear All` / `Refresh`
+    - Diff 比較仕様:
+      - 追跡変更: `<stash@{n}>^` vs `<stash@{n}>`（リネーム `R` 時は `old_path` も引き継ぎ）
+      - `-u` 未追跡ファイル（`^3` 由来）: 空ツリーハッシュ `4b825dc642cb6eb9a060e54bf8d69288fbee4904` vs `<stash@{n}>^3`
+      - Submodule はツール設定に関わらず `--internal-submodule-diff` を起動（外部ツール起動時は `launch_external_diff_with` を使用）
+    - `Apply` / `Pop` / `Create branch...` は完了後にウィンドウを閉じ、親画面を Refresh する（コンフリクト時は通知ダイアログ後に `Unmerged` へ引き継ぎ）。
 
 ---
 
 ### 3.2. Logs 画面 (履歴・検索機能)
 
 #### 状態検知・データ取得・パース
-- **状態検知**: 特殊ファイル（`MERGE_HEAD` 等）チェックと `git for-each-ref` による `%(upstream:track)` 取得。特殊状態中は履歴・作業ツリー変更操作を一括ロックする。
+- **状態検知**:
+  - 特殊ファイル（`MERGE_HEAD` 等）チェックと `git for-each-ref` による `%(upstream:track)` 取得を行う。
+  - 特殊状態中は履歴・作業ツリー変更操作を一括ロックする。
 - **ログ取得フォーマット**:
-  - `git log -z --pretty=format:"%H%x1f%P%x1f%D%x1f%s%x1f%b%x1f%an%x1f%ad" --date=format-local:"%Y/%m/%d %H:%M:%S"`（区切りに `%x1f` と NUL `-z` を使用し、メッセージ内の `|` や改行によるパース崩れを防止）。
-  - **フルハッシュ保持**: 表示は短縮 7 桁だが、内部データと全 Git コマンド引数には必ず `%H`（40/64 桁）を使用する。
-  - **Unborn HEAD / 大規模リポジトリ対策**: `does not have any commits yet`（exit 128）は 0 件扱い。初期および条件変更時は日付未指定（期間制限なし）＋初期上限 `-n 1000` で取得する（取得結果の日付を `Date` 欄へ自動設定しない）。`Date` フィルターは ReadOnly 表示枠＋`[CAL]` 日付範囲選択ダイアログ（`Apply` で適用）＋`[x]` 解除ボタンで構成し、指定時のみ `--since="YYYY-MM-DD 00:00:00"` / `--until="YYYY-MM-DD 23:59:59"` を付与する。コミット一覧上部に取得済みの最古〜最新日時と件数サマリーを表示し、上限到達時のみ同ヘッダー行右端に `[さらに読み込む (+1000件)]` を表示する（`+1000件` 追加読み込み時は選択していたコミットとスクロール位置を維持し、条件変更時は上限を `1000` へリセット）。
-  - **Ref パース (`%D`)**: シンボリック Ref（`*/HEAD`）・ローカルブランチ名・`HEAD` 単体を除外し、リモート参照とタグ（`tag: <name>`）を保持する。
+  - `git log -z --pretty=format:"%H%x1f%P%x1f%D%x1f%s%x1f%b%x1f%an%x1f%ad" --date=format-local:"%Y/%m/%d %H:%M:%S"`
+  - 区切りに `%x1f` と NUL `-z` を使用し、メッセージ内の `|` や改行によるパース崩れを防止する。
+- **フルハッシュ保持**:
+  - 表示は短縮 7 桁だが、内部データと全 Git コマンド引数には必ず `%H`（40/64 桁）を使用する。
+- **Unborn HEAD / 大規模リポジトリ対策**:
+  - `does not have any commits yet`（exit 128）は 0 件扱いとする。
+  - 初期および条件変更時は日付未指定（期間制限なし）＋初期上限 `-n 1000` で取得する（取得結果の日付を `Date` 欄へ自動設定しない）。
+  - `Date` フィルターは ReadOnly 表示枠＋`[CAL]` 日付範囲選択ダイアログ（`Apply` で適用）＋`[x]` 解除ボタンで構成し、指定時のみ `--since="YYYY-MM-DD 00:00:00"` / `--until="YYYY-MM-DD 23:59:59"` を付与する。
+  - コミット一覧上部に取得済みの最古〜最新日時と件数サマリーを表示し、上限到達時のみ同ヘッダー行右端に `[さらに読み込む (+1000件)]` を表示する。
+  - `+1000件` 追加読み込み時は選択中のコミットとスクロール位置を維持し、条件変更時は上限を `1000` へリセットする。
+- **Ref パース (`%D`)**:
+  - シンボリック Ref（`*/HEAD`）・ローカルブランチ名・`HEAD` 単体を除外し、リモート参照とタグ（`tag: <name>`）を保持する。
 - **Hash カラムの進行・分岐可視化**:
   - 対象ブランチごとの追跡リモートを `git rev-parse --abbrev-ref --symbolic-full-name <target_ref>@{upstream}` で解決する。
   - ローカルブランチかつ追跡リモートありの場合は `git log <target> <upstream>` で双方を起点に取得する。
   - `git rev-list <upstream>..<target>`（未 Push＝薄い青）と `git rev-list <target>..<upstream>`（未 Pull / 分岐＝薄い赤）で `Hash` セル背景を塗り分ける。
-  - `Hash` カラムのレイアウトは `[コミットタイプバッジ] ハッシュ [先端バッジ]` 形式に統一する。`git rev-list --first-parent` で対象ブランチの第 1 親本線集合を取得し、短縮ハッシュ（等幅フォント、Windows は `Cascadia Mono`（未導入時は `Consolas` へフォールバック））の**前**に固定幅（`14px`）でコミットタイプバッジ（本流通常: `COMMIT_MAINLINE`、本流マージ: `COMMIT_MERGE_MAINLINE`、本線外通常: `COMMIT_MERGED`、本線外マージ: `COMMIT_MERGE_MERGED`）を描画し、短縮ハッシュの**後ろ**に先端バッジ（ローカル先端 `PIN`（リモート閲覧時は非表示）・追跡リモート先端 `GLOBE`・タグ有無 `TAG` の各 Codicons アイコン）を各最大 1 つ配置する（ホバーで詳細ツールチップ）。
+  - レイアウトは `[コミットタイプバッジ] ハッシュ [先端バッジ]` 形式に統一する:
+    - `git rev-list --first-parent` で対象ブランチの第 1 親本線集合を取得する。
+    - 短縮ハッシュ（等幅フォント、Windows は `Cascadia Mono`、未導入時は `Consolas`）の**前**に固定幅（`14px`）でコミットタイプバッジを描画する（本流通常: `COMMIT_MAINLINE`、本流マージ: `COMMIT_MERGE_MAINLINE`、本線外通常: `COMMIT_MERGED`、本線外マージ: `COMMIT_MERGE_MERGED`）。
+    - 短縮ハッシュの**後ろ**に先端バッジ（ローカル先端 `PIN`（リモート閲覧時は非表示）・追跡リモート先端 `GLOBE`・タグ有無 `TAG` の各 Codicons アイコン）を各最大 1 つ配置する（ホバーで詳細ツールチップ）。
 
 #### 変更ファイル取得・3 ペインレイアウト
 - **変更ファイル取得（`request_id` 世代管理）**:
-  - 単一・複数選択共通: 最古選択コミットの第 1 親（`<oldest>^1`、初回コミット時は空ツリーハッシュ `4b825dc642cb6eb9a060e54bf8d69288fbee4904`）と最新選択コミット（`<newest>`）の 2 点間比較（`git diff-tree --no-commit-id -r`）で取得し、パス名の昇順（`path.to_ascii_lowercase()` 優先、同値時は `path` 昇順）でソートする。
-  - 変更ファイル一覧（ペイン③）上部に `Filter:` パス名フィルタ入力欄（`x` クリアボタン付き）を配置し、`path` およびリネーム元パス（`old_path`）に対する大文字・小文字を区別しない部分一致で絞り込む（変更時は選択状態をクリアしスクロールを先頭へ戻す）。
-  - マージコミット単一選択時のみ、変更ファイル一覧（ペイン③）上部に `[ ] マージ時の手動修正のみ表示`（英語: `Show manual merge edits only`、既定: OFF）を表示する。OFF 時は従来通り第 1 親（`^1`）との比較による全変更ファイルを表示し、ON 時は `git show --remerge-diff --format=`（`--name-status -z` / `--numstat -z` / `--raw -z`）を用いて自動マージ結果と実際のマージ結果の差分があるファイル（手動修正・コンフリクト解消ファイル）のみに絞り込む（0 件時は「マージ時の手動修正はありません（自動マージのみ）」を表示）。また、Diff ビューア起動時（内蔵ビューア・外部ツール共通）も `git show --remerge-diff` を用いて自動マージ結果と実際のマージ結果の差分を表示する。別のコミット選択や複数選択への切替時は自動的に OFF へリセットする。
-  - `--numstat` が `-\t-\t<path>` の場合は `is_binary = true` とし、`Binary` 表記＋内蔵ビューア（`BuiltIn`）選択時のみ Diff 抑止（ダブルクリック時はバイナリ非対応の `Notice` ダイアログを表示。外部ツール選択時はそのまま外部ツールへ渡す）。`-z` の `R` / `C` は旧パス・新パスの 2 トークンを消費し `name_dst [← name_src]` で表示する。
+  - 単一・複数選択共通: 最古選択コミットの第 1 親（`<oldest>^1`、初回コミット時は空ツリーハッシュ `4b825dc642cb6eb9a060e54bf8d69288fbee4904`）と最新選択コミット（`<newest>`）の 2 点間比較（`git diff-tree --no-commit-id -r`）で取得する。
+  - パス名の昇順（`path.to_ascii_lowercase()` 優先、同値時は `path` 昇順）でソートする。
+  - **パス名フィルタ（ペイン③上部）**:
+    - `Filter:` 入力欄（`x` クリアボタン付き）を配置し、`path` およびリネーム元パス（`old_path`）に対する大文字・小文字非区別部分一致で絞り込む。
+    - 変更時は選択状態をクリアし、スクロールを先頭へ戻す。
+  - **マージコミット単一選択時の絞り込み**:
+    - ペイン③上部に `[ ] マージ時の手動修正のみ表示`（英語: `Show manual merge edits only`、既定: OFF）を表示する。
+    - OFF 時: 従来通り第 1 親（`^1`）との比較による全変更ファイルを表示する。
+    - ON 時: `git show --remerge-diff --format=`（`--name-status -z` / `--numstat -z` / `--raw -z`）で自動マージ結果と実際のマージ結果の差分があるファイルのみに絞り込む（0 件時は「マージ時の手動修正はありません（自動マージのみ）」を表示）。
+    - Diff ビューア起動時（内蔵・外部共通）も `git show --remerge-diff` を用いて自動マージ結果との差分を表示する。
+    - 別のコミット選択や複数選択への切替時は自動的に OFF へリセットする。
+  - **バイナリ・リネーム扱い**:
+    - `--numstat` が `-\t-\t<path>` の場合は `is_binary = true` とし、`Binary` 表記とする。
+    - 内蔵ビューア（`BuiltIn`）選択時のみ Diff を抑止し、ダブルクリック時はバイナリ非対応 `Notice` ダイアログを表示する（外部ツール選択時はそのまま外部ツールへ渡す）。
+    - `-z` の `R` / `C` は旧パス・新パスの 2 トークンを消費し、`name_dst [← name_src]` で表示する。
 - **3 ペイン高さ制御と Fill 設計（Iced `pane_grid` またはカスタム水平スプリッタ）**:
-  - 中央領域内に ①ログリスト（初期 `260.0px` / 最小 `100.0px`、上部に取得済み期間・件数サマリーと上限到達時のみ右端 `[さらに読み込む (+1000件)]` を配置）、②詳細プレビュー（初期 `110.0px` / 最小 `60.0px`）、③変更ファイルリスト（残余高さ `Length::Fill` / 最小 `80.0px`）を配置し、各ペインに独立縦スクロール（`scrollable`）と固有 `scrollable::Id` を持たせる。
-  - 境界に高さ `6.0px` のドラッグ可能水平セパレータ（`mouse_area` + `Interaction::ResizingVertically`）を配置し、ウィンドウ縮小時は③が最小高さを下回らないよう①②の高さを自動クランプする。
-  - 各テーブル（①ログリスト・③変更ファイルリスト）は、ドラッグ可能な列幅ハンドル（`mouse_area` + `Interaction::ResizingHorizontally`）付き固定ヘッダー行＋仮想スクロール行リストで構成する。
+  - 中央領域の 3 ペイン構成（各ペインに独立縦スクロール `scrollable` と固有 `scrollable::Id` を設定）:
+    - ①ログリスト: 初期 `260.0px` / 最小 `100.0px`（上部に取得済み期間・件数サマリーと、上限到達時のみ右端 `[さらに読み込む (+1000件)]`）
+    - ②詳細プレビュー: 初期 `110.0px` / 最小 `60.0px`
+    - ③変更ファイルリスト: 残余高さ `Length::Fill` / 最小 `80.0px`
+  - 境界に高さ `6.0px` のドラッグ可能水平セパレータ（`mouse_area` + `Interaction::ResizingVertically`）を配置する。
+  - ウィンドウ縮小時は③が最小高さを下回らないよう①②の高さを自動クランプする。
+  - ①③の各テーブルは、ドラッグ可能な列幅ハンドル（`mouse_area` + `Interaction::ResizingHorizontally`）付き固定ヘッダー行＋仮想スクロール行リストで構成する。
 - **コミット詳細プレビューペイン**:
-  - 単一選択時: フルメッセージ・作成者・日時・ハッシュに加え、`Tags:`（`TAG` アイコン付き） / `Remotes:`（`GLOBE` アイコン付き）を省略なしで列挙。
+  - 単一選択時: フルメッセージ・作成者・日時・ハッシュに加え、`Tags:`（`TAG` アイコン付き） / `Remotes:`（`GLOBE` アイコン付き）を省略なしで列挙する。
   - マージコミット（親 2 以上）単一選択時: `git log -z <hash>^1..<hash> --pretty=format:"%H%x1f%ad%x1f%an%x1f%s" --date=format-local:"%Y/%m/%d %H:%M:%S"` で子コミット一覧を取得し、`Merged Commits (N):` として列挙する。
   - 複数選択時: 全選択コミットの情報を列挙する。
 
 #### コンテキスト閲覧・アクション実行・Changes 連携
-- **`Show surrounding commits`（単一）**: 検索・日付制限・取得上限・選択コミット・スクロール位置を一時退避して検索条件コントロール（Target・範囲外チェック・Search・Date）をロックし、`git log <hash>..<target> --reverse -n 50`（祖先にない場合は空）と `git log <hash> -n 51` を連結した最大 101 件を表示し、対象コミットを自動選択・スクロールする（`絞り込み解除` / `Exit Focused View` 時に退避していた検索条件・上限・選択コミット・スクロール位置を復元し、特殊モードを連続で切り替えた場合も最初の退避内容を維持する）。
-- **`Show merged commits`（単一・マージのみ）**: 検索・日付制限・取得上限・選択コミット・スクロール位置を一時退避して検索条件コントロールをロックし、切り替え後のコミット一覧の先頭に元のマージコミットを表示し、その下に `<hash>^1..<hash>` で取り込まれた子コミット群（本線外アイコン）を並べて表示する（詳細プレビューペインの `Merged Commits (N):` は従来通り取り込まれた子コミットのみを列挙し、`絞り込み解除` / `Exit Focused View` 時に退避していた検索条件・上限・選択コミット・スクロール位置を復元する）。
-- **親コミット移動（単一・親あり）**: 通常コミットは `Move to Parent (<short_hash>)`、マージコミットは `Move to Mainline Parent (<short_hash>)`（第 1 親）・`Move to Merged Parent (<short_hash>)`（第 2 親以降）を表示し、親コミットが現在のコミット一覧内に存在する場合は単一選択＋中央スクロールで直接移動し、一覧内に存在しない場合は `Show surrounding commits` へフォールバックする。
+- **`Show surrounding commits`（単一）**:
+  - 検索・日付制限・取得上限・選択コミット・スクロール位置を一時退避し、検索条件コントロール（Target・範囲外チェック・Search・Date）をロックする。
+  - `git log <hash>..<target> --reverse -n 50`（祖先にない場合は空）と `git log <hash> -n 51` を連結した最大 101 件を表示し、対象コミットを自動選択・スクロールする。
+  - `絞り込み解除` / `Exit Focused View` 時に退避状態を復元する（特殊モードを連続切替した場合も最初の退避内容を維持）。
+- **`Show merged commits`（単一・マージのみ）**:
+  - 検索・日付制限・取得上限・選択コミット・スクロール位置を一時退避し、検索条件コントロールをロックする。
+  - 一覧の先頭に元のマージコミットを表示し、その下に `<hash>^1..<hash>` で取り込まれた子コミット群（本線外アイコン）を並べる。
+  - 詳細プレビューペインの `Merged Commits (N):` は従来通り取り込まれた子コミットのみを列挙し、`絞り込み解除` / `Exit Focused View` 時に退避状態を復元する。
+- **親コミット移動（単一・親あり）**:
+  - 表示項目:
+    - 通常コミット: `Move to Parent (<short_hash>)`
+    - マージコミット: `Move to Mainline Parent (<short_hash>)`（第 1 親）、`Move to Merged Parent (<short_hash>)`（第 2 親以降）
+  - 親コミットが現在のコミット一覧内に存在する場合は単一選択＋中央スクロールで直接移動し、存在しない場合は `Show surrounding commits` へフォールバックする。
 - **履歴改変・ファイル操作**:
-  - `Reset`（`--soft` / `--mixed` / `--hard`）: 単一選択・特殊状態外・表示対象 `Target` が `HEAD` または現在のブランチであること・選択コミットが `HEAD` と第 1 親履歴（本線）上で直線的に繋がっていること（`HEAD` の第 1 親祖先、または歴史が分岐していない前方コミットで `HEAD` を第 1 親祖先に持つもの）のみ有効（マージで取り込まれた子コミットや分岐・別ブランチ上のコミットは誤操作防止のため非活性）。確認ダイアログに現在ブランチと移動先を明記し、過去方向への移動かつ Push 済み時は改変警告を表示する。`--soft` / `--mixed` 完了時は `crustgit.exe changes <working_dir>` を別プロセス起動。
-  - `Cherry-pick`: 複数選択時は古い順に **`git cherry-pick -x`** を実行し、`(cherry picked from commit <hash>)` を自動記録。完了時またはコンフリクト停止（`CHERRY_PICK_HEAD` 存在）時は Changes 画面を別プロセス起動する（コンフリクト時はエラーダイアログを出さない）。
-  - `Revert`: 表示対象 `Target` が `HEAD` または現在のブランチであること、かつ選択コミットがすべて `HEAD` の祖先であること（カレント外ブランチ閲覧時や未 Pull のリモート側コミットは非活性）を前提に、通常コミットのみ選択時は単一・複数ともに有効とし、複数選択時は新しい順に**1 コミットずつ** `git revert --no-edit <hash>` を実行する。マージコミットは**単一選択時のみ有効**（確認ダイアログにマージ全体の取り消しである旨と適用先ブランチ名を明記し `git revert --no-edit -m 1 <hash>` を実行）とし、**マージコミットを含む複数選択時は非活性**とする（個別コミットの取り消しは `Show merged commits` から実行）。確認ダイアログに適用先ブランチ（`HEAD` / detached HEAD）を明記し、完了時またはコンフリクト停止（`REVERT_HEAD` 存在）時は Changes 画面を別プロセス起動する。
-  - `Edit Message`: 表示対象 `Target` が `HEAD` または現在のブランチであること（カレント外ブランチ閲覧時は非活性）かつ `HEAD` の祖先・非マージのみ有効。空欄時は `[Save]` 非活性、別 Author 時はアンバー注意バッジ表示。一時ファイルへ書き出し、`HEAD` は `git commit --amend --only -F <tmp_msg>`、過去コミットは未コミット変更なし・範囲内マージなしを検証後、`CRUSTGIT_EDIT_MSG_FILE=<tmp_msg>` ＋ `git rebase -i <hash>^`（初回は `--root`）＋自動 `reword` を実行（途中失敗で `rebase-merge/` 残留時は自動 `git rebase --abort`）。
-  - `Create new branch...`: 単一選択・特殊状態外のみ有効（`Detached HEAD` 時も可）。共通の `Create New Branch` ダイアログを起動し、「作成後に切り替える」ON 時は `git switch -c <branch> <hash>` を実行して `Target` を新ブランチへ切り替えてリフレッシュ（未コミット変更による上書きエラー時は `SwitchOverwriteLocalChanges` 案内を付加）、OFF 時は `git branch <branch> <hash>` を実行してリフレッシュ。
-  - `Delete Tag`: 1 件は確認ダイアログ、複数件は画面内モーダルオーバーレイ（`stack!`）で選択削除。
-  - `Export` / `Restore to this commit` / `Diff`: 複数コミット選択時は `newest` を対象（`D` は Export・Restore 非活性）。`Export` は OS ネイティブのフォルダ選択ダイアログで保存先フォルダを選択し（キャンセル時は中断）、`git show <hash>:<rel_path>` で `working_dir` からの相対ディレクトリ構造を維持したまま非同期でエクスポートする（単一選択時もフォルダ構造を保持。相対パスに `..` や絶対パス要素が含まれる場合はパストラバーサル防止のため拒否。Windows 環境では `\\?\` 拡張長パスによる `MAX_PATH` 回避および `MAX_PATH`/予約デバイス名/禁止文字/大文字・小文字衝突/ロック・権限エラー等の詳細ハンドリングを実施）。完了後にエクスポート先フォルダを OS 標準ファイラで開く。`Restore to this commit`（`git checkout <hash> -- <file>`）完了後は `Changes` 画面を別プロセス起動、`Diff` は `<oldest>^` vs `<newest>`（「マージ時の手動修正のみ表示」ON 時はマージ元先端 `<hash>^2` vs マージ結果 `<hash>`、Submodule は `--internal-submodule-diff`）。
+  - **`Reset`（`--soft` / `--mixed` / `--hard`）**:
+    - 有効条件: 単一選択・特殊状態外・`Target` が `HEAD` または現在ブランチ・選択コミットが `HEAD` と第 1 親履歴（本線）上で直線的に繋がっていること（`HEAD` の第 1 親祖先、または分岐なしで `HEAD` を第 1 親祖先に持つ前方コミット）。マージで取り込まれた子コミットや分岐・別ブランチ上のコミットは非活性。
+    - 確認ダイアログに現在ブランチと移動先を明記し、過去方向への移動かつ Push 済み時は改変警告を表示する。
+    - `--soft` / `--mixed` 完了時は `crustgit.exe changes <working_dir>` を別プロセス起動する。
+  - **`Cherry-pick`**:
+    - 複数選択時は古い順に **`git cherry-pick -x`** を実行し、`(cherry picked from commit <hash>)` を自動記録する。
+    - 完了時またはコンフリクト停止（`CHERRY_PICK_HEAD` 存在）時は Changes 画面を別プロセス起動する（コンフリクト時はエラーダイアログを出さない）。
+  - **`Revert`**:
+    - 前提条件: `Target` が `HEAD` または現在ブランチ、かつ選択コミットがすべて `HEAD` の祖先（カレント外ブランチ閲覧時や未 Pull のリモート側コミットは非活性）。
+    - 通常コミットのみ選択時: 単一・複数ともに有効。複数選択時は新しい順に**1 コミットずつ** `git revert --no-edit <hash>` を実行する。
+    - マージコミット選択時: **単一選択時のみ有効**（確認ダイアログにマージ全体の取り消しである旨と適用先ブランチ名を明記し `git revert --no-edit -m 1 <hash>` を実行）。**マージコミットを含む複数選択時は非活性**（個別コミットは `Show merged commits` から実行）。
+    - 確認ダイアログに適用先ブランチ（`HEAD` / detached HEAD）を明記し、完了時またはコンフリクト停止（`REVERT_HEAD` 存在）時は Changes 画面を別プロセス起動する。
+  - **`Edit Message`**:
+    - 有効条件: `Target` が `HEAD` または現在ブランチ（カレント外ブランチ閲覧時は非活性）かつ `HEAD` の祖先・非マージ。
+    - 空欄時は `[Save]` 非活性、別 Author 時はアンバー注意バッジを表示する。
+    - 一時ファイルへ書き出し、`HEAD` は `git commit --amend --only -F <tmp_msg>` を実行する。
+    - 過去コミットは未コミット変更なし・範囲内マージなしを検証後、`CRUSTGIT_EDIT_MSG_FILE=<tmp_msg>` ＋ `git rebase -i <hash>^`（初回は `--root`）＋自動 `reword` を実行する（途中失敗で `rebase-merge/` 残留時は自動 `git rebase --abort`）。
+  - **`Create new branch...`**:
+    - 単一選択・特殊状態外のみ有効（`Detached HEAD` 時も可）。
+    - 共通の `Create New Branch` ダイアログを起動する:
+      - 「作成後に切り替える」ON: `git switch -c <branch> <hash>` を実行し、`Target` を新ブランチへ切り替えてリフレッシュ（未コミット変更による上書きエラー時は `SwitchOverwriteLocalChanges` 案内を付加）。
+      - 「作成後に切り替える」OFF: `git branch <branch> <hash>` を実行してリフレッシュ。
+  - **`Delete Tag`**:
+    - 1 件は確認ダイアログ、複数件は画面内モーダルオーバーレイ（`stack!`）で選択削除する。
+  - **`Export` / `Restore to this commit` / `Diff`**:
+    - 複数コミット選択時は `newest` を対象とする（`D` は Export・Restore 非活性）。
+    - `Export`:
+      - OS ネイティブのフォルダ選択ダイアログで保存先フォルダを選択する（キャンセル時は中断）。
+      - `git show <hash>:<rel_path>` で `working_dir` からの相対ディレクトリ構造を維持したまま非同期エクスポートする（単一選択時もフォルダ構造保持）。
+      - 相対パスに `..` や絶対パス要素が含まれる場合はパストラバーサル防止のため拒否する。
+      - Windows 環境では `\\?\` 拡張長パスによる `MAX_PATH` 回避、および `MAX_PATH`/予約デバイス名/禁止文字/大文字・小文字衝突/ロック・権限エラー等の詳細ハンドリングを実施する。
+      - 完了後にエクスポート先フォルダを OS 標準ファイラで開く。
+    - `Restore to this commit`: `git checkout <hash> -- <file>` 完了後、`Changes` 画面を別プロセス起動する。
+    - `Diff`: `<oldest>^` vs `<newest>` を起動する（「マージ時の手動修正のみ表示」ON 時はマージ元先端 `<hash>^2` vs マージ結果 `<hash>`、Submodule は `--internal-submodule-diff`）。
 
 ---
 
@@ -303,17 +469,24 @@ enum ViewState<T> {
   - `--exec` あり: 設定フェーズをスキップし、起動直後から実行フェーズへ遷移する。
   - `--exec` なし かつ `--target <Ref>` あり: `<Ref>` を読み取り専用（Locked）で表示し、オプションのみ選択させる。
   - いずれもなし: 全入力・オプションが編集可能な設定フェーズを表示する。
-- **ロック事前チェック**: 起動前に `<git_dir>/index.lock` の存在を確認し、存在時は確認ダイアログを提示する。
+- **ロック事前チェック**:
+  - 起動前に `<git_dir>/index.lock` の存在を確認し、存在時は確認ダイアログを提示する。
 - **プロセス実行・ストリーミング・CP932 フォールバック**:
-  - `CREATE_NO_WINDOW` で `git.exe` を起動し、先頭に `-c core.quotepath=false -c color.ui=always` を付与（`stdin = null`, `stdout/stderr = piped`）。
+  - `CREATE_NO_WINDOW` で `git.exe` を起動し、先頭に `-c core.quotepath=false -c color.ui=always` を付与する（`stdin = null`, `stdout/stderr = piped`）。
   - `iced::Subscription` 経由のワーカースレッドで行単位に `std::str::from_utf8` を試行し、失敗時のみ `encoding_rs::SHIFT_JIS` へフォールバックする（フックや Windows OS エラーの CP932 混在対策）。
   - `\r` 検知時はログ末尾行を上書きしてプログレスバーを再現し、同時に `warning:` / `hint:` を検知する。
 - **ANSI パース・黒背景ログ・クローズ保護**:
-  - コンソールログ領域は黒背景 `container::Style` を基調とする。ANSI エスケープシーケンスを `rich_text!` の `Span` 列へ変換し、ANSI なしの `fatal:` / `error:`（赤）、`warning:`（黄）、`hint:`（シアン）へフォールバック色付けする。
-  - `iced::window::close_requests()` を購読し、実行中はウィンドウ終了をブロックする。`[Execute]` は `Configuring` フェーズのみ表示する。完了後は結果バッジと `[Copy Log]` を表示する。
+  - コンソールログ領域は黒背景 `container::Style` を基調とする。
+  - ANSI エスケープシーケンスを `rich_text!` の `Span` 列へ変換し、ANSI なしの `fatal:` / `error:`（赤）、`warning:`（黄）、`hint:`（シアン）へフォールバック色付けする。
+  - `iced::window::close_requests()` を購読し、実行中はウィンドウ終了をブロックする。
+  - `[Execute]` は `Configuring` フェーズのみ表示し、完了後は結果バッジと `[Copy Log]` を表示する。
 - **Push / Pull 事前検知**:
-  - Push 時: `git remote` が空なら URL 入力モードへ遷移し、`remote add` → `push -u <remote> HEAD` をチェーン実行。リモートあり・`@{u}` 未設定時は自動で `-u <remote> HEAD` を付与。
-  - Pull 時: `git status --porcelain`（未コミット変更）と `git rev-list --count @{u}..HEAD`（未プッシュ件数）を取得し、Stash 推奨バナーおよび `--rebase` 推奨バナー（`[Enable --rebase]` 付き）を表示する。
+  - Push 時:
+    - `git remote` が空なら URL 入力モードへ遷移し、`remote add` → `push -u <remote> HEAD` をチェーン実行する。
+    - リモートあり・`@{u}` 未設定時は自動で `-u <remote> HEAD` を付与する。
+  - Pull 時:
+    - `git status --porcelain`（未コミット変更）と `git rev-list --count @{u}..HEAD`（未プッシュ件数）を取得する。
+    - Stash 推奨バナーおよび `--rebase` 推奨バナー（`[Enable --rebase]` 付き）を表示する。
 
 ---
 
@@ -321,33 +494,41 @@ enum ViewState<T> {
 
 - **データ取得 (`git for-each-ref`)**:
   - フォーマット: `git for-each-ref --sort=refname --format="%(HEAD)%1f%(refname)%1f%(if)%(*objectname)%(then)%(*objectname:short)%(else)%(objectname:short)%(end)%1f%(if)%(*committerdate)%(then)%(*committerdate:format:%Y/%m/%d %H:%M:%S)%(else)%(committerdate:format:%Y/%m/%d %H:%M:%S)%(end)%1f%(upstream:short)%1f%(upstream:track)%1f%(symref)"`
-  - パース後にローカルブランチはデフォルトブランチ（`<remote>/HEAD` → `init.defaultBranch` → `main` → `master`）を先頭に固定し、それ以外およびリモートブランチは自然順ソート（Natural Sort）・昇順（大文字・小文字非区別）、タグは自然順ソート・降順（大文字・小文字非区別）でソートする。
+  - ソート順:
+    - ローカルブランチ: デフォルトブランチ（`<remote>/HEAD` → `init.defaultBranch` → `main` → `master`）を先頭に固定し、それ以外は自然順ソート（Natural Sort）・昇順（大文字・小文字非区別）。
+    - リモートブランチ: 自然順ソート・昇順（大文字・小文字非区別）。
+    - タグ: 自然順ソート・降順（大文字・小文字非区別）。
   - 注釈付きタグはデリファレンス先（`*`）の対象コミット短縮ハッシュと日時を取得する。
   - `%(symref)` 非空または末尾 `/HEAD` のリモート Ref は除外する。
   - `refs/heads/` / `refs/remotes/` / `refs/tags/` で 3 リストへ振り分け、`%(upstream:track)` から `ahead` / `behind` / `[gone]` を抽出する。
   - いずれのローカルブランチも `%(HEAD) == "*"` でなければ Detached HEAD と判定し、ヘッダーに `[Create branch here...]` を表示する。
 - **ローカル限定（未 Push）タグのサイレント判定**:
-  - 画面ロード時、ローカル一覧を先行描画しつつ、`resolve_default_remote()` のリモートへ `git ls-remote --tags <remote>` を `Task::perform` で非同期実行し、完了後に `[local only]` を付与して再描画する。
-  - Askpass 誤ポップアップ防止のため、`GIT_ASKPASS` / `SSH_ASKPASS` / `SSH_ASKPASS_REQUIRE` を除去し `GIT_TERMINAL_PROMPT=0` のみで実行（失敗時はサイレントスキップ）。
+  - 画面ロード時はローカル一覧を先行描画しつつ、`resolve_default_remote()` のリモートへ `git ls-remote --tags <remote>` を `Task::perform` で非同期実行する。
+  - 完了後に `[local only]` を付与して再描画する。
+  - Askpass 誤ポップアップ防止のため、`GIT_ASKPASS` / `SSH_ASKPASS` / `SSH_ASKPASS_REQUIRE` を除去し `GIT_TERMINAL_PROMPT=0` のみで実行する（失敗時はサイレントスキップ）。
 - **状態ガード・有効化条件**:
   - 特殊状態中は右クリック操作を一括ロックし、ヘッダーに `[Open Changes]` を表示する（通常時は `Status: Normal` 省略）。
   - ダブルクリックによる `Switch` は行わない。
   - `Merge into '<current_branch>'`: 24 文字超は中央省略。Detached HEAD または自身選択時は非活性。
-  - Remote Branch 追跡済み判定: いずれかのローカルの `upstream` と一致 OR 同名ローカルが存在する場合は `Switch (Create local track)` / `Create local branch` を非活性。
+  - Remote Branch 追跡済み判定: いずれかのローカルの `upstream` と一致 OR 同名ローカルが存在する場合は `Switch (Create local track)` / `Create local branch` を非活性とする。
   - Local `Rename`: `main` / `master` 以外かつ未追跡または `[remote deleted]`（Git 上の `[gone]`）のみ有効。
   - Local `Fast-forward pull`: 非カレント・追跡有効・`ahead == 0 && behind > 0` のみ有効。
 - **軽量アクション / ディスパッチ**:
-  - `Create new branch...`: `behind > 0` 時は警告バッジ＋リモート最新起点（既定 ON）を提示し、リモート起点または Remote Branch 起点時は必ず `--no-track` を付与。
-  - `Create local branch`: `git branch <branch> <remote>/<branch>` / `Fast-forward pull`: `git fetch <remote> <branch>:<branch>` / `Rename`: `git branch -m <old> <new>` / `Delete Tag`: `git tag -d <tag>`（リモート削除オプション ON 時は `git push <remote> --delete <tag>` 成功後のみ `git tag -d` を実行）。
+  - `Create new branch...`: `behind > 0` 時は警告バッジ＋リモート最新起点（既定 ON）を提示し、リモート起点または Remote Branch 起点時は必ず `--no-track` を付与する。
+  - `Create local branch`: `git branch <branch> <remote>/<branch>`
+  - `Fast-forward pull`: `git fetch <remote> <branch>:<branch>`
+  - `Rename`: `git branch -m <old> <new>`
+  - `Delete Tag`: `git tag -d <tag>`（リモート削除オプション ON 時は `git push <remote> --delete <tag>` 成功後のみ `git tag -d` を実行）
   - `Delete Local Branch`: 確認後に `git branch -d` を実行し、`not fully merged` 失敗時のみ 2 段階目で `-D` 強制削除を確認する。
-  - 重い操作（`Switch`, `Pull...`, `Push...`, `Merge`, `Push to remote`, `Fetch`, `Delete Remote Branch`）はコンソール画面へ、`Log`（Local / Remote Branch）は `--target <branch>` 指定で Logs 画面へディスパッチする。
+  - 重い操作（`Switch`, `Pull...`, `Push...`, `Merge`, `Push to remote`, `Fetch`, `Delete Remote Branch`）はコンソール画面へディスパッチする。
+  - `Log`（Local / Remote Branch）は `--target <branch>` 指定で Logs 画面へディスパッチする。
 
 ---
 
 ### 3.5. Settings 画面 / About 画面 / 共通サブダイアログ
 
 - **Settings 画面 (`AppSettings` / `DiffMergeToolKind`)**:
-  - `language: Lang` と `tool_kind: DiffMergeToolKind { BuiltIn, VsCode, WinMerge }` を `%APPDATA%\CrustGit\settings.json` へ永続化（既定 `BuiltIn`、旧 `"Custom"` 等も `BuiltIn` へフォールバック）。
+  - `language: Lang` と `tool_kind: DiffMergeToolKind { BuiltIn, VsCode, WinMerge }` を `%APPDATA%\CrustGit\settings.json` へ永続化する（既定 `BuiltIn`、旧 `"Custom"` 等も `BuiltIn` へフォールバック）。
   - 未検出ツールのラジオボタン（`iced::widget::radio`）は非活性化する。
 
 | ツール | 自動検出パス・レジストリ探索順 | Diff 起動引数 | Merge 起動引数 |
@@ -356,10 +537,20 @@ enum ViewState<T> {
 | **WinMerge** (`WinMergeU.exe`) | 1. レジストリ `HKLM`/`HKCU` の `App Paths\WinMergeU.exe` `(Default)`<br>2. `%ProgramFiles%\WinMerge\WinMergeU.exe`<br>3. `%ProgramFiles(x86)%\WinMerge\WinMergeU.exe`<br>4. `%LOCALAPPDATA%\Programs\WinMerge\WinMergeU.exe` | `WinMergeU.exe /e /u /wl /dl "Left" /dr "Right" "$LOCAL" "$REMOTE"` | `WinMergeU.exe /e /u /wl /wm /dl "Ours" /dm "Base" /dr "Theirs" "$LOCAL" "$BASE" "$REMOTE" /o "$MERGED"` |
 
 - **一時ファイルの生成・寿命管理・クリーンアップ (`temp_files.rs`)**:
-  - **外部 Diff / Merge 用一時ファイル**: コミット間・Staged・Stash の Diff 時は `%TEMP%\crustgit\diff_tmp\`、3-way 外部 Merge 時は `%TEMP%\crustgit\merge_tmp\` へ一時ファイルを書き出して渡す（初回・新規・削除時は 0 バイト空ファイル、ファイル名は制御文字・パス区切りを無害化し、作業ツリー結合時は `..` や絶対パスを拒否）。WinMerge タブ結合等の即終了対策として終了待ち削除は行わず、次回起動時に 24 時間以上経過したファイルをベストエフォートで削除する。
-  - **Reword / Sparse Checkout 用一時ファイル**: `Edit Message` 実行時は `%TEMP%\crustgit\edit_msg_<pid>_<seq>.txt`（完了・エラー時に即削除、強制終了時のみ残存し得る）、`Sparse Checkout` 実行時は `%TEMP%\crustgit_sparse_paths_<pid>.txt`（完了時に即削除）を使用する。
-  - **手動削除導線**: これらの一時ファイル（および旧バージョンの `crustgit_export` 残留ファイル）は `%TEMP%` 配下に平文で残存し得るため、機密ファイル等を扱った後に即座に削除できるよう **`Settings` 画面に `[一時ファイルを削除]` (`Clear Temp Files`) ボタン** を配置する（運用ログ `%TEMP%\crustgit\crustgit.log` は保護し削除対象外とする）。
-- **About 画面**: アプリ名・バージョン・ライセンス、`git --version` 結果、使用中ログフォルダを開く `[Open Log Folder]` を配置する。
+  - **外部 Diff / Merge 用一時ファイル**:
+    - コミット間・Staged・Stash の Diff 時は `%TEMP%\crustgit\diff_tmp\`、3-way 外部 Merge 時は `%TEMP%\crustgit\merge_tmp\` へ一時ファイルを書き出して渡す。
+    - 初回・新規・削除時は 0 バイト空ファイルとする。
+    - ファイル名は制御文字・パス区切りを無害化し、作業ツリー結合時は `..` や絶対パスを拒否する。
+    - WinMerge タブ結合等の即終了対策として終了待ち削除は行わず、次回起動時に 24 時間以上経過したファイルをベストエフォートで削除する。
+  - **Reword / Sparse Checkout 用一時ファイル**:
+    - `Edit Message` 実行時: `%TEMP%\crustgit\edit_msg_<pid>_<seq>.txt`（完了・エラー時に即削除、強制終了時のみ残存し得る）。
+    - `Sparse Checkout` 実行時: `%TEMP%\crustgit_sparse_paths_<pid>.txt`（完了時に即削除）。
+  - **手動削除導線**:
+    - 一時ファイル（および旧バージョンの `crustgit_export` 残留ファイル）は `%TEMP%` 配下に平文で残存し得る。
+    - 機密ファイル等を扱った後に即座に削除できるよう、**`Settings` 画面に `[一時ファイルを削除]` (`Clear Temp Files`) ボタン** を配置する。
+    - 運用ログ `%TEMP%\crustgit\crustgit.log` は保護し削除対象外とする。
+- **About 画面**:
+  - アプリ名・バージョン・ライセンス、`git --version` 結果、使用中ログフォルダを開く `[Open Log Folder]` を配置する。
 - **共通サブダイアログ**:
   - 対象: `Create Tag`, `Create New Branch`, `Create Stash`, `Stash Manager`, `Rename`, `Delete` 確認（`-D` 再確認・Submodule Revert 確認含む）, `Delete Tag` 複数選択, `Cherry-pick` 確認, `Edit Message`, エラー表示（`stderr`＋コピー）。
   - 画面内オーバーレイモーダル（`stack!`）として実装する（`Stash Manager` のみ別プロセス独立ウィンドウ `crustgit.exe stash-manager` として起動）。
@@ -389,63 +580,87 @@ pub struct FileFormat {
 | 4 | バイナリ判定 | 先頭 8KB に `0x00` を含む | バイナリ（内蔵 Diff / Merge 起動スキップ） |
 | 5 | Shift-JIS (CP932) 判定 | `SHIFT_JIS.decode_without_bom_handling` が `had_errors == false`（エラー時は `is_lossy = true`） | `SHIFT_JIS` |
 
-- **書き戻し処理**: 元の `line_ending`（`Mixed` 時は多数派、同数時は `LF`）および `trailing_newline` で結合後、`UTF_16LE`/`UTF_16BE` は BOM 付与＋`encode_utf16()`、その他は `self.encoding.encode(&text)` で変換する（`had_unmappable == true` 時は中断してエラー表示）。
+- **書き戻し処理**:
+  - 元の `line_ending`（`Mixed` 時は多数派、同数時は `LF`）および `trailing_newline` で結合する。
+  - `UTF_16LE` / `UTF_16BE` は BOM 付与＋`encode_utf16()`、その他は `self.encoding.encode(&text)` で変換する。
+  - `had_unmappable == true` 時は中断してエラー表示する。
 
 #### 簡易 Diff ビュー (`--internal-diff` / 別プロセス独立ウィンドウ / Unified 1 ペイン型)
-- **データ取得**: `left_rev` / `right_rev` / `old_path` を受け取り `git cat-file -p`（または Working Tree 読込）で比較する。空ツリーハッシュ `4b825dc642cb6eb9a060e54bf8d69288fbee4904` や新規・削除側は空バイト列扱い。
+- **データ取得**:
+  - `left_rev` / `right_rev` / `old_path` を受け取り、`git cat-file -p`（または Working Tree 読込）で比較する。
+  - 空ツリーハッシュ `4b825dc642cb6eb9a060e54bf8d69288fbee4904` や新規・削除側は空バイト列扱いとする。
 - **左右独立判定・誤警告防止・`.gitattributes` 正規化**:
   - Left と Right を独立して `FileFormat` 判定する。
   - 片側が `EMPTY_TREE_HASH` または 0 バイトの場合は比較対象外（`-` 表示）とし誤警告を抑止する。
   - `git check-attr working-tree-encoding -- <path>` が設定されている場合、Git 内部リビジョン側の判定エンコードを指定エンコードへ正規化する。
-- **ガードと非同期計算**: バイナリはスキップ。5MB 超または 1 行 10,000 文字超はスキップして外部ツール誘導。条件内は `Task::perform` でバックグラウンドスレッドにて `similar` による行ベース差分（`Vec<DiffRow>`）を計算する。
-- **描画**: 1 ペイン統合表示（Unified Diff：`[旧行番号 | 新行番号 | +/- | コード本文]`、行番号がない側は `-` 表示、折り返しなし `Wrapping::None`）とし、単一の仮想 `scrollable`（`Direction::Both`、水平軸の `Length::Fill` 伝播を回避し `Length::Shrink` で構成）で縦横スクロール描画する。高コントラスト配色。ヘッダー1行目に `[icon] Diff | <path>` と変更ハンクジャンプ（`Changes: M / N`, `[▲ Prev]`, `[Next ▼]`、`scrollable::scroll_to` で移動）、2行目に `Left` / `Right` 各々の `[リビジョンラベル | エンコード | 改行コード]` セル形式（差異あり＝アンバー帯 `rgb(150, 75, 0)`、Mixed 検知＝クリムゾン帯 `rgb(150, 40, 40)`）を配置する。
+- **ガードと非同期計算**:
+  - バイナリはスキップする。
+  - 5MB 超または 1 行 10,000 文字超はスキップして外部ツールへ誘導する。
+  - 条件内は `Task::perform` でバックグラウンドスレッドにて `similar` による行ベース差分（`Vec<DiffRow>`）を計算する。
+- **描画**:
+  - 1 ペイン統合表示（Unified Diff：`[旧行番号 | 新行番号 | +/- | コード本文]`、行番号がない側は `-` 表示、折り返しなし `Wrapping::None`）とし、高コントラスト配色で描画する。
+  - 単一の仮想 `scrollable`（`Direction::Both`、水平軸の `Length::Fill` 伝播を回避し `Length::Shrink` で構成）で縦横スクロール描画する。
+  - ヘッダー 1 行目: `[icon] Diff | <path>` と変更ハンクジャンプ（`Changes: M / N`, `[▲ Prev]`, `[Next ▼]`、`scrollable::scroll_to` で移動）。
+  - ヘッダー 2 行目: `Left` / `Right` 各々の `[リビジョンラベル | エンコード | 改行コード]` セル形式（差異あり＝アンバー帯 `rgb(150, 75, 0)`、Mixed 検知＝クリムゾン帯 `rgb(150, 40, 40)`）。
 
 #### 簡易 Merge ビュー (`--internal-merge` / 別プロセス独立ウィンドウ / 1 ペイン・インライン型)
-- **ガード**: 5MB 超はパースをスキップし外部ツール誘導。閉じマーカー `>>>>>>>` 欠落の破損コンフリクト検知時はクリムゾン警告＋保存無効化。
+- **ガード**:
+  - 5MB 超はパースをスキップし外部ツールへ誘導する。
+  - 閉じマーカー `>>>>>>>` 欠落の破損コンフリクト検知時はクリムゾン警告＋保存無効化する。
 - **バイト列ベース分割＋セクション別独立デコード**:
-  - ファイル全体を一括デコードせず、生バイト列ベースでコンフリクトマーカー（標準 `<<<<<<<`/`=======`/`>>>>>>>`、`diff3`/`zdiff3` の `|||||||`、および Theirs 末尾改行欠落による行途中連結 `>>>>>>>`）を分割する。
+  - ファイル全体を一括デコードせず、生バイト列ベースでコンフリクトマーカーを分割する（標準 `<<<<<<<`/`=======`/`>>>>>>>`、`diff3`/`zdiff3` の `|||||||`、および Theirs 末尾改行欠落による行途中連結 `>>>>>>>`）。
   - `Normal` / `Ours` / `Base` / `Theirs` の各セクションごとに独立してエンコード判定・デコードを行い、ブランチ間の Shift_JIS / UTF-8 混在による文字化けを防ぐ。
   - `Vec<MergeChunk>` を構築し、コード行は折り返しなし（`Wrapping::None`）、コンテナ幅は `Length::Shrink`（水平 `Fill` 伝播回避）として双方向 `scrollable`（`Direction::Both`）で描画する。
 - **zdiff3 再読込・ナビゲーション**:
-  - `base` なし時のみ `[Reload with Base (zdiff3)]`（`git checkout --conflict=zdiff3 -- <file>`）を表示（解決・編集済みブロックがある場合は破棄確認ダイアログを挟む）。
+  - `base` なし時のみ `[Reload with Base (zdiff3)]`（`git checkout --conflict=zdiff3 -- <file>`）を表示する（解決・編集済みブロックがある場合は破棄確認ダイアログを挟む）。
   - ヘッダーに `Unresolved: <未解決数> / <全競合数>` と `[▲ Prev]` / `[Next ▼]`（`scrollable::scroll_to` で対象ブロックへジャンプ）を配置する。
 - **保存・ステージング**:
   - 書き戻し基準 `FileFormat` は `Normal`（なければ `Ours` 等）から決定する。
-  - 未解決 0 件 かつ 全セクション `is_lossy == false` かつ パース破損なしの場合のみ `[Save & Stage]` を有効化し、元のエンコード・BOM・改行コードを維持して保存＋`git add -- <file>` 後に閉じる（いずれかのセクションが `is_lossy == true` なら警告バナー表示＋保存無効化）。
+  - 未解決 0 件 かつ 全セクション `is_lossy == false` かつ パース破損なしの場合のみ `[Save & Stage]` を有効化する。
+  - 元のエンコード・BOM・改行コードを維持して保存＋`git add -- <file>` 後に閉じる（いずれかのセクションが `is_lossy == true` なら警告バナー表示＋保存無効化）。
 
 #### Submodule Diff 専用画面 (`--internal-submodule-diff` / 別プロセス独立ウィンドウ)
-- **起動**: Settings の Diff ツール設定に関わらず、Submodule（`160000`）の Diff 起動時に常に起動する。
+- **起動**:
+  - Settings の Diff ツール設定に関わらず、Submodule（`160000`）の Diff 起動時に常に起動する。
 - **データ取得と表示**:
   - `Task::perform` で左右参照コミット（`git ls-tree` / `git ls-files -s` / `git -C <submod> rev-parse HEAD`）およびコミットメタ情報（`git -C <submod> log -1 --date=format:%Y/%m/%d %H:%M:%S --format=%an%x00%ad%x00%s <hash>`）を取得する。
   - ポインタ変更あり時は `From`（赤帯）と `To`（緑帯）でフルハッシュ・日時・更新ユーザー・1 行目の 3 行構成を表示し、変更なし時は `(No pointer change)` を添えて表示する。
-  - `right_rev == WORKING_TREE` の場合のみ `git -C <submod> status --porcelain` で件数集計し状態バッジ（Codicons 警告アイコン付き、例: `Modified: 2 / Untracked: 1`）を表示（未初期化・不存在時は案内表示）。
-- **フッター**: `[Submodule Changes]` / `[Submodule Logs]`（各々別プロセス起動、未初期化時は非活性）＋ `[Close]`。
+  - `right_rev == WORKING_TREE` の場合のみ `git -C <submod> status --porcelain` で件数集計し、状態バッジ（Codicons 警告アイコン付き、例: `Modified: 2 / Untracked: 1`）を表示する（未初期化・不存在時は案内表示）。
+- **フッター**:
+  - `[Submodule Changes]` / `[Submodule Logs]`（各々別プロセス起動、未初期化時は非活性）＋ `[Close]`。
 
 ### 3.7. Sparse Checkout 画面
 
 - **状態判定・CLI 共存ロジック**:
-  - `Task::perform` で `git config --bool core.sparseCheckout`、`git config --bool core.sparseCheckoutCone`、および `git sparse-checkout list` を実行し、現在の有効状態・モード（Cone / Non-cone）・登録パスを取得する。
+  - `Task::perform` で `git config --bool core.sparseCheckout`、`git config --bool core.sparseCheckoutCone`、`git sparse-checkout list` を実行し、現在の有効状態・モード（Cone / Non-cone）・登録パスを取得する。
   - `git sparse-checkout list` の結果に `*` / `?` / `!` 等の特殊パターンが含まれる場合は `has_custom_patterns = true` とし、UI 上部に警告バナーを表示する。
 - **ツリー構築 (`git ls-tree`)**:
   - `git ls-tree -r -t -z --name-only HEAD` を実行してリポジトリ全体のフォルダ・ファイルツリーをメモリ上に構築する（`--filter=blob:none` 環境でも Tree オブジェクトはローカルに存在するため通信は発生しない）。
   - フォルダノードは開閉状態（`expanded`）およびチェック状態（`checked`）を保持する。
 - **適用・無効化ディスパッチ**:
-  - `[Apply]` 押下時は `git sparse-checkout set [--cone|--no-cone] -- <paths...>` を、`[Disable]` 押下時は `git sparse-checkout disable` をコンソール付き実行画面（`--exec`）へ別プロセスディスパッチし、完了後に自動 Refresh する。
+  - `[Apply]` 押下時: `git sparse-checkout set [--cone|--no-cone] -- <paths...>` をコンソール付き実行画面（`--exec`）へ別プロセスディスパッチする。
+  - `[Disable]` 押下時: `git sparse-checkout disable` を同画面へ別プロセスディスパッチする。
+  - いずれも完了後に自動 Refresh する。
 
 ---
 
 ## 4. エラーハンドリングとログ
 
-- **出力先**: EXE 同階層の `crustgit.log`。`C:\Program Files\CrustGit` 配下など一般ユーザー権限で EXE 同階層へ書き込めないディレクトリに配置した場合は、自動的に `%TEMP%\crustgit\crustgit.log` へフォールバックし、実ディレクトリを About の `[Open Log Folder]` から参照できるようにする（2.1 項の管理者専用ディレクトリ配置推奨と整合）。
-- **排他制御**: 複数プロセス同時書き込み防止のためファイルロックを使用（ロック取得失敗時はエラー無視で続行）。
-- **ローテーション**: 起動時に 4MB 超過していれば `crustgit.log.old` へリネーム（旧ファイルは破棄）して新規作成する。
+- **出力先**:
+  - 基本は EXE 同階層の `crustgit.log` に出力する。
+  - `C:\Program Files\CrustGit` 配下など一般ユーザー権限で EXE 同階層へ書き込めないディレクトリに配置した場合は、自動的に `%TEMP%\crustgit\crustgit.log` へフォールバックする（2.1 項の管理者専用ディレクトリ配置推奨と整合）。
+  - 実際に出力しているディレクトリは About の `[Open Log Folder]` から参照できる。
+- **排他制御**:
+  - 複数プロセス同時書き込み防止のためファイルロックを使用する（ロック取得失敗時はエラー無視で続行）。
+- **ローテーション**:
+  - 起動時に 4MB 超過していれば `crustgit.log.old` へリネーム（旧ファイルは破棄）して新規作成する。
 - **記録内容**:
   - プロセス ID（PID）
   - DLL から受け取った起動引数
-  - 実行した Git コマンド完全文字列（URL 内の認証情報 `scheme://user:pass@host` / `scheme://token@host` は `scheme://***@host` にマスキングして記録）
+  - 実行した Git コマンド完全文字列（URL 内の認証情報 `scheme://user:pass@host` / `scheme://token@host` は `scheme://***@host` にマスキング）
   - 終了コード（Exit Code）および標準エラー出力（`stderr`）
   - パニック時のスタックトレース（panic hook 設定）
 - **機密情報のマスキング**:
   - `logger::mask_url_credentials` により、`scheme://user:pass@host` や `scheme://token@host` 形式の URL userinfo 部を `scheme://***@host` に置換する。
-  - `crustgit.log` へのログ出力、コンソール画面の表示・`[Copy Log]`・`command_preview`、およびエラーダイアログ出力時にマスキングを適用する（実際に `std::process::Command` へ渡す引数自体はマスキングしない）。
+  - 適用箇所: `crustgit.log` へのログ出力、コンソール画面の表示・`[Copy Log]`・`command_preview`、およびエラーダイアログ出力時（実際に `std::process::Command` へ渡す引数自体はマスキングしない）。
   - `scheme://` を伴わない SSH 形式（`git@github.com:...`）やパス・クエリ内の `@` は誤検知防止のためマスキング対象外とする。
