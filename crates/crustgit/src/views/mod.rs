@@ -274,11 +274,10 @@ pub fn message_modal<'a, Message: Clone + 'a>(
     });
 
     let mut footer = Row::new().spacing(8).align_y(Alignment::Center);
-    if severity != ModalSeverity::Info {
-        if let Some(cp) = copy {
+    if severity != ModalSeverity::Info
+        && let Some(cp) = copy {
             footer = footer.push(copy_icon_button(cp.tooltip_label, cp.on_press));
         }
-    }
     footer = footer.push(space::horizontal());
     if !actions.is_empty() {
         footer = footer.push(

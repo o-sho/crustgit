@@ -341,8 +341,8 @@ impl SubmodulesView {
             // リスト行のダブルクリック処理：初期化済みサブモジュールであれば Changes 画面を開く
             Message::RowDoubleClicked(idx) => {
                 self.context_menu = None;
-                if let Some(entry) = self.entries.get(idx) {
-                    if entry.status != SubmoduleStatus::Uninitialized {
+                if let Some(entry) = self.entries.get(idx)
+                    && entry.status != SubmoduleStatus::Uninitialized {
                         let sub_dir = self.working_dir.join(&entry.path);
                         return self.dispatch_subapp(
                             vec![
@@ -352,7 +352,6 @@ impl SubmodulesView {
                             false,
                         );
                     }
-                }
             }
             // リストの空白領域クリック：コンテキストメニューと選択状態をすべて解除
             Message::ClearSelection => {
@@ -710,8 +709,8 @@ impl SubmodulesView {
         let mut layers: Vec<Element<'_, Message>> = vec![base.into()];
 
         // 4-a. コンテキストメニューオーバーレイ（右クリック時）
-        if let Some(cm) = &self.context_menu {
-            if let Some(entry) = self.entries.get(cm.entry_index) {
+        if let Some(cm) = &self.context_menu
+            && let Some(entry) = self.entries.get(cm.entry_index) {
                 // 単一選択かつ初期化済みの場合のみ「Open Changes」「Open Logs」を活性化
                 let single_initialized =
                     self.sel.selected.len() == 1 && entry.status != SubmoduleStatus::Uninitialized;
@@ -762,7 +761,6 @@ impl SubmodulesView {
 
                 layers.push(overlay.into());
             }
-        }
 
         // 4-b. エラーダイアログオーバーレイ（読み込み失敗時等）
         if let Some(err_msg) = &self.error_dialog {

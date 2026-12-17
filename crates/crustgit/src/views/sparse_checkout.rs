@@ -800,7 +800,7 @@ pub fn run_sparse_checkout_view(working_dir: PathBuf) {
 
 /// リポジトリの現在の Sparse Checkout 設定と HEAD のファイルツリーを取得し、
 /// UI 表示用のツリー構造を構築する。
-fn load_sparse_state(working_dir: &PathBuf) -> SparseLoadResult {
+fn load_sparse_state(working_dir: &Path) -> SparseLoadResult {
     // 1. Sparse Checkout の有効状態と Cone モード設定を取得
     let enabled = git_command(working_dir, &["config", "--bool", "core.sparseCheckout"])
         .output()
@@ -818,9 +818,9 @@ fn load_sparse_state(working_dir: &PathBuf) -> SparseLoadResult {
     let mut active_paths = HashSet::new();
     let mut has_custom_patterns = false;
 
-    if enabled {
-        if let Ok(out) = git_command(working_dir, &["sparse-checkout", "list"]).output() {
-            if out.status.success() {
+    if enabled
+        && let Ok(out) = git_command(working_dir, &["sparse-checkout", "list"]).output()
+            && out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
                 for line in text.lines() {
                     let trimmed = line.trim();
@@ -840,8 +840,6 @@ fn load_sparse_state(working_dir: &PathBuf) -> SparseLoadResult {
                     }
                 }
             }
-        }
-    }
 
     // 3. HEAD の全エントリ（ディレクトリ・ファイル）を NUL 区切りで取得
     let ls_out = match git_command(working_dir, &["ls-tree", "-r", "-t", "-z", "HEAD"]).output() {

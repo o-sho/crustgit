@@ -169,8 +169,8 @@ impl SubmoduleDiffViewApp {
         let submod_dir = strip_unc_prefix(&self.req.working_dir.join(&self.req.path));
         let mut cmd = std::process::Command::new(exe);
         cmd.arg(action).arg(&submod_dir);
-        if action == "logs" {
-            if let Some(hash) = self
+        if action == "logs"
+            && let Some(hash) = self
                 .data
                 .as_ref()
                 .and_then(|d| d.right_commit.as_ref().map(|c| c.full_hash.as_str()))
@@ -178,7 +178,6 @@ impl SubmoduleDiffViewApp {
             {
                 cmd.arg("--target").arg(hash);
             }
-        }
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());

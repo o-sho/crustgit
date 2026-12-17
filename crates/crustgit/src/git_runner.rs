@@ -273,14 +273,13 @@ pub fn spawn_streaming_git_sequence_with_stdin(
                 }
             };
 
-            if let Some(data) = current_stdin {
-                if let Some(mut child_stdin) = child.stdin.take() {
+            if let Some(data) = current_stdin
+                && let Some(mut child_stdin) = child.stdin.take() {
                     thread::spawn(move || {
                         use std::io::Write;
                         let _ = child_stdin.write_all(data.as_bytes());
                     });
                 }
-            }
 
             let stdout = child.stdout.take();
             let stderr = child.stderr.take();
@@ -291,16 +290,14 @@ pub fn spawn_streaming_git_sequence_with_stdin(
             let tx_err = tx.clone();
             let h_err = stderr.map(|r| thread::spawn(move || pump_stream(r, tx_err)));
 
-            if let Some(h) = h_out {
-                if let Ok(w) = h.join() {
+            if let Some(h) = h_out
+                && let Ok(w) = h.join() {
                     any_warning |= w;
                 }
-            }
-            if let Some(h) = h_err {
-                if let Ok(w) = h.join() {
+            if let Some(h) = h_err
+                && let Ok(w) = h.join() {
                     any_warning |= w;
                 }
-            }
 
             let exit_code = match child.wait() {
                 Ok(status) => status.code().unwrap_or(-1),
@@ -669,9 +666,9 @@ pub fn validate_git_url(raw: &str) -> Result<(), &'static str> {
     if url.contains("://") {
         return Err("Unsupported URL scheme");
     }
-    if let Some((user_host, path)) = url.split_once(':') {
-        if let Some((user, host)) = user_host.split_once('@') {
-            if !user.is_empty()
+    if let Some((user_host, path)) = url.split_once(':')
+        && let Some((user, host)) = user_host.split_once('@')
+            && !user.is_empty()
                 && !user.starts_with('-')
                 && !user.contains('/')
                 && !user.contains('\\')
@@ -683,8 +680,6 @@ pub fn validate_git_url(raw: &str) -> Result<(), &'static str> {
             {
                 return Ok(());
             }
-        }
-    }
 
     Err("Invalid Git URL format or unsupported scheme")
 }

@@ -25,8 +25,8 @@ impl SelectionState {
 
     /// 左クリックイベント（Ctrl / Shift 修飾キー対応）を処理します。
     pub fn handle_left_click(&mut self, idx: usize, ctrl: bool, shift: bool) {
-        if shift {
-            if let Some(anchor) = self.last_clicked {
+        if shift
+            && let Some(anchor) = self.last_clicked {
                 if !ctrl {
                     self.selected.clear();
                 }
@@ -40,7 +40,6 @@ impl SelectionState {
                 }
                 return;
             }
-        }
 
         if ctrl {
             if self.selected.contains(&idx) {

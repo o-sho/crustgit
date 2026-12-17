@@ -154,12 +154,11 @@ impl RenameView {
         }
         self.confirm_overwrite_target = None;
 
-        if let Some(parent) = dest_abs.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
+        if let Some(parent) = dest_abs.parent()
+            && let Err(e) = std::fs::create_dir_all(parent) {
                 self.error_msg = Some(format!("Failed to create parent directory: {e}"));
                 return Task::none();
             }
-        }
 
         let is_tracked = is_path_tracked(&self.working_dir, &self.old_rel_path);
         let res = if is_tracked {

@@ -52,13 +52,12 @@ pub fn log_file_path() -> PathBuf {
 /// 起動時にログサイズを確認し、4MB を超えていれば `.old` にローテーションする。
 pub fn init_logger() {
     let path = log_file_path();
-    if let Ok(meta) = fs::metadata(&path) {
-        if meta.len() > MAX_LOG_SIZE {
+    if let Ok(meta) = fs::metadata(&path)
+        && meta.len() > MAX_LOG_SIZE {
             let old_path = log_dir().join("crustgit.log.old");
             let _ = fs::remove_file(&old_path);
             let _ = fs::rename(&path, &old_path);
         }
-    }
 
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -115,13 +114,12 @@ pub fn mask_url_credentials(input: &str) -> String {
             .unwrap_or(input.len());
 
         let authority = &input[auth_start..auth_end];
-        if let Some(at_rel) = authority.rfind('@') {
-            if at_rel > 0 && at_rel + 1 < authority.len() {
+        if let Some(at_rel) = authority.rfind('@')
+            && at_rel > 0 && at_rel + 1 < authority.len() {
                 out.push_str(&input[last_copied..auth_start]);
                 out.push_str("***");
                 last_copied = auth_start + at_rel;
             }
-        }
 
         cursor = auth_end;
     }

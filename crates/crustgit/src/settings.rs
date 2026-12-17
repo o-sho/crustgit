@@ -67,12 +67,11 @@ impl AppSettings {
     fn save_to_path(&self, path: &Path) -> Result<(), String> {
         static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent)
                     .map_err(|e| format!("Failed to create config dir: {e}"))?;
             }
-        }
         let json =
             serde_json::to_string_pretty(self).map_err(|e| format!("Failed to serialize: {e}"))?;
 
@@ -161,17 +160,14 @@ fn detect_vscode() -> Option<PathBuf> {
         return Some(found);
     }
     if let Some(found) = find_in_path(&["Code.exe", "code"]) {
-        if found.file_name().and_then(|n| n.to_str()) == Some("code.cmd") {
-            if let Some(exe) = found
+        if found.file_name().and_then(|n| n.to_str()) == Some("code.cmd")
+            && let Some(exe) = found
                 .parent()
                 .and_then(|p| p.parent())
                 .map(|d| d.join("Code.exe"))
-            {
-                if exe.is_file() {
+                && exe.is_file() {
                     return Some(exe);
                 }
-            }
-        }
         return Some(found);
     }
     query_app_paths_reg("Code.exe")
@@ -306,8 +302,10 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("settings.json");
 
-        let mut s = AppSettings::default();
-        s.tool_kind = DiffMergeToolKind::VsCode;
+        let mut s = AppSettings {
+            tool_kind: DiffMergeToolKind::VsCode,
+            ..Default::default()
+        };
         s.save_to_path(&path).unwrap();
         assert!(path.is_file());
 

@@ -695,11 +695,9 @@ impl LogsActionController {
             LogsActionMessage::ConfirmDeleteTagSelect => {
                 if let Some(LogsActionModal::DeleteTagSelect { tags, selected_idx }) =
                     self.modal.take()
-                {
-                    if let Some(tag_name) = tags.get(selected_idx).cloned() {
+                    && let Some(tag_name) = tags.get(selected_idx).cloned() {
                         return (self.spawn_delete_tag(working_dir, tag_name), None);
                     }
-                }
                 (Task::none(), None)
             }
             LogsActionMessage::EditMessageAction(action) => {
@@ -1076,11 +1074,10 @@ impl LogsActionController {
             async move {
                 let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed) as usize;
                 let tmp_path = crate::temp_files::edit_msg_temp_path(std::process::id(), seq);
-                if let Some(tmp_dir) = tmp_path.parent() {
-                    if let Err(e) = std::fs::create_dir_all(tmp_dir) {
+                if let Some(tmp_dir) = tmp_path.parent()
+                    && let Err(e) = std::fs::create_dir_all(tmp_dir) {
                         return LogsActionOutcome::Error(e.to_string());
                     }
-                }
                 if let Err(e) = std::fs::write(&tmp_path, new_message.as_bytes()) {
                     return LogsActionOutcome::Error(e.to_string());
                 }

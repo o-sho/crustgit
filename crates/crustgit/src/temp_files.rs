@@ -106,15 +106,12 @@ pub fn cleanup_old_files_in_dir(dir: &Path, max_age: Duration) {
         if !path.is_file() {
             continue;
         }
-        if let Ok(meta) = entry.metadata() {
-            if let Ok(modified) = meta.modified() {
-                if let Ok(elapsed) = now.duration_since(modified) {
-                    if elapsed >= max_age {
+        if let Ok(meta) = entry.metadata()
+            && let Ok(modified) = meta.modified()
+                && let Ok(elapsed) = now.duration_since(modified)
+                    && elapsed >= max_age {
                         let _ = fs::remove_file(&path);
                     }
-                }
-            }
-        }
     }
 }
 
@@ -146,11 +143,10 @@ fn clear_all_temp_files_in(base_temp_dir: &Path) -> Result<usize, String> {
             if !path.is_file() {
                 continue;
             }
-            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if name.starts_with("edit_msg_") && name.ends_with(".txt") && fs::remove_file(&path).is_ok() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                && name.starts_with("edit_msg_") && name.ends_with(".txt") && fs::remove_file(&path).is_ok() {
                     removed_count += 1;
                 }
-            }
         }
     }
 
@@ -161,14 +157,13 @@ fn clear_all_temp_files_in(base_temp_dir: &Path) -> Result<usize, String> {
             if !path.is_file() {
                 continue;
             }
-            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if name.starts_with("crustgit_sparse_paths_")
+            if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                && name.starts_with("crustgit_sparse_paths_")
                     && name.ends_with(".txt")
                     && fs::remove_file(&path).is_ok()
                 {
                     removed_count += 1;
                 }
-            }
         }
     }
 

@@ -105,8 +105,9 @@ pub fn mono_font() -> Font {
 /// `iced::application::font` へ登録するフォント一覧（埋め込み Codicons + OS システムフォント）と、
 /// 実際に読み込んだシステムフォントに対応する `default_font` を返します。
 pub fn load_app_fonts_with_default() -> (Vec<std::borrow::Cow<'static, [u8]>>, Font) {
-    let mut list: Vec<std::borrow::Cow<'static, [u8]>> = Vec::new();
-    list.push(std::borrow::Cow::Borrowed(crustgit_common::CODICON_FONT_BYTES));
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
+    let mut list: Vec<std::borrow::Cow<'static, [u8]>> =
+        vec![std::borrow::Cow::Borrowed(crustgit_common::CODICON_FONT_BYTES)];
 
     #[cfg(target_os = "windows")]
     let default_font = {

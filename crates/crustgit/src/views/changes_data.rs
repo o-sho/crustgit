@@ -260,11 +260,10 @@ fn read_special_commit_message(
         None
     };
     for path in candidates {
-        if let Ok(content) = fs::read_to_string(&path) {
-            if let Some(msg) = clean_merge_msg(&content, branch_for_merge) {
+        if let Ok(content) = fs::read_to_string(&path)
+            && let Some(msg) = clean_merge_msg(&content, branch_for_merge) {
                 return Some(msg);
             }
-        }
     }
     None
 }
@@ -324,14 +323,13 @@ pub fn clean_merge_msg(content: &str, current_branch: Option<&str>) -> Option<St
     }
 
     // 1行目の `into <current_branch>` 補完
-    if let Some(branch) = current_branch {
-        if let Some(first) = out_lines.first_mut() {
+    if let Some(branch) = current_branch
+        && let Some(first) = out_lines.first_mut() {
             let t = first.trim();
             if t.starts_with("Merge ") && !t.contains(" into ") {
                 *first = format!("{t} into {branch}");
             }
         }
-    }
 
     let text = out_lines.join("\n").trim().to_string();
     if text.is_empty() {
@@ -347,14 +345,13 @@ fn resolve_detached_label(working_dir: &Path) -> String {
     tag_cmd
         .args(["describe", "--tags", "--exact-match", "HEAD"])
         .stdin(Stdio::null());
-    if let Ok(out) = tag_cmd.output() {
-        if out.status.success() {
+    if let Ok(out) = tag_cmd.output()
+        && out.status.success() {
             let tag = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if !tag.is_empty() {
                 return tag;
             }
         }
-    }
 
     let mut hash_cmd = new_git_command(working_dir, false);
     hash_cmd
@@ -846,8 +843,8 @@ fn read_submodule_worktree_state(submod_dir: &Path) -> (Option<String>, bool, bo
     let (mut has_modified, mut has_untracked) = (false, false);
     let mut cmd = new_git_command(submod_dir, false);
     cmd.args(["status", "--porcelain"]).stdin(Stdio::null());
-    if let Ok(out) = cmd.output() {
-        if out.status.success() {
+    if let Ok(out) = cmd.output()
+        && out.status.success() {
             for line in String::from_utf8_lossy(&out.stdout).lines() {
                 if line.starts_with("??") {
                     has_untracked = true;
@@ -856,7 +853,6 @@ fn read_submodule_worktree_state(submod_dir: &Path) -> (Option<String>, bool, bo
                 }
             }
         }
-    }
 
     (new_commit, has_modified, has_untracked)
 }

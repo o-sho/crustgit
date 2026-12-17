@@ -638,8 +638,8 @@ impl StashManagerState {
                         if let (Some(stash_entry), Some(file)) = (
                             self.selected_stash_idx.and_then(|i| self.stashes.get(i)),
                             self.files.get(idx),
-                        ) {
-                            if let Some(msg) = launch_stash_file_diff(
+                        )
+                            && let Some(msg) = launch_stash_file_diff(
                                 &self.working_dir,
                                 &stash_entry.selector,
                                 file,
@@ -649,7 +649,6 @@ impl StashManagerState {
                             ) {
                                 return (Task::none(), StashManagerOutcome::ShowError(msg));
                             }
-                        }
                     } else {
                         // シングルクリック時は次回のダブルクリック判定用に時刻を記録
                         self.last_file_click = Some((idx, now));
@@ -863,8 +862,8 @@ impl StashManagerState {
                 if let (Some(stash_entry), Some(file)) = (
                     self.selected_stash_idx.and_then(|i| self.stashes.get(i)),
                     self.files.get(idx),
-                ) {
-                    if let Some(msg) = launch_stash_file_diff(
+                )
+                    && let Some(msg) = launch_stash_file_diff(
                         &self.working_dir,
                         &stash_entry.selector,
                         file,
@@ -874,7 +873,6 @@ impl StashManagerState {
                     ) {
                         return (Task::none(), StashManagerOutcome::ShowError(msg));
                     }
-                }
                 (Task::none(), StashManagerOutcome::Open)
             }
         }
@@ -1730,13 +1728,12 @@ pub fn load_stash_files(
         ls_cmd
             .args(["ls-tree", "-r", "--name-only", "-z", &third_parent])
             .stdin(Stdio::null());
-        if let Ok(ls_out) = ls_cmd.output() {
-            if ls_out.status.success() {
+        if let Ok(ls_out) = ls_cmd.output()
+            && ls_out.status.success() {
                 for token in ls_out.stdout.split(|&b| b == 0).filter(|t| !t.is_empty()) {
                     untracked_set.insert(decode_git_output(token));
                 }
             }
-        }
     }
 
     // 全ツリー走査を避け、diff-tree --raw で変更対象のみから gitlink (160000) を判定する
@@ -1842,11 +1839,10 @@ pub fn parse_stash_list_z(raw: &[u8]) -> Vec<StashDetailEntry> {
 /// Git の `%ci` 日時文字列（`YYYY-MM-DD HH:MM:SS +ZZZZ`）を `yyyy/MM/dd HH:mm:ss` 形式に整形します。
 pub fn format_stash_date(raw: &str) -> String {
     let trimmed = raw.trim();
-    if let Some(dt) = trimmed.get(..19) {
-        if dt.as_bytes().get(4) == Some(&b'-') && dt.as_bytes().get(7) == Some(&b'-') {
+    if let Some(dt) = trimmed.get(..19)
+        && dt.as_bytes().get(4) == Some(&b'-') && dt.as_bytes().get(7) == Some(&b'-') {
             return dt.replacen('-', "/", 2);
         }
-    }
     trimmed.to_string()
 }
 

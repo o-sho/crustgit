@@ -684,11 +684,10 @@ impl ChangesApp {
             Message::RowDoubleClicked { section, path } => {
                 match section {
                     ContextSection::Unmerged => {
-                        if let Some(fc) = self.find_file(section, &path) {
-                            if !is_non_text_merge_conflict(fc) {
+                        if let Some(fc) = self.find_file(section, &path)
+                            && !is_non_text_merge_conflict(fc) {
                                 return self.update(Message::MenuMerge(path));
                             }
-                        }
                     }
                     ContextSection::Staged | ContextSection::Unstaged => {
                         if let Some(fc) = self.find_file(section, &path) {
@@ -880,8 +879,8 @@ impl ChangesApp {
                 self.active_modal = None;
                 if let Some(git_dir) = resolve_git_dir(&self.working_dir) {
                     let lock = git_dir.join("index.lock");
-                    if lock.exists() {
-                        if let Err(e) = fs::remove_file(&lock) {
+                    if lock.exists()
+                        && let Err(e) = fs::remove_file(&lock) {
                             self.active_modal = Some(ActiveModal::Error(
                                 crate::i18n::tr_failed_remove_index_lock(
                                     self.lang(),
@@ -890,7 +889,6 @@ impl ChangesApp {
                             ));
                             return Task::none();
                         }
-                    }
                 }
                 return self.trigger_refresh();
             }
@@ -2247,8 +2245,8 @@ impl ChangesApp {
         match menu.section {
             ContextSection::Unmerged => {
                 let mut has_top_items = false;
-                if let Some(p) = single_path.clone() {
-                    if menu.can_merge {
+                if let Some(p) = single_path.clone()
+                    && menu.can_merge {
                         items = items.push(icon_menu_button(
                             icons::MERGE,
                             "Merge",
@@ -2257,7 +2255,6 @@ impl ChangesApp {
                         item_count += 1;
                         has_top_items = true;
                     }
-                }
                 if !self.busy {
                     items = items.push(icon_menu_button(
                         icons::ARROW_LEFT,
@@ -2990,11 +2987,10 @@ where
         if seen.insert(p.clone()) {
             out.push(p.clone());
         }
-        if let Some(orig) = find_staged(p).and_then(|fc| fc.orig_path.as_ref()) {
-            if seen.insert(orig.clone()) {
+        if let Some(orig) = find_staged(p).and_then(|fc| fc.orig_path.as_ref())
+            && seen.insert(orig.clone()) {
                 out.push(orig.clone());
             }
-        }
     }
     out
 }
@@ -3012,8 +3008,8 @@ fn build_unstage_cmd(is_unborn: bool, paths: Vec<String>) -> Vec<String> {
 
 /// Rebase 継続時に編集済みコミットメッセージを書き戻し、`-c commit.cleanup=whitespace` 付きで `rebase --continue` を実行します。
 fn continue_rebase_with_message(working_dir: &Path, message: &str) -> Result<(), String> {
-    if !message.is_empty() {
-        if let Some(git_dir) = resolve_git_dir(working_dir) {
+    if !message.is_empty()
+        && let Some(git_dir) = resolve_git_dir(working_dir) {
             let msg_path = git_dir.join("rebase-merge").join("message");
             let apply_msg_path = git_dir.join("rebase-apply").join("final-commit");
             let target_msg_path = if msg_path.exists() {
@@ -3028,7 +3024,6 @@ fn continue_rebase_with_message(working_dir: &Path, message: &str) -> Result<(),
                     .map_err(|e| format!("Failed to update rebase message: {e}"))?;
             }
         }
-    }
     run_git_sequence(
         working_dir,
         &[vec![
@@ -3567,7 +3562,7 @@ mod tests {
 
     #[test]
     fn test_expand_unstage_paths_includes_orig_path_and_dedups() {
-        let staged = vec![
+        let staged = [
             FileChange {
                 path: "src/new_name.rs".to_string(),
                 orig_path: Some("src/old_name.rs".to_string()),

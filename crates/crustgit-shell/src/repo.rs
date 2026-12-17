@@ -192,20 +192,18 @@ fn resolve_head_label(git_dir: &Path, common_dir: &Path) -> String {
     if let Some(tag) = find_loose_tag(&git_dir.join("refs").join("tags"), hash) {
         return tag;
     }
-    if common_dir != git_dir {
-        if let Some(tag) = find_loose_tag(&common_dir.join("refs").join("tags"), hash) {
+    if common_dir != git_dir
+        && let Some(tag) = find_loose_tag(&common_dir.join("refs").join("tags"), hash) {
             return tag;
         }
-    }
 
     if let Some(tag) = find_packed_tag(&git_dir.join("packed-refs"), hash) {
         return tag;
     }
-    if common_dir != git_dir {
-        if let Some(tag) = find_packed_tag(&common_dir.join("packed-refs"), hash) {
+    if common_dir != git_dir
+        && let Some(tag) = find_packed_tag(&common_dir.join("packed-refs"), hash) {
             return tag;
         }
-    }
 
     let short_len = 7.min(hash.len());
     hash[..short_len].to_string()
@@ -228,9 +226,9 @@ fn find_loose_tag_recursive(base_dir: &Path, current_dir: &Path, target_hash: &s
             if let Some(found) = find_loose_tag_recursive(base_dir, &path, target_hash) {
                 return Some(found);
             }
-        } else if path.is_file() {
-            if let Ok(content) = fs::read_to_string(&path) {
-                if content.trim() == target_hash {
+        } else if path.is_file()
+            && let Ok(content) = fs::read_to_string(&path)
+                && content.trim() == target_hash {
                     // `base_dir` からの相対パスを `/` 区切りで結合してタグ名とする
                     if let Ok(rel) = path.strip_prefix(base_dir) {
                         let tag_name = rel
@@ -241,8 +239,6 @@ fn find_loose_tag_recursive(base_dir: &Path, current_dir: &Path, target_hash: &s
                         return Some(tag_name);
                     }
                 }
-            }
-        }
     }
     None
 }
@@ -260,38 +256,34 @@ fn find_packed_tag(packed_refs_path: &Path, target_hash: &str) -> Option<String>
         }
         // `^<hash>` 行は直前の注釈付きタグが指す実際のコミットハッシュ
         if let Some(peeled) = trimmed.strip_prefix('^') {
-            if peeled == target_hash {
-                if let Some(tag) = last_tag_name.take() {
+            if peeled == target_hash
+                && let Some(tag) = last_tag_name.take() {
                     return Some(tag);
                 }
-            }
             last_tag_name = None;
             last_tag_hash = None;
             continue;
         }
 
-        if let (Some(tag), Some(hash)) = (last_tag_name.take(), last_tag_hash.take()) {
-            if hash == target_hash {
+        if let (Some(tag), Some(hash)) = (last_tag_name.take(), last_tag_hash.take())
+            && hash == target_hash {
                 return Some(tag);
             }
-        }
 
-        if let Some((hash, ref_name)) = trimmed.split_once(' ') {
-            if let Some(tag_name) = ref_name.strip_prefix("refs/tags/") {
+        if let Some((hash, ref_name)) = trimmed.split_once(' ')
+            && let Some(tag_name) = ref_name.strip_prefix("refs/tags/") {
                 if hash == target_hash {
                     return Some(tag_name.to_string());
                 }
                 last_tag_name = Some(tag_name.to_string());
                 last_tag_hash = Some(hash.to_string());
             }
-        }
     }
 
-    if let (Some(tag), Some(hash)) = (last_tag_name, last_tag_hash) {
-        if hash == target_hash {
+    if let (Some(tag), Some(hash)) = (last_tag_name, last_tag_hash)
+        && hash == target_hash {
             return Some(tag);
         }
-    }
 
     None
 }

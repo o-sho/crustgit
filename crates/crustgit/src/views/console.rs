@@ -732,8 +732,8 @@ impl ConsoleView {
         };
 
         // 強制Pushフラグが付いている場合は事前の確認ダイアログを挟む
-        if !skip_force_confirm {
-            if let ConsoleMode::Push {
+        if !skip_force_confirm
+            && let ConsoleMode::Push {
                 force_with_lease: true,
                 ..
             } = self.mode
@@ -741,7 +741,6 @@ impl ConsoleView {
                 self.confirm_dialog = Some(ConfirmDialog::ForcePush);
                 return;
             }
-        }
 
         // index.lock の存在を検知した場合は削除確認ダイアログを表示
         if let Some(lock_path) = index_lock_path(&self.working_dir) {
@@ -854,15 +853,14 @@ impl ConsoleView {
     pub fn subscription(&self) -> Subscription<Message> {
         let close_sub = iced::window::close_requests().map(Message::WindowCloseRequested);
 
-        if self.phase == ExecPhase::Running {
-            if let Some(rx_arc) = self.stream_rx.clone() {
+        if self.phase == ExecPhase::Running
+            && let Some(rx_arc) = self.stream_rx.clone() {
                 let run_id = self.run_id;
                 let stream_sub =
                     Subscription::run_with(StreamSubData(run_id, rx_arc), build_git_stream)
                         .map(Message::StreamEvent);
                 return Subscription::batch([close_sub, stream_sub]);
             }
-        }
 
         close_sub
     }
@@ -872,22 +870,19 @@ impl ConsoleView {
             Message::ClipboardUrlLoaded(opt) => {
                 if let Some(text) = opt {
                     let trimmed = text.trim();
-                    if is_git_url(trimmed) {
-                        if let ConsoleMode::Clone {
+                    if is_git_url(trimmed)
+                        && let ConsoleMode::Clone {
                             url,
                             dir_name,
                             dir_name_edited,
                             ..
                         } = &mut self.mode
-                        {
-                            if url.is_empty() {
+                            && url.is_empty() {
                                 *url = trimmed.to_string();
                                 if !*dir_name_edited {
                                     *dir_name = extract_repo_name(url).unwrap_or_default();
                                 }
                             }
-                        }
-                    }
                 }
             }
             Message::CloneUrlChanged(v) => {
@@ -1002,11 +997,10 @@ impl ConsoleView {
                 }
             }
             Message::CleanupModeSelected(m) => {
-                if self.phase != ExecPhase::Running {
-                    if let ConsoleMode::Cleanup { mode } = &mut self.mode {
+                if self.phase != ExecPhase::Running
+                    && let ConsoleMode::Cleanup { mode } = &mut self.mode {
                         *mode = m;
                     }
-                }
             }
             Message::SwitchTargetChanged(v) => {
                 if let ConsoleMode::Switch { target } = &mut self.mode {
@@ -1122,8 +1116,8 @@ impl ConsoleView {
                     } else {
                         self.working_dir.join(folder)
                     };
-                    if let Ok(exe) = std::env::current_exe() {
-                        if let Err(e) = std::process::Command::new(exe)
+                    if let Ok(exe) = std::env::current_exe()
+                        && let Err(e) = std::process::Command::new(exe)
                             .arg("sparse-checkout")
                             .arg(&target_dir)
                             .spawn()
@@ -1136,7 +1130,6 @@ impl ConsoleView {
                                 ),
                             );
                         }
-                    }
                 }
             }
             Message::CloseWindow => {
@@ -1626,8 +1619,8 @@ impl ConsoleView {
         }
 
         let mut right = row![].spacing(8).align_y(Alignment::Center);
-        if matches!(self.phase, ExecPhase::Finished { exit_code: 0, .. }) {
-            if let ConsoleMode::Clone {
+        if matches!(self.phase, ExecPhase::Finished { exit_code: 0, .. })
+            && let ConsoleMode::Clone {
                 sparse_checkout: true,
                 ..
             } = &self.mode
@@ -1636,7 +1629,6 @@ impl ConsoleView {
                     button(text("Configure Sparse").size(13)).on_press(Message::ConfigureSparse),
                 );
             }
-        }
         if !self.logs.is_empty() {
             right = right.push(
                 button(text(tr(lang, TextKey::CopyLogButton)).size(13))

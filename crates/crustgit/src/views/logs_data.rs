@@ -256,19 +256,16 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
         if let Ok(up_out) = new_git_command(working_dir, false)
             .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
             .output()
-        {
-            if up_out.status.success() {
+            && up_out.status.success() {
                 let up = String::from_utf8_lossy(&up_out.stdout).trim().to_string();
                 if !up.is_empty() {
                     snap.upstream_branch = Some(up);
                 }
             }
-        }
         if let Ok(ab_out) = new_git_command(working_dir, false)
             .args(["rev-list", "--left-right", "--count", "@{upstream}...HEAD"])
             .output()
-        {
-            if ab_out.status.success() {
+            && ab_out.status.success() {
                 let text = String::from_utf8_lossy(&ab_out.stdout);
                 let mut parts = text.split_whitespace();
                 if let (Some(b), Some(a)) = (parts.next(), parts.next()) {
@@ -276,7 +273,6 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
                     snap.ahead = a.parse::<usize>().unwrap_or(0);
                 }
             }
-        }
     }
 
     // 選択可能なブランチ一覧（ローカル + リモート、シンボリックRef除外）
@@ -288,8 +284,7 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
             "refs/remotes",
         ])
         .output()
-    {
-        if refs_out.status.success() {
+        && refs_out.status.success() {
             let text = String::from_utf8_lossy(&refs_out.stdout);
             for line in text.lines() {
                 let mut cols = line.splitn(2, '\t');
@@ -301,7 +296,6 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
                 }
             }
         }
-    }
     snap
 }
 
@@ -599,18 +593,16 @@ pub fn fetch_commit_logs(
 
     cmd.arg(target);
     // ローカルブランチ表示時は追跡リモートも併せて渡し、Reset 後や未 Pull 時の分岐を可視化する
-    if let Some(upstream) = upstream {
-        if upstream != target {
+    if let Some(upstream) = upstream
+        && upstream != target {
             cmd.arg(upstream);
         }
-    }
 
-    if !show_out_of_scope {
-        if let Some(rel) = rel_anchor_path.map(str::trim).filter(|s| !s.is_empty() && *s != ".") {
+    if !show_out_of_scope
+        && let Some(rel) = rel_anchor_path.map(str::trim).filter(|s| !s.is_empty() && *s != ".") {
             cmd.arg("--");
             cmd.arg(rel);
         }
-    }
 
     let out = cmd.output().map_err(|e| format!("Failed to run git log: {e}"))?;
     if !out.status.success() {
@@ -664,13 +656,11 @@ pub fn fetch_surrounding_commits(
             "--date=format-local:%Y/%m/%d %H:%M:%S",
         ])
         .output()
-    {
-        if out.status.success() {
+        && out.status.success() {
             newer_entries = parse_commit_log_output(&out.stdout);
             // --reverse で古い→新しい順に返るため、一覧表示順（新しい→古い）に反転する
             newer_entries.reverse();
         }
-    }
 
     // 該当コミット＋古い側（最大 51 件）
     let older_out = new_git_command(working_dir, false)

@@ -430,8 +430,7 @@ impl MergeViewApp {
                         resolution,
                         ..
                     } = chunk
-                    {
-                        if *index == target_idx {
+                        && *index == target_idx {
                             match kind {
                                 ConflictResolutionKind::Ours => {
                                     *resolution = Some(ConflictResolution::Ours);
@@ -457,7 +456,6 @@ impl MergeViewApp {
                             }
                             break;
                         }
-                    }
                 }
                 self.rebuild_layout_cache();
                 Task::none()
@@ -470,12 +468,10 @@ impl MergeViewApp {
                         if let MergeChunk::Conflict {
                             index, resolution, ..
                         } = chunk
-                        {
-                            if *index == target_idx {
+                            && *index == target_idx {
                                 *resolution = Some(ConflictResolution::Manual(updated_text));
                                 break;
                             }
-                        }
                     }
                 }
                 Task::none()
@@ -837,11 +833,10 @@ impl MergeViewApp {
                     line_idx,
                     ..
                 } => {
-                    if let Some(MergeChunk::Normal { lines, .. }) = self.chunks.get(chunk_idx) {
-                        if let Some(line_text) = lines.get(line_idx) {
+                    if let Some(MergeChunk::Normal { lines, .. }) = self.chunks.get(chunk_idx)
+                        && let Some(line_text) = lines.get(line_idx) {
                             elements.push(render_normal_line(line_no, line_text));
                         }
-                    }
                 }
                 MergeVisualItem::Conflict { chunk_idx, .. } => {
                     if let Some(MergeChunk::Conflict {

@@ -733,11 +733,10 @@ impl BranchTagView {
                             let default_remote = snap.default_remote.clone();
                             self.snapshot = snap;
                             self.rebuild_filtered_indices();
-                            if has_tags {
-                                if let Some(remote) = default_remote {
+                            if has_tags
+                                && let Some(remote) = default_remote {
                                     return self.trigger_remote_tags(request_id, remote);
                                 }
-                            }
                         }
                         Err(e) => {
                             self.error_dialog = Some(e);
@@ -947,9 +946,9 @@ impl BranchTagView {
             }
             Message::FastForwardPull(name) => {
                 self.context_menu = None;
-                if let Some(item) = self.snapshot.local.iter().find(|b| b.name == name) {
-                    if let Some(up) = &item.upstream {
-                        if let Some((remote, remote_branch)) = up.split_once('/') {
+                if let Some(item) = self.snapshot.local.iter().find(|b| b.name == name)
+                    && let Some(up) = &item.upstream
+                        && let Some((remote, remote_branch)) = up.split_once('/') {
                             if let Err(e) = crate::git_runner::validate_remote_name(remote) {
                                 self.error_dialog = Some(e.to_string());
                                 return Task::none();
@@ -973,8 +972,6 @@ impl BranchTagView {
                                 true,
                             );
                         }
-                    }
-                }
             }
             Message::OpenPullDialog => {
                 self.context_menu = None;
@@ -1222,11 +1219,10 @@ impl BranchTagView {
                             remote_name,
                             delete_remote,
                         } => {
-                            if can_delete_remote && delete_remote {
-                                if let Some(remote) = remote_name {
+                            if can_delete_remote && delete_remote
+                                && let Some(remote) = remote_name {
                                     return self.run_delete_tag_with_remote(remote, name);
                                 }
-                            }
                             return self.run_light_action(
                                 vec![
                                     "tag".to_string(),
@@ -1317,11 +1313,10 @@ impl BranchTagView {
             || self.delete_dialog.is_some()
             || self.error_dialog.is_some();
 
-        if self.context_menu.is_none() && !has_modal {
-            if let Some(tip) = &self.hovered_tooltip {
+        if self.context_menu.is_none() && !has_modal
+            && let Some(tip) = &self.hovered_tooltip {
                 layers.push(self.view_tooltip_overlay(tip));
             }
-        }
 
         if let Some(menu) = &self.context_menu {
             layers.push(self.view_context_menu(menu, locked));
@@ -2585,12 +2580,11 @@ fn fetch_remote_tags(working_dir: &Path, remote: &str) -> Option<HashSet<String>
     let text = String::from_utf8_lossy(&out.stdout);
     let mut set = HashSet::new();
     for line in text.lines() {
-        if let Some((_, r)) = line.split_once('\t') {
-            if let Some(tag) = r.strip_prefix("refs/tags/") {
+        if let Some((_, r)) = line.split_once('\t')
+            && let Some(tag) = r.strip_prefix("refs/tags/") {
                 let tag_name = tag.strip_suffix("^{}").unwrap_or(tag);
                 set.insert(tag_name.to_string());
             }
-        }
     }
     Some(set)
 }
@@ -2872,11 +2866,10 @@ fn resolve_default_local_branch(snap: &BranchTagSnapshot) -> Option<String> {
         return Some((*found).to_string());
     }
 
-    if let Some(init_def) = &snap.init_default_branch {
-        if has_local(init_def) {
+    if let Some(init_def) = &snap.init_default_branch
+        && has_local(init_def) {
             return Some(init_def.clone());
         }
-    }
 
     for candidate in ["main", "master"] {
         if has_local(candidate) {
@@ -2945,11 +2938,10 @@ pub fn parse_track_counts(track: &str) -> (u32, u32) {
             if let Ok(n) = rest.trim().parse::<u32>() {
                 ahead = n;
             }
-        } else if let Some(rest) = p.strip_prefix("behind ") {
-            if let Ok(n) = rest.trim().parse::<u32>() {
+        } else if let Some(rest) = p.strip_prefix("behind ")
+            && let Ok(n) = rest.trim().parse::<u32>() {
                 behind = n;
             }
-        }
     }
     (ahead, behind)
 }

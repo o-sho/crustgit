@@ -1121,8 +1121,8 @@ impl LogsViewApp {
                 }
             }
             Message::DatePickerPrevMonth => {
-                if let Some(d) = &mut self.date_dialog {
-                    if let Some(p) = &mut d.picker {
+                if let Some(d) = &mut self.date_dialog
+                    && let Some(p) = &mut d.picker {
                         if p.month == 1 {
                             p.month = 12;
                             p.year -= 1;
@@ -1130,11 +1130,10 @@ impl LogsViewApp {
                             p.month -= 1;
                         }
                     }
-                }
             }
             Message::DatePickerNextMonth => {
-                if let Some(d) = &mut self.date_dialog {
-                    if let Some(p) = &mut d.picker {
+                if let Some(d) = &mut self.date_dialog
+                    && let Some(p) = &mut d.picker {
                         if p.month == 12 {
                             p.month = 1;
                             p.year += 1;
@@ -1142,7 +1141,6 @@ impl LogsViewApp {
                             p.month += 1;
                         }
                     }
-                }
             }
             Message::DatePickerSelectDay(y, m, day) => {
                 if let Some(d) = &mut self.date_dialog {
@@ -1638,8 +1636,8 @@ impl LogsViewApp {
             }
             Message::ExportFinished(result) => match result {
                 Ok(summary) => {
-                    if summary.exported_count > 0 {
-                        if let Err(e) = open_path_with_os(&summary.dest_dir) {
+                    if summary.exported_count > 0
+                        && let Err(e) = open_path_with_os(&summary.dest_dir) {
                             crate::logger::log_line(
                                 "ERROR",
                                 &format!(
@@ -1648,7 +1646,6 @@ impl LogsViewApp {
                                 ),
                             );
                         }
-                    }
                     if summary.failed_count > 0 {
                         let detail = summary
                             .first_error
@@ -1684,8 +1681,8 @@ impl LogsViewApp {
             },
             Message::OpenContainingFolder => {
                 self.context_menu = None;
-                if let Some(&idx) = self.file_selection.selected.iter().next() {
-                    if let Some(f) = self.commit_files.get(idx) {
+                if let Some(&idx) = self.file_selection.selected.iter().next()
+                    && let Some(f) = self.commit_files.get(idx) {
                         let full_path = self.working_dir.join(&f.path);
                         let folder = full_path.parent().unwrap_or(&self.working_dir);
                         if let Err(e) = open_path_with_os(folder) {
@@ -1698,7 +1695,6 @@ impl LogsViewApp {
                             );
                         }
                     }
-                }
             }
             Message::OpenFileHistory(rel_path) => {
                 self.context_menu = None;
@@ -2563,7 +2559,7 @@ impl LogsViewApp {
                 .on_press_maybe((!self.is_loading_files).then_some(Message::ClearFileFilter)),
         );
         let (range_text, range_color_key) = if let Some(revs) = resolve_log_diff_revisions(
-            &selected_commits,
+            selected_commits,
             self.merge_manual_only,
             self.multi_include_parent,
         ) {

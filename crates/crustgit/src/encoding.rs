@@ -73,8 +73,8 @@ pub fn detect_and_decode(bytes: &[u8]) -> DecodedFile {
         return decode_with(UTF_16BE, &bytes[2..], true);
     }
 
-    if !bytes.contains(&0) {
-        if let Ok(s) = std::str::from_utf8(bytes) {
+    if !bytes.contains(&0)
+        && let Ok(s) = std::str::from_utf8(bytes) {
             let text = s.to_string();
             let (line_ending, dominant_line_ending, has_trailing_newline) =
                 detect_line_ending(&text);
@@ -91,7 +91,6 @@ pub fn detect_and_decode(bytes: &[u8]) -> DecodedFile {
                 },
             };
         }
-    }
 
     if bytes.len() >= 2 && bytes.len().is_multiple_of(2) {
         let (cow, had_errors) = UTF_16LE.decode_without_bom_handling(bytes);

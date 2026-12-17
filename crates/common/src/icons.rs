@@ -117,6 +117,27 @@ pub const CONTENT_COPY: char = '\u{ebcc}';
 pub const EXPORT: char = '\u{ec25}';
 /// Refresh: `refresh`
 pub const REFRESH: char = '\u{eb37}';
+/// Message History: `history`
+pub const HISTORY: char = '\u{ea82}';
+/// Help / Tooltip: `question`
+pub const HELP: char = '\u{eb32}';
+/// 日付範囲選択（Logs 画面）: `calendar`
+pub const CALENDAR_RANGE: char = '\u{eab0}';
+/// カレンダー選択: `calendar`
+pub const CALENDAR: char = '\u{eab0}';
+
+// =========================================================================
+// 6. 矢印・ツリー展開
+// =========================================================================
+
+/// ツリー展開（下）: `chevron-down`
+pub const CARET_DOWN: char = '\u{eab4}';
+/// ツリー折りたたみ（右）: `chevron-right`
+pub const CARET_RIGHT: char = '\u{eab6}';
+/// 上矢印: `chevron-up`
+pub const CHEVRON_UP: char = '\u{eab7}';
+/// 下矢印: `chevron-down`
+pub const CHEVRON_DOWN: char = '\u{eab4}';
 
 #[cfg(test)]
 mod tests {
@@ -269,25 +290,3 @@ mod tests {
         }
     }
 }
-
-/// Message History: `history`
-pub const HISTORY: char = '\u{ea82}';
-/// Help / Tooltip: `question`
-pub const HELP: char = '\u{eb32}';
-/// 日付範囲選択（Logs 画面）: `calendar`
-pub const CALENDAR_RANGE: char = '\u{eab0}';
-/// カレンダー選択: `calendar`
-pub const CALENDAR: char = '\u{eab0}';
-
-// =========================================================================
-// 6. 矢印・ツリー展開
-// =========================================================================
-
-/// ツリー展開（下）: `chevron-down`
-pub const CARET_DOWN: char = '\u{eab4}';
-/// ツリー折りたたみ（右）: `chevron-right`
-pub const CARET_RIGHT: char = '\u{eab6}';
-/// 上矢印: `chevron-up`
-pub const CHEVRON_UP: char = '\u{eab7}';
-/// 下矢印: `chevron-down`
-pub const CHEVRON_DOWN: char = '\u{eab4}';
