@@ -8,8 +8,7 @@ fn main() {
         println!("cargo:rustc-link-arg=/ignore:4099");
         let mut res = winresource::WindowsResource::new();
         res.set_icon_with_id("../common/assets/crustgit.ico", "1");
-        if let Err(e) = res.compile() {
-            println!("cargo:warning=Failed to embed shell extension icon: {e}");
-        }
+        res.compile()
+            .expect("Failed to embed shell extension icon resource");
     }
 }

@@ -30,7 +30,6 @@ CrustGit は以下のコンポーネントで構成されています。
 ### 共通要件
 
 - **Rust ツールチェーン**: `rustup` / `cargo`（Rust Edition 2024 対応バージョン）
-- **Python 3**: `scripts/gen_licenses.py` によるサードパーティライセンス一覧生成に使用
 
 ---
 
@@ -63,7 +62,7 @@ Linux 上から `cargo-xwin` を用いて、以下の作業を一貫して完結
 4. **ツール確認**
    ```bash
    cargo xwin --version
-   which llvm-rc zip python3
+   which llvm-rc zip
    ```
 
 ---
@@ -85,7 +84,7 @@ Windows 実機上でビルド・テストを行う場合の環境構成です。
 
 3. **シェルスクリプト実行環境（Git Bash 等）**
    - `scripts/release.sh` および `scripts/package.sh` は Bash スクリプトです。**Git for Windows** に付属する **Git Bash** から実行してください。
-   - `scripts/package.sh` は `zip` コマンドと `python3` を使用します。
+   - `scripts/package.sh` は `zip` コマンドを使用します。
      - Git Bash に `zip` が含まれていない場合は、以下のいずれかで対応してください。
        - MSYS2 等で `zip` を導入する
        - 生成されたファイルを任意の方法で圧縮する
@@ -121,25 +120,24 @@ Windows 実機上でビルド・テストを行う場合の環境構成です。
 
 ---
 
-### Step 2: ビルド・パッキング
+### Step 2: GitHub Actions による自動ビルド・リリース
 
-`scripts/package.sh` を実行すると、以下が順に実行されます。
+`vX.X.X` 形式のタグ（例: `v0.1.0`）がプッシュされると、`.github/workflows/release.yml` が自動実行されます。
 
-- Windows 向けリリースビルド
-- ライセンス収集
-- Zip 圧縮
+ワークフローでは以下が順に実行されます。
 
-```bash
-./scripts/package.sh
-```
+1. `Cargo.toml` の `version` とタグ形式（`vX.X.X`）・タグ名の一致を検証する
+2. Windows ターゲット向けにテストを実行する（`cargo test --workspace --target x86_64-pc-windows-msvc --locked`）
+3. リリースビルドを実行する（`cargo build --release --workspace --target x86_64-pc-windows-msvc --locked`）
+4. パッケージを組み立て、サードパーティライセンス一覧（`THIRD_PARTY_LICENSES.txt`）を生成する
+5. Zip 圧縮とチェックサム（`SHA256SUMS.txt`）を生成し、中身をログ出力する
+6. 成果物を GitHub Actions Artifact（`CrustGit-package`）へアップロードする
+7. タグプッシュ時は GitHub Release を自動作成し、Zip と `SHA256SUMS.txt` を添付して公開する（`generate_release_notes: true`）
 
-- **出力先の変更**: デフォルトの出力先は `dist/` です。変更したい場合は第 1 引数にディレクトリを指定します。
+> **Release を作成せずパッケージ生成のみ試したい場合**:
+> GitHub リポジトリの **Actions** タブから `Release` ワークフローを手動実行（`workflow_dispatch`）できます。この場合、GitHub Release は作成されず、Artifact のみアップロードされます。
 
-```bash
-./scripts/package.sh /path/to/output
-```
-
-生成される Zip（例: `dist/CrustGit-v0.1.0-win-x64.zip`）の構成は以下の通りです。
+配布される Zip（例: `dist/CrustGit-v0.1.0-win-x64.zip`）の構成は以下の通りです。
 
 ```text
 CrustGit/
@@ -154,32 +152,34 @@ CrustGit/
     └── THIRD_PARTY_LICENSES.txt
 ```
 
+GitHub Release および Artifact には、上記 Zip とあわせて `SHA256SUMS.txt` が添付されます。
+
 ---
 
-### Step 3: 動作確認と GitHub Release への公開
+### Step 3: 動作確認
 
-1. **アイコンリソース埋め込みの確認（Linux 上での簡易チェック）**
-   - `llvm-readobj` がある環境では、`ICON (ID 3)` が埋め込まれているか確認できます。
-   ```bash
-   llvm-readobj --coff-resources target/x86_64-pc-windows-msvc/release/crustgit.exe
-   llvm-readobj --coff-resources target/x86_64-pc-windows-msvc/release/crustgit_shell.dll
-   ```
-
-2. **Windows 実機での動作確認**
-   - 生成した Zip を Windows 環境へ展開し、以下を確認します。
+1. **GitHub Release / Artifact の取得と Windows 実機確認**
+   - 生成された Zip を Windows 環境へ展開し、以下を確認します。
+     - `SHA256SUMS.txt` と Zip のハッシュ値が一致すること
      - `crustgit.exe` の起動
      - About 画面のバージョン表記
      - `install.bat` によるコンテキストメニュー登録とアイコン表示
 
-3. **GitHub Release へのアップロード**
-   - **Web UI から公開する場合**:
-     - GitHub リポジトリの **Releases** ページを開く
-     - プッシュしたタグ（`v0.1.0`）を選択してリリースを作成する
-     - `dist/CrustGit-v0.1.0-win-x64.zip` を添付して公開する
-   - **GitHub CLI（`gh`）を使用する場合**:
-     ```bash
-     gh release create v0.1.0 dist/CrustGit-v0.1.0-win-x64.zip --generate-notes
-     ```
+2. **ローカルでの差し替え用バイナリ作成（必要な場合）**
+   - 手元で `crustgit.exe` / `crustgit_shell.dll` の差し替えモジュールを作成したい場合は、`scripts/package.sh` を使用できます。
+   - **注意**: ローカルの `scripts/package.sh` では `THIRD_PARTY_LICENSES.txt` は生成されません（正式配布パッケージは GitHub Actions で生成したものを使用してください）。
+   ```bash
+   ./scripts/package.sh
+   ```
+   - 出力先を変更したい場合は第 1 引数にディレクトリを指定します。
+   ```bash
+   ./scripts/package.sh /path/to/output
+   ```
+   - Linux 上でアイコンリソース埋め込みを簡易チェックしたい場合:
+   ```bash
+   llvm-readobj --coff-resources target/x86_64-pc-windows-msvc/release/crustgit.exe
+   llvm-readobj --coff-resources target/x86_64-pc-windows-msvc/release/crustgit_shell.dll
+   ```
 
 ---
 

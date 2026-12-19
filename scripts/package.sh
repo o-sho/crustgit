@@ -51,11 +51,10 @@ cp "$DLL_PATH" "$PKG_DIR/"
 cp "$INSTALL_BAT" "$PKG_DIR/"
 cp "$UNINSTALL_BAT" "$PKG_DIR/"
 
-# Copy licenses and generate third-party crate license notices
+# Copy licenses
 cp "$ROOT_DIR/LICENSE-MIT" "$LICENSE_DIR/"
 cp "$ROOT_DIR/LICENSE-APACHE" "$LICENSE_DIR/"
 cp "$ROOT_DIR/crates/common/assets/LICENSE-codicon" "$LICENSE_DIR/"
-python3 "$ROOT_DIR/scripts/gen_licenses.py" "$LICENSE_DIR/THIRD_PARTY_LICENSES.txt"
 
 # 4. Pack into zip
 mkdir -p "$OUT_DIR"

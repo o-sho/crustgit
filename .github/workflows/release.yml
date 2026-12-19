@@ -1,0 +1,160 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify version and tag
+        id: meta
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          $cargoToml = Get-Content -Raw -Encoding utf8 Cargo.toml
+          if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+            throw "Cargo.toml から version を取得できませんでした。"
+          }
+          $version = $Matches[1]
+
+          # タグプッシュ時はタグ形式 (vX.X.X) と Cargo.toml の一致を検証
+          if ($env:GITHUB_REF -like "refs/tags/*") {
+            if ($env:GITHUB_REF_NAME -notmatch '^v\d+\.\d+\.\d+$') {
+              throw "タグ ($($env:GITHUB_REF_NAME)) の形式が不正です。vX.X.X 形式で指定してください。"
+            }
+            $expectedTag = "v$version"
+            if ($env:GITHUB_REF_NAME -ne $expectedTag) {
+              throw "タグ ($($env:GITHUB_REF_NAME)) と Cargo.toml ($expectedTag) が一致しません。"
+            }
+          }
+
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "zip_name=CrustGit-v$version-win-x64.zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Run tests
+        run: cargo test --workspace --target x86_64-pc-windows-msvc --locked
+
+      - name: Build release binaries
+        run: cargo build --release --workspace --target x86_64-pc-windows-msvc --locked
+
+      - name: Assemble package and generate checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          $zipName    = "${{ steps.meta.outputs.zip_name }}"
+          $stageDir   = "dist/CrustGit"
+          $licenseDir = "$stageDir/LICENSE"
+
+          if (Test-Path "dist") { Remove-Item -Recurse -Force "dist" }
+          New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
+
+          # 1. バイナリとセットアップ用バッチを配置
+          Copy-Item "target/x86_64-pc-windows-msvc/release/crustgit.exe" "$stageDir/"
+          Copy-Item "target/x86_64-pc-windows-msvc/release/crustgit_shell.dll" "$stageDir/"
+          Copy-Item "scripts/install.bat" "$stageDir/"
+          Copy-Item "scripts/uninstall.bat" "$stageDir/"
+
+          # 2. 本体・フォントのライセンスを配置
+          Copy-Item "LICENSE-MIT" "$licenseDir/"
+          Copy-Item "LICENSE-APACHE" "$licenseDir/"
+          Copy-Item "crates/common/assets/LICENSE-codicon" "$licenseDir/"
+
+          # 3. cargo metadata からサードパーティライセンス一覧を生成（外部スクリプト不要）
+          $meta = cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc --locked | ConvertFrom-Json
+          $sb = [System.Text.StringBuilder]::new()
+          [void]$sb.AppendLine("Third-Party Licenses for CrustGit")
+          [void]$sb.AppendLine("=================================")
+          [void]$sb.AppendLine()
+
+          $thirdParty = $meta.packages |
+            Where-Object { $null -ne $_.source } |
+            Sort-Object { $_.name.ToLowerInvariant() }, version
+
+          foreach ($pkg in $thirdParty) {
+            [void]$sb.AppendLine("--------------------------------------------------------------------------------")
+            [void]$sb.AppendLine("Crate:      $($pkg.name) $($pkg.version)")
+            [void]$sb.AppendLine("License:    $(if ($pkg.license) { $pkg.license } else { 'See license file' })")
+            if ($pkg.repository) {
+              [void]$sb.AppendLine("Repository: $($pkg.repository)")
+            }
+            [void]$sb.AppendLine()
+
+            $pkgDir = Split-Path -Parent $pkg.manifest_path
+            $licFiles = Get-ChildItem -Path $pkgDir -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -match '^(LICENSE|LICENCE|COPYING|NOTICE)' } |
+              Sort-Object Name
+            foreach ($lf in $licFiles) {
+              [void]$sb.AppendLine("--- $($lf.Name) ---")
+              [void]$sb.AppendLine((Get-Content -Raw -Path $lf.FullName -Encoding utf8))
+            }
+          }
+
+          [System.IO.File]::WriteAllText(
+            "$PWD/$licenseDir/THIRD_PARTY_LICENSES.txt",
+            $sb.ToString(),
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+          # 4. Zip 圧縮と SHA256SUMS.txt 生成
+          Compress-Archive -Path $stageDir -DestinationPath "dist/$zipName" -Force
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead("$PWD/dist/$zipName")
+          try {
+            Write-Host "Archive contents ($zipName):"
+            foreach ($entry in $archive.Entries | Sort-Object FullName) {
+              Write-Host ("  {0,10}  {1}" -f $entry.Length, $entry.FullName)
+            }
+          } finally {
+            $archive.Dispose()
+          }
+
+          $hash = (Get-FileHash "dist/$zipName" -Algorithm SHA256).Hash.ToLower()
+          [System.IO.File]::WriteAllText(
+            "$PWD/dist/SHA256SUMS.txt",
+            "$hash  $zipName`n",
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CrustGit-package
+          path: |
+            dist/${{ steps.meta.outputs.zip_name }}
+            dist/SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/${{ steps.meta.outputs.zip_name }}
+            dist/SHA256SUMS.txt

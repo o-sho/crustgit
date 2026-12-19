@@ -8,8 +8,7 @@ fn main() {
         println!("cargo:rustc-link-arg=/ignore:4099");
         let mut res = winresource::WindowsResource::new();
         res.set_icon("../common/assets/crustgit.ico");
-        if let Err(e) = res.compile() {
-            println!("cargo:warning=Failed to embed Windows icon: {e}");
-        }
+        res.compile()
+            .expect("Failed to embed Windows icon resource");
     }
 }
