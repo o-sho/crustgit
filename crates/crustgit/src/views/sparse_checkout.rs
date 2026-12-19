@@ -792,6 +792,7 @@ pub fn run_sparse_checkout_view(working_dir: PathBuf) {
         iced::Settings {
             fonts: app_fonts,
             default_font,
+            default_text_size: iced::Pixels(13.0),
             ..Default::default()
         }
     })

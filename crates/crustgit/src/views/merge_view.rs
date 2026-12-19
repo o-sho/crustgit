@@ -114,6 +114,7 @@ pub fn run_merge_view(working_dir: PathBuf, rel_path: String) {
         iced::Settings {
             fonts: app_fonts,
             default_font,
+            default_text_size: iced::Pixels(13.0),
             ..Default::default()
         }
     })

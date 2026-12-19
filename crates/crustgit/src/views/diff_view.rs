@@ -570,6 +570,7 @@ pub fn run_diff_view(req: DiffRequest) {
         iced::Settings {
             fonts: app_fonts,
             default_font,
+            default_text_size: iced::Pixels(13.0),
             ..Default::default()
         }
     })

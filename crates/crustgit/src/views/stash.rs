@@ -1524,6 +1524,7 @@ pub fn run_stash_manager_view(working_dir: PathBuf) {
         iced::Settings {
             fonts: app_fonts,
             default_font,
+            default_text_size: iced::Pixels(13.0),
             ..Default::default()
         }
     })

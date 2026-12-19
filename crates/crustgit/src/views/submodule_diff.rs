@@ -465,6 +465,7 @@ pub fn run_submodule_diff_view(req: SubmoduleDiffRequest) {
         iced::Settings {
             fonts: app_fonts,
             default_font,
+            default_text_size: iced::Pixels(13.0),
             ..Default::default()
         }
     })

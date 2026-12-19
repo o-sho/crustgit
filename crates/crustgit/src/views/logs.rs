@@ -2220,7 +2220,7 @@ impl LogsViewApp {
                     .wrapping(text::Wrapping::None),
             )
             .width(Length::Fixed(self.target_dropdown_width))
-            .padding([3, 8])
+            .padding([3, 6])
             .into()
         } else {
             pick_list(
@@ -2230,7 +2230,11 @@ impl LogsViewApp {
             )
             .width(Length::Fixed(self.target_dropdown_width))
             .text_size(13)
-            .padding([3, 8])
+            .text_line_height(1.1)
+            .padding([3, 6])
+            .handle(pick_list::Handle::Arrow {
+                size: Some(Pixels(10.0)),
+            })
             .into()
         };
         let target_control = if is_target_truncated {
@@ -2267,7 +2271,7 @@ impl LogsViewApp {
 
         let search_kind_widget: Element<'_, Message> = if in_special_mode {
             button(text(format!("{} v", self.search_kind)).size(13))
-                .padding([3, 8])
+                .padding([3, 6])
                 .into()
         } else {
             pick_list(
@@ -2276,12 +2280,16 @@ impl LogsViewApp {
                 Message::SearchKindChanged,
             )
             .text_size(13)
-            .padding([3, 8])
+            .text_line_height(1.1)
+            .padding([3, 6])
+            .handle(pick_list::Handle::Arrow {
+                size: Some(Pixels(10.0)),
+            })
             .into()
         };
         let mut search_input = text_input("Search commits...", &self.search_query)
             .size(13)
-            .padding([3, 8])
+            .padding([3, 6])
             .width(Length::Fixed(260.0));
         if !in_special_mode {
             search_input = search_input
@@ -3999,6 +4007,7 @@ pub fn run_logs_view(working_dir: PathBuf, anchor_path: PathBuf, target_ref: Opt
         iced::Settings {
             fonts: app_fonts,
             default_font,
+            default_text_size: iced::Pixels(13.0),
             ..Default::default()
         }
     })

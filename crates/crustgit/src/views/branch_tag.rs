@@ -114,6 +114,7 @@ pub fn run_branch_tag_view(working_dir: PathBuf) {
     .settings(iced::Settings {
         fonts: app_fonts,
         default_font,
+        default_text_size: iced::Pixels(13.0),
         ..Default::default()
     })
     .window(win)

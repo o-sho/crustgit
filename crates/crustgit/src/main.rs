@@ -91,6 +91,7 @@ fn main() {
                 .settings(iced::Settings {
                     fonts: app_fonts,
                     default_font,
+                    default_text_size: iced::Pixels(13.0),
                     ..Default::default()
                 })
                 .window(win)
@@ -116,7 +117,11 @@ fn main() {
             | Action::Merge
             | Action::DeleteRemoteBranch
             | Action::SubmoduleUpdate => {
-                let title = format!("CrustGit - {action:?}");
+                let title = match action {
+                    Action::DeleteRemoteBranch => "CrustGit - Delete Remote Branch".to_string(),
+                    Action::SubmoduleUpdate => "CrustGit - Submodule Update".to_string(),
+                    _ => format!("CrustGit - {action:?}"),
+                };
                 let (app_fonts, default_font) = fonts::load_app_fonts_with_default();
                 let _ = iced::application(
                     move || {
@@ -140,6 +145,7 @@ fn main() {
                 .settings(iced::Settings {
                     fonts: app_fonts,
                     default_font,
+                    default_text_size: iced::Pixels(13.0),
                     ..Default::default()
                 })
                 .window(build_window_settings(
@@ -173,6 +179,7 @@ fn main() {
                     .settings(iced::Settings {
                         fonts: app_fonts,
                         default_font,
+                        default_text_size: iced::Pixels(13.0),
                         ..Default::default()
                     })
                     .window(build_window_settings(
@@ -467,6 +474,7 @@ fn show_error_dialog(title: &str, message: String) {
     .settings(iced::Settings {
         fonts: app_fonts,
         default_font,
+        default_text_size: iced::Pixels(13.0),
         ..Default::default()
     })
     .window(build_window_settings(

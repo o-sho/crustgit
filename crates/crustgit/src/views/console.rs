@@ -1335,7 +1335,7 @@ impl ConsoleView {
                 let mut chk = checkbox(*prune)
                     .label(tr(lang, TextKey::FetchPruneLabel))
                     .size(15)
-                    .text_size(14);
+                    .text_size(13);
                 if !is_running {
                     chk = chk.on_toggle(Message::FetchPruneToggled);
                 }
@@ -1351,14 +1351,14 @@ impl ConsoleView {
                 let mut ff_chk = checkbox(*ff_only)
                     .label(tr(lang, TextKey::FfOnlyLabel))
                     .size(15)
-                    .text_size(14);
+                    .text_size(13);
                 if !is_running {
                     ff_chk = ff_chk.on_toggle(Message::PullFfOnlyToggled);
                 }
                 let mut rb_chk = checkbox(*rebase)
                     .label(tr(lang, TextKey::PullRebaseLabel))
                     .size(15)
-                    .text_size(14);
+                    .text_size(13);
                 if !is_running {
                     rb_chk = rb_chk.on_toggle(Message::PullRebaseToggled);
                 }
@@ -1394,8 +1394,14 @@ impl ConsoleView {
                         icons::INFO,
                         tr(lang, TextKey::PushNoRemoteWarning),
                     ));
-                    let mut rn = text_input("origin", remote_name).width(160);
-                    let mut ru = text_input("https://...", remote_url).width(Length::Fill);
+                    let mut rn = text_input("origin", remote_name)
+                        .size(13)
+                        .padding(5)
+                        .width(160);
+                    let mut ru = text_input("https://...", remote_url)
+                        .size(13)
+                        .padding(5)
+                        .width(Length::Fill);
                     if !is_running {
                         rn = rn.on_input(Message::PushRemoteNameChanged);
                         ru = ru.on_input(Message::PushRemoteUrlChanged);
@@ -1421,14 +1427,14 @@ impl ConsoleView {
                 let mut force_chk = checkbox(*force_with_lease)
                     .label(tr(lang, TextKey::PushForceWithLeaseLabel))
                     .size(15)
-                    .text_size(14);
+                    .text_size(13);
                 if !is_running {
                     force_chk = force_chk.on_toggle(Message::PushForceWithLeaseToggled);
                 }
                 let mut tags_chk = checkbox(*include_tags)
                     .label(tr(lang, TextKey::PushTagsLabel))
                     .size(15)
-                    .text_size(14);
+                    .text_size(13);
                 if !is_running {
                     tags_chk = tags_chk.on_toggle(Message::PushIncludeTagsToggled);
                 }
@@ -1437,7 +1443,7 @@ impl ConsoleView {
                     let mut up_chk = checkbox(*set_upstream)
                         .label(tr(lang, TextKey::PushSetUpstreamLabel))
                         .size(15)
-                        .text_size(14);
+                        .text_size(13);
                     if !is_running && !*needs_remote_setup {
                         up_chk = up_chk.on_toggle(Message::PushSetUpstreamToggled);
                     }
@@ -1464,7 +1470,7 @@ impl ConsoleView {
                     Message::CleanupModeSelected,
                 )
                 .size(15)
-                .text_size(14);
+                .text_size(13);
                 let r2 = radio(
                     tr(lang, TextKey::CleanupAllUntracked),
                     CleanupMode::AllUntracked,
@@ -1472,7 +1478,7 @@ impl ConsoleView {
                     Message::CleanupModeSelected,
                 )
                 .size(15)
-                .text_size(14);
+                .text_size(13);
                 let r3 = radio(
                     tr(lang, TextKey::CleanupHardReset),
                     CleanupMode::AllAndReset,
@@ -1480,11 +1486,14 @@ impl ConsoleView {
                     Message::CleanupModeSelected,
                 )
                 .size(15)
-                .text_size(14);
+                .text_size(13);
                 col = col.push(column![r1, r2, r3].spacing(4));
             }
             ConsoleMode::Switch { target } => {
-                let mut ti = text_input("", target).width(Length::Fill);
+                let mut ti = text_input("", target)
+                    .size(13)
+                    .padding(5)
+                    .width(Length::Fill);
                 if !is_running {
                     ti = ti.on_input(Message::SwitchTargetChanged);
                 }
@@ -1533,8 +1542,14 @@ impl ConsoleView {
                 col = col.push(column![ff_chk, nc_chk, sq_chk].spacing(6));
             }
             ConsoleMode::DeleteRemoteBranch { remote, branch } => {
-                let mut ri = text_input("origin", remote).width(140);
-                let mut bi = text_input("", branch).width(Length::Fill);
+                let mut ri = text_input("origin", remote)
+                    .size(13)
+                    .padding(5)
+                    .width(140);
+                let mut bi = text_input("", branch)
+                    .size(13)
+                    .padding(5)
+                    .width(Length::Fill);
                 if !is_running {
                     ri = ri.on_input(Message::DeleteRemoteChanged);
                     bi = bi.on_input(Message::DeleteBranchChanged);
@@ -1569,14 +1584,14 @@ impl ConsoleView {
             let spans_data = parse_ansi_line(line);
             let mut spans = Vec::with_capacity(spans_data.len().max(1));
             if spans_data.is_empty() {
-                spans.push(span::<(), iced::Font>(" ").size(14));
+                spans.push(span::<(), iced::Font>(" ").size(13));
             } else {
                 for s in spans_data {
                     let color = s
                         .color
                         .or(fallback)
                         .unwrap_or_else(|| crate::theme::color(crate::theme::ResolvedTheme::Dark, crate::theme::ColorKey::ConsoleDefaultText));
-                    let sp = span::<(), iced::Font>(s.text).color(color).size(14);
+                    let sp = span::<(), iced::Font>(s.text).color(color).size(13);
                     spans.push(sp);
                 }
             }
@@ -1649,12 +1664,14 @@ impl ConsoleView {
                     PullRejectSuggestion::Rebase => {
                         left = left.push(
                             button(text(tr(lang, TextKey::RunPullRebaseButton)).size(13))
+                                .padding([5, 12])
                                 .on_press(Message::PullAfterReject { rebase: true }),
                         );
                     }
                     PullRejectSuggestion::Merge => {
                         left = left.push(
                             button(text(tr(lang, TextKey::RunPullButton)).size(13))
+                                .padding([5, 12])
                                 .on_press(Message::PullAfterReject { rebase: false }),
                         );
                     }
@@ -1671,22 +1688,26 @@ impl ConsoleView {
             } = &self.mode
             {
                 right = right.push(
-                    button(text("Configure Sparse").size(13)).on_press(Message::ConfigureSparse),
+                    button(text("Configure Sparse").size(13))
+                        .padding([5, 12])
+                        .on_press(Message::ConfigureSparse),
                 );
             }
         if !self.logs.is_empty() {
             right = right.push(
                 button(text(tr(lang, TextKey::CopyLogButton)).size(13))
+                    .padding([5, 12])
                     .on_press(Message::CopyLog),
             );
         }
         if self.phase == ExecPhase::Configuring {
             right = right.push(
                 button(text(tr(lang, TextKey::ExecuteButton)).size(13))
+                    .padding([5, 12])
                     .on_press(Message::ExecutePressed),
             );
         }
-        let mut close_btn = button(text(tr(lang, TextKey::CloseButton)).size(13));
+        let mut close_btn = button(text(tr(lang, TextKey::CloseButton)).size(13)).padding([5, 12]);
         if !is_running {
             close_btn = close_btn.on_press(Message::CloseWindow);
         }
@@ -1729,8 +1750,12 @@ impl ConsoleView {
                     .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextSecondary)),
                 row![
                     iced::widget::space::horizontal(),
-                    button(text(no_label).size(13)).on_press(Message::ConfirmNo),
-                    button(text(yes_label).size(13)).on_press(Message::ConfirmYes),
+                    button(text(yes_label).size(13))
+                        .padding([5, 12])
+                        .on_press(Message::ConfirmYes),
+                    button(text(no_label).size(13))
+                        .padding([5, 12])
+                        .on_press(Message::ConfirmNo),
                 ]
                 .spacing(8)
             ]
@@ -1760,9 +1785,9 @@ fn view_banner<'a>(bg: Color, icon: char, label: &str) -> Element<'a, Message> {
         row![
             text(icon.to_string())
                 .font(ICON_FONT)
-                .size(14)
+                .size(12)
                 .color(fg),
-            text(label.to_string()).size(13).color(fg),
+            text(label.to_string()).size(12).color(fg),
         ]
         .spacing(6)
         .align_y(Alignment::Center),
