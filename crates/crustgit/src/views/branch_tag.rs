@@ -2769,19 +2769,33 @@ fn detect_detached_head(working_dir: &Path, snap: &BranchTagSnapshot) -> Option<
 }
 
 /// 指定リモートの `remote.<remote>.fetch` が single-branch 設定かどうかを判定します。
+/// `remote.<remote>.fetch` が未設定（空・終了コード 1 等）でも、`remote.<remote>.url` が
+/// 非空で存在する場合はタグ指定の `--single-branch` クローン等とみなして `Some(remote)` を返します。
 fn detect_single_branch_remote(working_dir: &Path, remote: Option<&str>) -> Option<String> {
     let remote = remote?;
     if validate_remote_name(remote).is_err() {
         return None;
     }
-    let key = format!("remote.{remote}.fetch");
+    let fetch_key = format!("remote.{remote}.fetch");
     let mut cmd = new_git_command(working_dir, false);
-    cmd.args(["config", "--get-all", &key]);
+    cmd.args(["config", "--get-all", &fetch_key]);
     let out = cmd.output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
     let stdout = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() || stdout.trim().is_empty() {
+        let url_key = format!("remote.{remote}.url");
+        let mut url_cmd = new_git_command(working_dir, false);
+        url_cmd.args(["config", "--get", &url_key]);
+        let url_out = url_cmd.output().ok()?;
+        if !url_out.status.success() {
+            return None;
+        }
+        let url = String::from_utf8_lossy(&url_out.stdout);
+        return if url.trim().is_empty() {
+            None
+        } else {
+            Some(remote.to_string())
+        };
+    }
     if is_single_branch_fetch_spec(&stdout) {
         Some(remote.to_string())
     } else {
@@ -3267,6 +3281,67 @@ mod tests {
         ));
         // 空出力 -> false
         assert!(!is_single_branch_fetch_spec(""));
+    }
+
+    #[test]
+    fn test_detect_single_branch_remote_with_git_repo() {
+        let unique = format!(
+            "crustgit_test_single_branch_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let repo_dir = std::env::temp_dir().join(unique);
+        let _ = std::fs::remove_dir_all(&repo_dir);
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let mut cmd = new_git_command(&repo_dir, false);
+            cmd.args(args);
+            let out = cmd.output().expect("git command should run");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+
+        run_git(&["init"]);
+        run_git(&["remote", "add", "origin", "https://example.com/repo.git"]);
+        // `git remote add` が設定するデフォルトの fetch を削除し、
+        // `remote.origin.url` あり・`remote.origin.fetch` 未設定の状態を作る
+        run_git(&["config", "--unset-all", "remote.origin.fetch"]);
+
+        // 1. remote.origin.url あり・remote.origin.fetch 未設定 -> Some("origin")
+        assert_eq!(
+            detect_single_branch_remote(&repo_dir, Some("origin")),
+            Some("origin".to_string())
+        );
+
+        // 2. remote.origin.fetch = +refs/heads/*:refs/remotes/origin/* -> None
+        run_git(&[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/*:refs/remotes/origin/*",
+        ]);
+        assert_eq!(detect_single_branch_remote(&repo_dir, Some("origin")), None);
+
+        // 3. remote.origin.fetch = +refs/heads/main:refs/remotes/origin/main -> Some("origin")
+        run_git(&[
+            "config",
+            "--replace-all",
+            "remote.origin.fetch",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ]);
+        assert_eq!(
+            detect_single_branch_remote(&repo_dir, Some("origin")),
+            Some("origin".to_string())
+        );
+
+        let _ = std::fs::remove_dir_all(&repo_dir);
     }
 
     #[test]

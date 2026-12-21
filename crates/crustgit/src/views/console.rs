@@ -937,8 +937,7 @@ impl ConsoleView {
                             PullRejectSuggestion::Rebase
                         };
                 }
-                if exit_code != 0
-                    && matches!(self.mode, ConsoleMode::Pull { .. })
+                if matches!(self.mode, ConsoleMode::Pull { .. })
                     && detect_pull_conflict(&self.logs)
                 {
                     self.pull_conflict_detected = true;
@@ -2681,5 +2680,41 @@ mod tests {
         assert!(!detect_pull_conflict(&[
             "Already up to date.".to_string(),
         ]));
+    }
+
+    #[test]
+    fn test_pull_autostash_conflict_with_exit_code_zero_sets_flag() {
+        let mut view = ConsoleView::new(
+            Action::Pull,
+            PathBuf::from("/tmp"),
+            PathBuf::from("/tmp"),
+            None,
+            false,
+        );
+        assert!(matches!(view.mode, ConsoleMode::Pull { .. }));
+        view.handle_stream_event(GitStreamEvent::AppendLine(
+            "Applying autostash resulted in conflicts.".to_string(),
+        ));
+        view.handle_stream_event(GitStreamEvent::Finished {
+            exit_code: 0,
+            has_warning: true,
+        });
+        assert!(view.pull_conflict_detected);
+
+        let mut ok_view = ConsoleView::new(
+            Action::Pull,
+            PathBuf::from("/tmp"),
+            PathBuf::from("/tmp"),
+            None,
+            false,
+        );
+        ok_view.handle_stream_event(GitStreamEvent::AppendLine(
+            "Already up to date.".to_string(),
+        ));
+        ok_view.handle_stream_event(GitStreamEvent::Finished {
+            exit_code: 0,
+            has_warning: false,
+        });
+        assert!(!ok_view.pull_conflict_detected);
     }
 }
