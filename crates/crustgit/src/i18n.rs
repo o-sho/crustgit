@@ -61,6 +61,7 @@ pub enum TextKey {
     PushSetUpstreamLabel,
     PushForceWarning,
     PullUncommittedBanner,
+    PullAutostashBanner,
     // 9.3 Changes
     IndexLockDetected,
     UnlockButton,
@@ -119,6 +120,7 @@ pub enum TextKey {
     LockedSuffix,
     FfOnlyLabel,
     PullRebaseLabel,
+    PullAutostashLabel,
     PullRecurseSubmodulesLabel,
     PushForceWithLeaseLabel,
     MergeNoCommitLabel,
@@ -499,6 +501,12 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::PullUncommittedBanner) => {
             "You have uncommitted changes. Consider stashing before pull."
         }
+        (Lang::Ja, TextKey::PullAutostashBanner) => {
+            "--autostash 有効: 変更を自動退避し Pull 後に復元します（復元時にコンフリクトが発生する場合があります）"
+        }
+        (Lang::En, TextKey::PullAutostashBanner) => {
+            "--autostash enabled: changes will be stashed and popped automatically (conflicts may occur on pop)"
+        }
         // 9.3 Changes
         (Lang::Ja, TextKey::IndexLockDetected) => "index.lock 残留検知",
         (Lang::En, TextKey::IndexLockDetected) => "index.lock detected",
@@ -699,6 +707,12 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::FfOnlyLabel) => "--ff-only (Fast-forward only, no merge commit)",
         (Lang::Ja, TextKey::PullRebaseLabel) => "--rebase (自分の変更を最新の上に積み直す)",
         (Lang::En, TextKey::PullRebaseLabel) => "--rebase (Replay local commits on top)",
+        (Lang::Ja, TextKey::PullAutostashLabel) => {
+            "--autostash (未コミットの変更を自動で退避・復元する)"
+        }
+        (Lang::En, TextKey::PullAutostashLabel) => {
+            "--autostash (Automatically stash and pop local changes)"
+        }
         (Lang::Ja, TextKey::PullRecurseSubmodulesLabel) => {
             "--recurse-submodules (サブモジュールも更新する)"
         }

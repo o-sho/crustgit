@@ -96,6 +96,7 @@ enum ConsoleMode {
     Pull {
         ff_only: bool,
         rebase: bool,
+        autostash: bool,
         recurse_submodules: bool,
         has_uncommitted: bool,
         ahead_count: usize,
@@ -191,6 +192,7 @@ pub enum Message {
     // Pull 設定
     PullFfOnlyToggled(bool),
     PullRebaseToggled(bool),
+    PullAutostashToggled(bool),
     PullRecurseSubmodulesToggled(bool),
     // Push 設定
     PushRemoteNameChanged(String),
@@ -217,6 +219,7 @@ pub enum Message {
     PullAfterReject { rebase: bool },
     CopyLog,
     ConfigureSparse,
+    OpenChanges,
     CloseWindow,
     StreamEvent(GitStreamEvent),
     WindowCloseRequested(iced::window::Id),
@@ -249,6 +252,8 @@ pub struct ConsoleView {
     confirm_dialog: Option<ConfirmDialog>,
     /// プッシュ拒否時に Pull の実行を提案するかどうか。
     pull_reject_suggestion: PullRejectSuggestion,
+    /// Pull 実行時にコンフリクトを検知したかどうか。
+    pull_conflict_detected: bool,
     /// 実行するコマンドのプレビュー文字列。
     command_preview: String,
     /// コンソールログ出力行のリスト（ANSI エスケープ含む）。
@@ -322,6 +327,7 @@ impl ConsoleView {
             Action::Pull => ConsoleMode::Pull {
                 ff_only: true,
                 rebase: false,
+                autostash: false,
                 recurse_submodules: false,
                 has_uncommitted: has_uncommitted_changes(&working_dir),
                 ahead_count: ahead_commit_count(&working_dir),
@@ -380,6 +386,7 @@ impl ConsoleView {
             pending_auto_exec: exec_immediately,
             confirm_dialog: None,
             pull_reject_suggestion: PullRejectSuggestion::None,
+            pull_conflict_detected: false,
             command_preview: String::new(),
             logs: Vec::new(),
             stream_rx: None,
@@ -522,10 +529,11 @@ impl ConsoleView {
                 }
                 Ok(vec![args])
             }
-            // Pull: --ff-only / --rebase / --recurse-submodules オプションを付与
+            // Pull: --ff-only / --rebase / --autostash / --recurse-submodules オプションを付与
             ConsoleMode::Pull {
                 ff_only,
                 rebase,
+                autostash,
                 recurse_submodules,
                 ..
             } => {
@@ -535,6 +543,9 @@ impl ConsoleView {
                 }
                 if *rebase {
                     args.push("--rebase".to_string());
+                }
+                if *autostash {
+                    args.push("--autostash".to_string());
                 }
                 if *recurse_submodules {
                     args.push("--recurse-submodules".to_string());
@@ -844,6 +855,7 @@ impl ConsoleView {
 
         // 実行状態へ遷移し、バックグラウンドストリーミングスレッドを開始
         self.pull_reject_suggestion = PullRejectSuggestion::None;
+        self.pull_conflict_detected = false;
         self.command_preview = if cmds.len() == 1 {
             crate::logger::mask_url_credentials(&format!("git {}", cmds[0].join(" ")))
         } else {
@@ -924,6 +936,12 @@ impl ConsoleView {
                         } else {
                             PullRejectSuggestion::Rebase
                         };
+                }
+                if exit_code != 0
+                    && matches!(self.mode, ConsoleMode::Pull { .. })
+                    && detect_pull_conflict(&self.logs)
+                {
+                    self.pull_conflict_detected = true;
                 }
                 finished = true;
             }
@@ -1114,6 +1132,13 @@ impl ConsoleView {
                     }
                 }
             }
+            Message::PullAutostashToggled(v) => {
+                if self.phase == ExecPhase::Configuring
+                    && let ConsoleMode::Pull { autostash, .. } = &mut self.mode
+                {
+                    *autostash = v;
+                }
+            }
             Message::PullRecurseSubmodulesToggled(v) => {
                 if self.phase == ExecPhase::Configuring
                     && let ConsoleMode::Pull {
@@ -1238,6 +1263,7 @@ impl ConsoleView {
                 self.mode = ConsoleMode::Pull {
                     ff_only: false,
                     rebase,
+                    autostash: false,
                     recurse_submodules: false,
                     has_uncommitted: has_uncommitted_changes(&self.working_dir),
                     ahead_count: ahead_commit_count(&self.working_dir),
@@ -1287,6 +1313,22 @@ impl ConsoleView {
                                 ),
                             );
                         }
+                }
+            }
+            Message::OpenChanges => {
+                if let Ok(exe) = std::env::current_exe()
+                    && let Err(e) = std::process::Command::new(exe)
+                        .arg("changes")
+                        .arg(&self.working_dir)
+                        .spawn()
+                {
+                    crate::logger::log_line(
+                        "ERROR",
+                        &format!(
+                            "Failed to spawn changes for {}: {e}",
+                            self.working_dir.display()
+                        ),
+                    );
                 }
             }
             Message::CloseWindow => {
@@ -1537,6 +1579,7 @@ impl ConsoleView {
             ConsoleMode::Pull {
                 ff_only,
                 rebase,
+                autostash,
                 recurse_submodules,
                 has_uncommitted,
                 ahead_count,
@@ -1556,6 +1599,13 @@ impl ConsoleView {
                 if !is_running {
                     rb_chk = rb_chk.on_toggle(Message::PullRebaseToggled);
                 }
+                let mut autostash_chk = checkbox(*autostash)
+                    .label(tr(lang, TextKey::PullAutostashLabel))
+                    .size(15)
+                    .text_size(13);
+                if !is_running {
+                    autostash_chk = autostash_chk.on_toggle(Message::PullAutostashToggled);
+                }
                 let mut recurse_chk = checkbox(*recurse_submodules)
                     .label(tr(lang, TextKey::PullRecurseSubmodulesLabel))
                     .size(15)
@@ -1563,14 +1613,23 @@ impl ConsoleView {
                 if !is_running {
                     recurse_chk = recurse_chk.on_toggle(Message::PullRecurseSubmodulesToggled);
                 }
-                col = col.push(column![ff_chk, rb_chk, recurse_chk].spacing(6));
+                col = col.push(column![ff_chk, rb_chk, autostash_chk, recurse_chk].spacing(6));
 
                 if *has_uncommitted {
-                    col = col.push(view_banner(
-                        crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg),
-                        icons::WARNING,
-                        tr(lang, TextKey::PullUncommittedBanner),
-                    ));
+                    let (bg, icon, banner_text) = if *autostash {
+                        (
+                            crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeInfoBg),
+                            icons::INFO,
+                            tr(lang, TextKey::PullAutostashBanner),
+                        )
+                    } else {
+                        (
+                            crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg),
+                            icons::WARNING,
+                            tr(lang, TextKey::PullUncommittedBanner),
+                        )
+                    };
+                    col = col.push(view_banner(bg, icon, banner_text));
                 }
                 if *ahead_count > 0 && !*rebase && !*has_unpushed_merges {
                     col = col.push(view_banner(
@@ -1878,6 +1937,13 @@ impl ConsoleView {
                     }
                     PullRejectSuggestion::None => {}
                 }
+                if self.pull_conflict_detected {
+                    left = left.push(
+                        button(text(tr(lang, TextKey::OpenChangesButton)).size(13))
+                            .padding([5, 12])
+                            .on_press(Message::OpenChanges),
+                    );
+                }
             }
         }
 
@@ -2025,6 +2091,15 @@ fn detect_push_rejected(logs: &[String]) -> bool {
         plain.contains("[rejected]")
             || plain.contains("fetch first")
             || plain.contains("non-fast-forward")
+    })
+}
+
+fn detect_pull_conflict(logs: &[String]) -> bool {
+    logs.iter().any(|l| {
+        let plain = strip_ansi(l);
+        plain.contains("CONFLICT")
+            || plain.contains("Applying autostash resulted in conflicts")
+            || plain.contains("Merge conflict")
     })
 }
 
@@ -2283,6 +2358,7 @@ mod tests {
         assert!(ConsoleMode::Pull {
             ff_only: true,
             rebase: false,
+            autostash: false,
             recurse_submodules: false,
             has_uncommitted: false,
             ahead_count: 0,
@@ -2378,6 +2454,7 @@ mod tests {
         assert!(ConsoleMode::Pull {
             ff_only: true,
             rebase: false,
+            autostash: false,
             recurse_submodules: false,
             has_uncommitted: false,
             ahead_count: 0,
@@ -2551,12 +2628,36 @@ mod tests {
             ]]
         );
 
+        // --autostash を ON / OFF できる（他オプションと独立）
+        let _ = view.update(Message::PullAutostashToggled(true));
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "pull".to_string(),
+                "--progress".to_string(),
+                "--rebase".to_string(),
+                "--autostash".to_string(),
+                "--recurse-submodules".to_string(),
+            ]]
+        );
+        let _ = view.update(Message::PullAutostashToggled(false));
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "pull".to_string(),
+                "--progress".to_string(),
+                "--rebase".to_string(),
+                "--recurse-submodules".to_string(),
+            ]]
+        );
+
         // 実行完了後（Finished）はメッセージによる変更を無視する
         view.phase = ExecPhase::Finished {
             exit_code: 0,
             has_warning: false,
         };
         let _ = view.update(Message::PullFfOnlyToggled(true));
+        let _ = view.update(Message::PullAutostashToggled(true));
         let _ = view.update(Message::PullRecurseSubmodulesToggled(false));
         assert_eq!(
             view.build_git_commands().unwrap(),
@@ -2567,5 +2668,18 @@ mod tests {
                 "--recurse-submodules".to_string(),
             ]]
         );
+    }
+
+    #[test]
+    fn test_detect_pull_conflict() {
+        assert!(detect_pull_conflict(&[
+            "CONFLICT (content): Merge conflict in src/main.rs".to_string(),
+        ]));
+        assert!(detect_pull_conflict(&[
+            "\x1b[31mApplying autostash resulted in conflicts.\x1b[0m".to_string(),
+        ]));
+        assert!(!detect_pull_conflict(&[
+            "Already up to date.".to_string(),
+        ]));
     }
 }
