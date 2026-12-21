@@ -617,6 +617,7 @@ Select Date Range画面
 | [Filter branches / tags...        ] [x] [Fetch] [↻]        |
 | (※特殊状態時のみ: [! MERGING] [Open Changes] 操作ロック)   |
 | (※Detached時のみ: [! Detached HEAD (e4f5g6h)] [Create branch here...]) |
+| (※single-branch時のみ: [! Single-branch (origin)] [Fetch all branches]) |
 | [ Branches (131) ]  [ Tags (340) ]                         |
 +------------------------------------------------------------+
 | ▼ Local Branches (3)                                       |
