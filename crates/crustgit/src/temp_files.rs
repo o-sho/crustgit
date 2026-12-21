@@ -95,6 +95,99 @@ pub fn sanitize_temp_file_name(raw_path: &str, fallback: &str) -> String {
     }
 }
 
+/// Windows `MAX_PATH` (260) に対して余裕を持たせた安全な一時ファイルフルパス上限（UTF-16 コード単位）。
+pub const MAX_SAFE_TEMP_PATH_UNITS: usize = 240;
+
+/// 文字列の UTF-16 コード単位数を返します（Windows `MAX_PATH` 計測基準）。
+fn utf16_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// UTF-8 文字列を UTF-16 コード単位数 `max_units` 以下に収まる最大の文字境界で切り詰めます。
+fn truncate_to_utf16_units(s: &str, max_units: usize) -> &str {
+    let mut units = 0usize;
+    let mut end_byte = 0usize;
+    for (idx, ch) in s.char_indices() {
+        let ch_units = ch.len_utf16();
+        if units + ch_units > max_units {
+            break;
+        }
+        units += ch_units;
+        end_byte = idx + ch.len_utf8();
+    }
+    &s[..end_byte]
+}
+
+/// サニタイズ済みファイル名を `(stem, ext)` に分割します。
+fn split_sanitized_stem_and_ext(raw_path: &str, fallback_stem: &str) -> (String, Option<String>) {
+    let sanitized = sanitize_temp_file_name(raw_path, fallback_stem);
+    let p = Path::new(&sanitized);
+    let stem = p
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_stem)
+        .to_string();
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty())
+        .map(ToString::to_string);
+    (stem, ext)
+}
+
+/// 外部 Diff 用の一時ファイルパスを、ファイル名先頭配置かつ `MAX_PATH` 安全上限内で構築します。
+///
+/// 形式: `{stem}_{side}_{pid}_{seq}[.{ext}]`
+/// `tmp_dir` を含むフルパスが `MAX_SAFE_TEMP_PATH_UNITS` (240) を超えないよう `stem` を切り詰めます。
+pub fn build_bounded_diff_temp_path(
+    tmp_dir: &Path,
+    raw_path: &str,
+    side: &str,
+    pid: u32,
+    seq: usize,
+    fallback_stem: &str,
+) -> PathBuf {
+    let (stem, ext) = split_sanitized_stem_and_ext(raw_path, fallback_stem);
+    let dir_units = utf16_len(&tmp_dir.to_string_lossy()) + 1;
+    let side_suffix = format!("_{side}_{pid}_{seq}");
+    let side_suffix_units = utf16_len(&side_suffix);
+    let remaining = MAX_SAFE_TEMP_PATH_UNITS.saturating_sub(dir_units + side_suffix_units);
+
+    if remaining == 0 {
+        return fallback_diff_temp_path(tmp_dir, side, pid, seq);
+    }
+
+    if let Some(ref e) = ext {
+        let dot_ext_units = 1 + utf16_len(e);
+        if dot_ext_units < remaining && utf16_len(e) <= 32 {
+            let stem_budget = remaining - dot_ext_units;
+            let truncated_stem = truncate_to_utf16_units(&stem, stem_budget).trim_end_matches('.');
+            let final_stem = if truncated_stem.is_empty() {
+                truncate_to_utf16_units(fallback_stem, stem_budget)
+            } else {
+                truncated_stem
+            };
+            if !final_stem.is_empty() {
+                return tmp_dir.join(format!("{final_stem}{side_suffix}.{e}"));
+            }
+            return tmp_dir.join(format!("{side}_{pid}_{seq}.{e}"));
+        }
+    }
+
+    let truncated_stem = truncate_to_utf16_units(&stem, remaining).trim_end_matches('.');
+    if truncated_stem.is_empty() {
+        tmp_dir.join(format!("{side}_{pid}_{seq}"))
+    } else {
+        tmp_dir.join(format!("{truncated_stem}{side_suffix}"))
+    }
+}
+
+/// Primary の一時ファイル書き込みが失敗した際に使用する最短のフォールバックパスを返します。
+pub fn fallback_diff_temp_path(tmp_dir: &Path, side: &str, pid: u32, seq: usize) -> PathBuf {
+    tmp_dir.join(format!("{side}_{pid}_{seq}.tmp"))
+}
+
 /// 指定ディレクトリ内の古い通常ファイル（`max_age` 以上経過）をベストエフォートで削除します。
 pub fn cleanup_old_files_in_dir(dir: &Path, max_age: Duration) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -294,6 +387,54 @@ mod tests {
         assert!(!export_file.exists());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_build_bounded_diff_temp_path_normal_and_dotfiles() {
+        let dir = Path::new("/tmp/crustgit/diff_tmp");
+        assert_eq!(
+            build_bounded_diff_temp_path(dir, "src/views/diff_view.rs", "left", 123, 0, "left"),
+            dir.join("diff_view_left_123_0.rs")
+        );
+        assert_eq!(
+            build_bounded_diff_temp_path(dir, ".gitignore", "right", 123, 1, "right"),
+            dir.join(".gitignore_right_123_1")
+        );
+        assert_eq!(
+            build_bounded_diff_temp_path(dir, "archive.tar.gz", "left", 123, 2, "left"),
+            dir.join("archive.tar_left_123_2.gz")
+        );
+    }
+
+    #[test]
+    fn test_build_bounded_diff_temp_path_respects_max_path_and_utf8_boundaries() {
+        let dir = Path::new("C:\\Users\\example\\AppData\\Local\\Temp\\crustgit\\diff_tmp");
+        let long_ascii = format!("dir/{}.rs", "a".repeat(300));
+        let p_ascii = build_bounded_diff_temp_path(dir, &long_ascii, "left", 99999, 42, "left");
+        let p_ascii_units = utf16_len(&p_ascii.to_string_lossy());
+        assert!(
+            p_ascii_units <= MAX_SAFE_TEMP_PATH_UNITS,
+            "expected <= {MAX_SAFE_TEMP_PATH_UNITS}, got {p_ascii_units}: {}",
+            p_ascii.display()
+        );
+        assert_eq!(p_ascii.extension().and_then(|e| e.to_str()), Some("rs"));
+
+        let long_jp = format!("フォルダ/{}.txt", "あ".repeat(200));
+        let p_jp = build_bounded_diff_temp_path(dir, &long_jp, "right", 99999, 43, "right");
+        let p_jp_units = utf16_len(&p_jp.to_string_lossy());
+        assert!(
+            p_jp_units <= MAX_SAFE_TEMP_PATH_UNITS,
+            "expected <= {MAX_SAFE_TEMP_PATH_UNITS}, got {p_jp_units}: {}",
+            p_jp.display()
+        );
+        assert_eq!(p_jp.extension().and_then(|e| e.to_str()), Some("txt"));
+    }
+
+    #[test]
+    fn test_build_bounded_diff_temp_path_extreme_dir_falls_back_safely() {
+        let huge_dir = PathBuf::from("C:\\").join("x".repeat(250));
+        let p = build_bounded_diff_temp_path(&huge_dir, "file.rs", "left", 1, 0, "left");
+        assert_eq!(p, huge_dir.join("left_1_0.tmp"));
     }
 }
 

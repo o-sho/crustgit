@@ -1347,7 +1347,13 @@ pub fn launch_external_diff_with(
     let req = req.clone();
     thread::spawn(move || {
         let tmp_dir = crate::temp_files::diff_tmp_dir();
-        let _ = std::fs::create_dir_all(&tmp_dir);
+        if let Err(e) = std::fs::create_dir_all(&tmp_dir) {
+            crate::logger::log_line(
+                "ERROR",
+                &format!("Failed to create temp diff dir ({}): {e}", tmp_dir.display()),
+            );
+            return;
+        }
         crate::temp_files::cleanup_old_files_in_dir(
             &tmp_dir,
             std::time::Duration::from_secs(24 * 60 * 60),
@@ -1358,11 +1364,8 @@ pub fn launch_external_diff_with(
         let pid = std::process::id();
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
+        let left_rel = req.old_path.as_deref().unwrap_or(&req.path);
         let (left_path, right_path) = {
-            let left_rel = req.old_path.as_deref().unwrap_or(&req.path);
-            let left_name = crate::temp_files::sanitize_temp_file_name(left_rel, "left.txt");
-            let right_name = crate::temp_files::sanitize_temp_file_name(&req.path, "right.txt");
-
             let (right_bytes_opt, rp) = if req.right_rev == WORKING_TREE_REV {
                 let wt_opt = crate::temp_files::validate_safe_rel_path(&req.path)
                     .ok()
@@ -1371,28 +1374,28 @@ pub fn launch_external_diff_with(
                 if let Some(wt) = wt_opt {
                     (None, wt)
                 } else {
-                    let p = tmp_dir.join(format!("right_{pid}_{seq}_{right_name}"));
-                    if let Err(e) = std::fs::write(&p, b"") {
-                        crate::logger::log_line(
-                            "ERROR",
-                            &format!("Failed to write temp diff file ({}): {e}", p.display()),
-                        );
-                        return;
+                    match write_temp_diff_file_with_fallback(
+                        &tmp_dir, &req.path, "right", pid, seq, "right", b"",
+                    ) {
+                        Ok(p) => (Some(Vec::new()), p),
+                        Err(e) => {
+                            crate::logger::log_line("ERROR", &e);
+                            return;
+                        }
                     }
-                    (Some(Vec::new()), p)
                 }
             } else {
                 let bytes = fetch_revision_bytes(&req.working_dir, &req.right_rev, &req.path)
                     .unwrap_or_default();
-                let p = tmp_dir.join(format!("right_{pid}_{seq}_{right_name}"));
-                if let Err(e) = std::fs::write(&p, &bytes) {
-                    crate::logger::log_line(
-                        "ERROR",
-                        &format!("Failed to write temp diff file ({}): {e}", p.display()),
-                    );
-                    return;
+                match write_temp_diff_file_with_fallback(
+                    &tmp_dir, &req.path, "right", pid, seq, "right", &bytes,
+                ) {
+                    Ok(p) => (Some(bytes), p),
+                    Err(e) => {
+                        crate::logger::log_line("ERROR", &e);
+                        return;
+                    }
                 }
-                (Some(bytes), p)
             };
 
             let lp = if req.remerge_diff {
@@ -1410,15 +1413,15 @@ pub fn launch_external_diff_with(
                         return;
                     }
                 };
-                let p = tmp_dir.join(format!("left_{pid}_{seq}_{left_name}"));
-                if let Err(e) = std::fs::write(&p, bytes) {
-                    crate::logger::log_line(
-                        "ERROR",
-                        &format!("Failed to write temp diff file ({}): {e}", p.display()),
-                    );
-                    return;
+                match write_temp_diff_file_with_fallback(
+                    &tmp_dir, left_rel, "left", pid, seq, "left", &bytes,
+                ) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        crate::logger::log_line("ERROR", &e);
+                        return;
+                    }
                 }
-                p
             } else if req.left_rev == WORKING_TREE_REV {
                 let wt_opt = crate::temp_files::validate_safe_rel_path(left_rel)
                     .ok()
@@ -1427,28 +1430,28 @@ pub fn launch_external_diff_with(
                 if let Some(wt) = wt_opt {
                     wt
                 } else {
-                    let p = tmp_dir.join(format!("left_{pid}_{seq}_{left_name}"));
-                    if let Err(e) = std::fs::write(&p, b"") {
-                        crate::logger::log_line(
-                            "ERROR",
-                            &format!("Failed to write temp diff file ({}): {e}", p.display()),
-                        );
-                        return;
+                    match write_temp_diff_file_with_fallback(
+                        &tmp_dir, left_rel, "left", pid, seq, "left", b"",
+                    ) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            crate::logger::log_line("ERROR", &e);
+                            return;
+                        }
                     }
-                    p
                 }
             } else {
                 let bytes =
                     fetch_revision_bytes(&req.working_dir, &req.left_rev, left_rel).unwrap_or_default();
-                let p = tmp_dir.join(format!("left_{pid}_{seq}_{left_name}"));
-                if let Err(e) = std::fs::write(&p, bytes) {
-                    crate::logger::log_line(
-                        "ERROR",
-                        &format!("Failed to write temp diff file ({}): {e}", p.display()),
-                    );
-                    return;
+                match write_temp_diff_file_with_fallback(
+                    &tmp_dir, left_rel, "left", pid, seq, "left", &bytes,
+                ) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        crate::logger::log_line("ERROR", &e);
+                        return;
+                    }
                 }
-                p
             };
 
             (lp, rp)
@@ -1463,17 +1466,11 @@ pub fn launch_external_diff_with(
                     .arg(&right_path);
             }
             DiffMergeToolKind::WinMerge => {
-                cmd.args([
-                    "/e",
-                    "/u",
-                    "/wl",
-                    "/dl",
-                    &req.left_label,
-                    "/dr",
-                    &req.right_label,
-                ])
-                .arg(&left_path)
-                .arg(&right_path);
+                let dl = format_winmerge_pane_label(left_rel, &req.left_label);
+                let dr = format_winmerge_pane_label(&req.path, &req.right_label);
+                cmd.args(["/e", "/u", "/wl", "/dl", &dl, "/dr", &dr])
+                    .arg(&left_path)
+                    .arg(&right_path);
             }
             DiffMergeToolKind::BuiltIn => return,
         }
@@ -1486,6 +1483,67 @@ pub fn launch_external_diff_with(
     });
 
     None
+}
+
+/// WinMerge の `/dl`・`/dr` 用に `ファイル名 (リビジョンラベル)` 形式の表示文字列を組み立てます。
+fn format_winmerge_pane_label(raw_rel_path: &str, rev_label: &str) -> String {
+    let file_name: String = raw_rel_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let trimmed = file_name.trim();
+    if trimmed.is_empty() {
+        rev_label.to_string()
+    } else {
+        format!("{trimmed} ({rev_label})")
+    }
+}
+
+/// 外部 Diff 用の一時ファイルを書き込みます。
+///
+/// Primary パス（ファイル名先頭 + `MAX_PATH` 制限内）で失敗した場合は最短フォールバック名で1回リトライします。
+fn write_temp_diff_file_with_fallback(
+    tmp_dir: &Path,
+    raw_rel_path: &str,
+    side: &str,
+    pid: u32,
+    seq: usize,
+    fallback_stem: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    let primary = crate::temp_files::build_bounded_diff_temp_path(
+        tmp_dir,
+        raw_rel_path,
+        side,
+        pid,
+        seq,
+        fallback_stem,
+    );
+    match std::fs::write(&primary, bytes) {
+        Ok(()) => Ok(primary),
+        Err(primary_err) => {
+            crate::logger::log_line(
+                "WARN",
+                &format!(
+                    "Primary temp diff file write failed ({}): {primary_err}; retrying with fallback name",
+                    primary.display()
+                ),
+            );
+            let fallback = crate::temp_files::fallback_diff_temp_path(tmp_dir, side, pid, seq);
+            std::fs::write(&fallback, bytes)
+                .map(|()| fallback.clone())
+                .map_err(|fallback_err| {
+                    format!(
+                        "Failed to write temp diff file ({}) and fallback ({}): {primary_err} / {fallback_err}",
+                        primary.display(),
+                        fallback.display()
+                    )
+                })
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1739,6 +1797,45 @@ mod tests {
             }
             other => panic!("expected Ready, got {:?}", other),
         }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_format_winmerge_pane_label() {
+        assert_eq!(
+            format_winmerge_pane_label("src/views/diff_view.rs", "HEAD"),
+            "diff_view.rs (HEAD)"
+        );
+        assert_eq!(
+            format_winmerge_pane_label("README.md", "Index (:0)"),
+            "README.md (Index (:0))"
+        );
+        assert_eq!(format_winmerge_pane_label("", "HEAD"), "HEAD");
+    }
+
+    #[test]
+    fn test_write_temp_diff_file_with_fallback_writes_primary() {
+        let base = std::env::temp_dir().join(format!(
+            "crustgit_diff_write_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+
+        let written = write_temp_diff_file_with_fallback(
+            &base,
+            "src/views/diff_view.rs",
+            "left",
+            42,
+            7,
+            "left",
+            b"hello diff",
+        )
+        .unwrap();
+
+        assert_eq!(written, base.join("diff_view_left_42_7.rs"));
+        assert_eq!(std::fs::read(&written).unwrap(), b"hello diff");
 
         let _ = std::fs::remove_dir_all(&base);
     }
