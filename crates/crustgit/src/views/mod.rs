@@ -27,6 +27,9 @@ pub const EMPTY_TREE_HASH: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// 作業ツリー上のファイルを直接読み込むための特別リビジョン識別子。
 pub const WORKING_TREE_REV: &str = "WORKING_TREE";
 
+/// コンパクトな単一行 `text_input` 用の共通パディング（上下 `3.0px` / 左右 `6.0px`）。
+pub const TEXT_INPUT_PADDING: [f32; 2] = [3.0, 6.0];
+
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::widget::{self, Tree, Widget};

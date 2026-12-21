@@ -1453,7 +1453,7 @@ impl ConsoleView {
 
     fn view_top_panel(&self, is_running: bool) -> Element<'_, Message> {
         let lang = self.lang;
-        let mut col = column![].spacing(8).width(Length::Fill);
+        let mut col = column![].spacing(6).width(Length::Fill);
 
         let (mode_icon, mode_title) = match &self.mode {
             ConsoleMode::Clone { .. } => (icons::CLONE, "Clone"),
@@ -1501,7 +1501,7 @@ impl ConsoleView {
             } => {
                 let mut url_input = text_input("https://...", url)
                     .size(13)
-                    .padding(5)
+                    .padding(crate::views::TEXT_INPUT_PADDING)
                     .width(Length::Fill);
                 if !is_running {
                     url_input = url_input.on_input(Message::CloneUrlChanged);
@@ -1516,7 +1516,10 @@ impl ConsoleView {
                 if !is_running {
                     dir_chk = dir_chk.on_toggle(Message::CloneUseDirNameToggled);
                 }
-                let mut dir_input = text_input("", dir_name).size(13).padding(5).width(220);
+                let mut dir_input = text_input("", dir_name)
+                    .size(13)
+                    .padding(crate::views::TEXT_INPUT_PADDING)
+                    .width(220);
                 if !is_running && *use_dir_name {
                     dir_input = dir_input.on_input(Message::CloneDirNameChanged);
                 }
@@ -1535,7 +1538,7 @@ impl ConsoleView {
                 }
                 let mut branch_input = text_input("main / v1.0.0", branch)
                     .size(13)
-                    .padding(5)
+                    .padding(crate::views::TEXT_INPUT_PADDING)
                     .width(220);
                 if !is_running && *use_branch {
                     branch_input = branch_input.on_input(Message::CloneBranchChanged);
@@ -1550,7 +1553,10 @@ impl ConsoleView {
                 if !is_running {
                     depth_chk = depth_chk.on_toggle(Message::CloneUseDepthToggled);
                 }
-                let mut depth_input = text_input("1", depth).size(13).padding(5).width(80);
+                let mut depth_input = text_input("1", depth)
+                    .size(13)
+                    .padding(crate::views::TEXT_INPUT_PADDING)
+                    .width(80);
                 if !is_running && *use_depth {
                     depth_input = depth_input.on_input(Message::CloneDepthChanged);
                 }
@@ -1725,11 +1731,11 @@ impl ConsoleView {
                     ));
                     let mut rn = text_input("origin", remote_name)
                         .size(13)
-                        .padding(5)
+                        .padding(crate::views::TEXT_INPUT_PADDING)
                         .width(160);
                     let mut ru = text_input("https://...", remote_url)
                         .size(13)
-                        .padding(5)
+                        .padding(crate::views::TEXT_INPUT_PADDING)
                         .width(Length::Fill);
                     if !is_running {
                         rn = rn.on_input(Message::PushRemoteNameChanged);
@@ -1821,7 +1827,7 @@ impl ConsoleView {
             ConsoleMode::Switch { target } => {
                 let mut ti = text_input("", target)
                     .size(13)
-                    .padding(5)
+                    .padding(crate::views::TEXT_INPUT_PADDING)
                     .width(Length::Fill);
                 if !is_running {
                     ti = ti.on_input(Message::SwitchTargetChanged);
@@ -1840,7 +1846,7 @@ impl ConsoleView {
             } => {
                 let mut ti = text_input("", target)
                     .size(13)
-                    .padding(5)
+                    .padding(crate::views::TEXT_INPUT_PADDING)
                     .width(Length::Fill);
                 if !is_running {
                     ti = ti.on_input(Message::MergeTargetChanged);
@@ -1873,11 +1879,11 @@ impl ConsoleView {
             ConsoleMode::DeleteRemoteBranch { remote, branch } => {
                 let mut ri = text_input("origin", remote)
                     .size(13)
-                    .padding(5)
+                    .padding(crate::views::TEXT_INPUT_PADDING)
                     .width(140);
                 let mut bi = text_input("", branch)
                     .size(13)
-                    .padding(5)
+                    .padding(crate::views::TEXT_INPUT_PADDING)
                     .width(Length::Fill);
                 if !is_running {
                     ri = ri.on_input(Message::DeleteRemoteChanged);

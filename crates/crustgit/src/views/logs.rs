@@ -2296,7 +2296,7 @@ impl LogsViewApp {
         };
         let mut search_input = text_input("Search commits...", &self.search_query)
             .size(13)
-            .padding([3, 6])
+            .padding(crate::views::TEXT_INPUT_PADDING)
             .width(Length::Fixed(260.0));
         if !in_special_mode {
             search_input = search_input
