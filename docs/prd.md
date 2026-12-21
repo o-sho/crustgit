@@ -153,8 +153,8 @@
 | Codicons アイコン | メニュー項目 | 起動画面 | 表示条件・概要 |
 |---|---|---|---|
 | `git-branch` (`\u{ec6f}`) | `Branch/Tag ... [<HEAD>]` | 専用 UI | ・現在のブランチ名 / タグ名 / ハッシュを表示する。<br>・ブランチ・タグ管理画面を開く（切替・マージ等もここから実行）。 |
-| `repo-fetch` (`\u{ec1d}`) | `Fetch` | コンソール付き実行画面 | オプション: `--all` / `--prune` / `--prune-tags`（`--prune` ON 時のみ選択可・`--prune` 併用） / `--tags`（いずれも既定: No）。 |
-| `repo-pull` (`\u{eb40}`) | `Pull` | コンソール付き実行画面 | ・オプション: `--ff-only`（既定: Yes）、`--rebase`（既定: No）。<br>・未コミット変更時は Stash を推奨する。<br>・未プッシュコミット（`@{u}..HEAD`）検知時は `--rebase` 推奨バナーとワンクリック切替ボタンを表示する。 |
+| `repo-fetch` (`\u{ec1d}`) | `Fetch` | コンソール付き実行画面 | オプション: `--all` / `--prune` / `--prune-tags`（`--prune` ON 時のみ選択可・`--prune` 併用） / `--tags` / `--recurse-submodules`（いずれも既定: No）。 |
+| `repo-pull` (`\u{eb40}`) | `Pull` | コンソール付き実行画面 | ・オプション: `--ff-only`（既定: Yes）、`--rebase`（既定: No）、`--recurse-submodules`（既定: No）。<br>・未コミット変更時は Stash を推奨する。<br>・未プッシュコミット（`@{u}..HEAD`）検知時は `--rebase` 推奨バナーとワンクリック切替ボタンを表示する。 |
 | `repo-push` (`\u{eb41}`) | `Push` | コンソール付き実行画面 | ・オプション: `--force-with-lease`（既定: OFF / 実行時警告）、`--tags`（既定: OFF）。<br>・リモート未登録時は URL 入力から `remote add` ＋ `push -u <remote> HEAD` を連続実行する。<br>・upstream 未設定時は自動で `-u <remote> HEAD` を付与する。<br>・リモート進行によるエラー時は `pull --rebase` をサジェストする。 |
 | `clear-all` (`\u{eabf}`) | `Cleanup` | コンソール付き実行画面 | 選択パスを対象に「無視ファイル削除 / 全削除 / 全削除＋変更リセット」から選択する。 |
 | `git-branch-changes` (`\u{ec6c}`) | `Changes` | 専用 UI | リポジトリ全体の変更一覧画面を開く。 |

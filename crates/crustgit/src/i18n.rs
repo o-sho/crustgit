@@ -92,6 +92,7 @@ pub enum TextKey {
     FetchPruneLabel,
     FetchPruneTagsLabel,
     FetchTagsLabel,
+    FetchRecurseSubmodulesLabel,
     DeleteRemoteBranchWarning,
     SubmoduleUpdateDesc,
     PushRejectedHint,
@@ -118,6 +119,7 @@ pub enum TextKey {
     LockedSuffix,
     FfOnlyLabel,
     PullRebaseLabel,
+    PullRecurseSubmodulesLabel,
     PushForceWithLeaseLabel,
     MergeNoCommitLabel,
     MergeSquashLabel,
@@ -599,6 +601,12 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         }
         (Lang::Ja, TextKey::FetchTagsLabel) => "--tags (リモートからすべてのタグを取得する)",
         (Lang::En, TextKey::FetchTagsLabel) => "--tags (fetch all tags from the remote)",
+        (Lang::Ja, TextKey::FetchRecurseSubmodulesLabel) => {
+            "--recurse-submodules (サブモジュールも取得する)"
+        }
+        (Lang::En, TextKey::FetchRecurseSubmodulesLabel) => {
+            "--recurse-submodules (Fetch submodules)"
+        }
         (Lang::Ja, TextKey::DeleteRemoteBranchWarning) => {
             "警告: リモートリポジトリ上のブランチが削除されます"
         }
@@ -691,6 +699,12 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::FfOnlyLabel) => "--ff-only (Fast-forward only, no merge commit)",
         (Lang::Ja, TextKey::PullRebaseLabel) => "--rebase (自分の変更を最新の上に積み直す)",
         (Lang::En, TextKey::PullRebaseLabel) => "--rebase (Replay local commits on top)",
+        (Lang::Ja, TextKey::PullRecurseSubmodulesLabel) => {
+            "--recurse-submodules (サブモジュールも更新する)"
+        }
+        (Lang::En, TextKey::PullRecurseSubmodulesLabel) => {
+            "--recurse-submodules (Update submodules)"
+        }
         (Lang::Ja, TextKey::PushForceWithLeaseLabel) => {
             "--force-with-lease (強制Push)"
         }

@@ -90,11 +90,13 @@ enum ConsoleMode {
         prune: bool,
         tags: bool,
         prune_tags: bool,
+        recurse_submodules: bool,
     },
     /// プル操作。
     Pull {
         ff_only: bool,
         rebase: bool,
+        recurse_submodules: bool,
         has_uncommitted: bool,
         ahead_count: usize,
         has_unpushed_merges: bool,
@@ -185,9 +187,11 @@ pub enum Message {
     FetchPruneToggled(bool),
     FetchPruneTagsToggled(bool),
     FetchTagsToggled(bool),
+    FetchRecurseSubmodulesToggled(bool),
     // Pull 設定
     PullFfOnlyToggled(bool),
     PullRebaseToggled(bool),
+    PullRecurseSubmodulesToggled(bool),
     // Push 設定
     PushRemoteNameChanged(String),
     PushRemoteUrlChanged(String),
@@ -313,10 +317,12 @@ impl ConsoleView {
                 prune: false,
                 tags: false,
                 prune_tags: false,
+                recurse_submodules: false,
             },
             Action::Pull => ConsoleMode::Pull {
                 ff_only: true,
                 rebase: false,
+                recurse_submodules: false,
                 has_uncommitted: has_uncommitted_changes(&working_dir),
                 ahead_count: ahead_commit_count(&working_dir),
                 has_unpushed_merges: has_unpushed_merge_commits(&working_dir),
@@ -496,6 +502,7 @@ impl ConsoleView {
                 prune,
                 tags,
                 prune_tags,
+                recurse_submodules,
             } => {
                 let mut args = vec!["fetch".to_string(), "--progress".to_string()];
                 if *all {
@@ -510,11 +517,17 @@ impl ConsoleView {
                 if *prune_tags {
                     args.push("--prune-tags".to_string());
                 }
+                if *recurse_submodules {
+                    args.push("--recurse-submodules".to_string());
+                }
                 Ok(vec![args])
             }
-            // Pull: --ff-only または --rebase オプションを付与
+            // Pull: --ff-only / --rebase / --recurse-submodules オプションを付与
             ConsoleMode::Pull {
-                ff_only, rebase, ..
+                ff_only,
+                rebase,
+                recurse_submodules,
+                ..
             } => {
                 let mut args = vec!["pull".to_string(), "--progress".to_string()];
                 if *ff_only {
@@ -522,6 +535,9 @@ impl ConsoleView {
                 }
                 if *rebase {
                     args.push("--rebase".to_string());
+                }
+                if *recurse_submodules {
+                    args.push("--recurse-submodules".to_string());
                 }
                 Ok(vec![args])
             }
@@ -1065,10 +1081,20 @@ impl ConsoleView {
                     *tags = v;
                 }
             }
+            Message::FetchRecurseSubmodulesToggled(v) => {
+                if self.phase == ExecPhase::Configuring
+                    && let ConsoleMode::Fetch {
+                        recurse_submodules, ..
+                    } = &mut self.mode
+                {
+                    *recurse_submodules = v;
+                }
+            }
             Message::PullFfOnlyToggled(v) => {
-                if let ConsoleMode::Pull {
-                    ff_only, rebase, ..
-                } = &mut self.mode
+                if self.phase == ExecPhase::Configuring
+                    && let ConsoleMode::Pull {
+                        ff_only, rebase, ..
+                    } = &mut self.mode
                 {
                     *ff_only = v;
                     if *ff_only {
@@ -1077,14 +1103,24 @@ impl ConsoleView {
                 }
             }
             Message::PullRebaseToggled(v) => {
-                if let ConsoleMode::Pull {
-                    ff_only, rebase, ..
-                } = &mut self.mode
+                if self.phase == ExecPhase::Configuring
+                    && let ConsoleMode::Pull {
+                        ff_only, rebase, ..
+                    } = &mut self.mode
                 {
                     *rebase = v;
                     if *rebase {
                         *ff_only = false;
                     }
+                }
+            }
+            Message::PullRecurseSubmodulesToggled(v) => {
+                if self.phase == ExecPhase::Configuring
+                    && let ConsoleMode::Pull {
+                        recurse_submodules, ..
+                    } = &mut self.mode
+                {
+                    *recurse_submodules = v;
                 }
             }
             Message::PushRemoteNameChanged(v) => {
@@ -1202,6 +1238,7 @@ impl ConsoleView {
                 self.mode = ConsoleMode::Pull {
                     ff_only: false,
                     rebase,
+                    recurse_submodules: false,
                     has_uncommitted: has_uncommitted_changes(&self.working_dir),
                     ahead_count: ahead_commit_count(&self.working_dir),
                     has_unpushed_merges: has_unpushed_merge_commits(&self.working_dir),
@@ -1444,6 +1481,7 @@ impl ConsoleView {
                 prune,
                 tags,
                 prune_tags,
+                recurse_submodules,
             } => {
                 let mut all_chk = checkbox(*all)
                     .label(tr(lang, TextKey::FetchAllLabel))
@@ -1473,6 +1511,13 @@ impl ConsoleView {
                 if !is_running {
                     tags_chk = tags_chk.on_toggle(Message::FetchTagsToggled);
                 }
+                let mut recurse_chk = checkbox(*recurse_submodules)
+                    .label(tr(lang, TextKey::FetchRecurseSubmodulesLabel))
+                    .size(15)
+                    .text_size(13);
+                if !is_running {
+                    recurse_chk = recurse_chk.on_toggle(Message::FetchRecurseSubmodulesToggled);
+                }
                 col = col.push(
                     column![
                         all_chk,
@@ -1484,6 +1529,7 @@ impl ConsoleView {
                             left: 20.0,
                         }),
                         tags_chk,
+                        recurse_chk,
                     ]
                     .spacing(6),
                 );
@@ -1491,6 +1537,7 @@ impl ConsoleView {
             ConsoleMode::Pull {
                 ff_only,
                 rebase,
+                recurse_submodules,
                 has_uncommitted,
                 ahead_count,
                 has_unpushed_merges,
@@ -1509,7 +1556,14 @@ impl ConsoleView {
                 if !is_running {
                     rb_chk = rb_chk.on_toggle(Message::PullRebaseToggled);
                 }
-                col = col.push(column![ff_chk, rb_chk].spacing(6));
+                let mut recurse_chk = checkbox(*recurse_submodules)
+                    .label(tr(lang, TextKey::PullRecurseSubmodulesLabel))
+                    .size(15)
+                    .text_size(13);
+                if !is_running {
+                    recurse_chk = recurse_chk.on_toggle(Message::PullRecurseSubmodulesToggled);
+                }
+                col = col.push(column![ff_chk, rb_chk, recurse_chk].spacing(6));
 
                 if *has_uncommitted {
                     col = col.push(view_banner(
@@ -2223,11 +2277,13 @@ mod tests {
             prune: false,
             tags: false,
             prune_tags: false,
+            recurse_submodules: false,
         }
         .requires_askpass());
         assert!(ConsoleMode::Pull {
             ff_only: true,
             rebase: false,
+            recurse_submodules: false,
             has_uncommitted: false,
             ahead_count: 0,
             has_unpushed_merges: false,
@@ -2296,6 +2352,7 @@ mod tests {
             prune: false,
             tags: false,
             prune_tags: false,
+            recurse_submodules: false,
         }
         .requires_index_lock());
         assert!(!ConsoleMode::Init.requires_index_lock());
@@ -2321,6 +2378,7 @@ mod tests {
         assert!(ConsoleMode::Pull {
             ff_only: true,
             rebase: false,
+            recurse_submodules: false,
             has_uncommitted: false,
             ahead_count: 0,
             has_unpushed_merges: false,
@@ -2378,11 +2436,12 @@ mod tests {
             vec![vec!["fetch".to_string(), "--progress".to_string()]]
         );
 
-        // --all / --prune / --prune-tags / --tags をすべて ON
+        // --all / --prune / --prune-tags / --tags / --recurse-submodules をすべて ON
         let _ = view.update(Message::FetchAllToggled(true));
         let _ = view.update(Message::FetchPruneToggled(true));
         let _ = view.update(Message::FetchPruneTagsToggled(true));
         let _ = view.update(Message::FetchTagsToggled(true));
+        let _ = view.update(Message::FetchRecurseSubmodulesToggled(true));
         assert_eq!(
             view.build_git_commands().unwrap(),
             vec![vec![
@@ -2392,6 +2451,7 @@ mod tests {
                 "--prune".to_string(),
                 "--tags".to_string(),
                 "--prune-tags".to_string(),
+                "--recurse-submodules".to_string(),
             ]]
         );
 
@@ -2404,6 +2464,7 @@ mod tests {
                 "--progress".to_string(),
                 "--all".to_string(),
                 "--tags".to_string(),
+                "--recurse-submodules".to_string(),
             ]]
         );
 
@@ -2413,6 +2474,7 @@ mod tests {
             prune: false,
             tags: false,
             prune_tags: true,
+            recurse_submodules: false,
         };
         assert_eq!(
             view.build_git_commands().unwrap(),
@@ -2433,6 +2495,7 @@ mod tests {
         let _ = view.update(Message::FetchPruneToggled(true));
         let _ = view.update(Message::FetchTagsToggled(true));
         let _ = view.update(Message::FetchPruneTagsToggled(false));
+        let _ = view.update(Message::FetchRecurseSubmodulesToggled(true));
         assert_eq!(
             view.build_git_commands().unwrap(),
             vec![vec![
@@ -2440,6 +2503,68 @@ mod tests {
                 "--progress".to_string(),
                 "--prune".to_string(),
                 "--prune-tags".to_string(),
+            ]]
+        );
+    }
+
+    #[test]
+    fn test_pull_build_git_commands() {
+        let mut view = ConsoleView::new(
+            Action::Pull,
+            PathBuf::from("."),
+            PathBuf::from("."),
+            None,
+            false,
+        );
+
+        // 既定: --ff-only のみ ON
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "pull".to_string(),
+                "--progress".to_string(),
+                "--ff-only".to_string(),
+            ]]
+        );
+
+        // --recurse-submodules を ON
+        let _ = view.update(Message::PullRecurseSubmodulesToggled(true));
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "pull".to_string(),
+                "--progress".to_string(),
+                "--ff-only".to_string(),
+                "--recurse-submodules".to_string(),
+            ]]
+        );
+
+        // --rebase を ON にすると --ff-only は自動解除される
+        let _ = view.update(Message::PullRebaseToggled(true));
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "pull".to_string(),
+                "--progress".to_string(),
+                "--rebase".to_string(),
+                "--recurse-submodules".to_string(),
+            ]]
+        );
+
+        // 実行完了後（Finished）はメッセージによる変更を無視する
+        view.phase = ExecPhase::Finished {
+            exit_code: 0,
+            has_warning: false,
+        };
+        let _ = view.update(Message::PullFfOnlyToggled(true));
+        let _ = view.update(Message::PullRecurseSubmodulesToggled(false));
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "pull".to_string(),
+                "--progress".to_string(),
+                "--rebase".to_string(),
+                "--recurse-submodules".to_string(),
             ]]
         );
     }
