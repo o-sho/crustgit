@@ -83,17 +83,18 @@
   - `ICED_BACKEND=tiny-skia` を起動時に適用することで、KVM / SPICE / Hyper-V 等の GPU 非搭載 VM でも DXGI エラーや `opengl32.dll`（Mesa3D）の追加配置なしでそのまま軽快に動作する。
 - **配布パッケージ構成**:
   - 専用インストーラーや Rust 側のインストール処理は実装しない。
-  - 以下の 4 ファイルを同梱した単一の Zip アーカイブとして配布する（セーフモード版の分離配布は不要）。
+  - 以下の 5 ファイルを同梱した単一の Zip アーカイブとして配布する（セーフモード版の分離配布は不要）。
   - **配置ディレクトリの推奨（Binary Planting 対策）**:
-    - `install.bat` はシステム全体（`HKCR` / `HKLM`）へ COM DLL を登録する。
+    - `register.bat` はシステム全体（`HKCR` / `HKLM`）へ COM DLL を登録する。
     - そのため、複数ユーザー環境やセキュリティを重視する環境では、一般ユーザーが書き込めない `C:\Program Files\CrustGit` 等の**管理者のみ書き込み可能なディレクトリ**への配置を推奨する。
 
 | 同梱ファイル | 役割 |
 |---|---|
 | `crustgit.exe` | メインアプリケーション本体（`tiny-skia` 内蔵） |
 | `crustgit_shell.dll` | エクスプローラー統合用 COM DLL（旧コンテキストメニュー専用） |
-| `install.bat` | `reg.exe` による COM CLSID およびコンテキストメニューのレジストリ登録 |
-| `uninstall.bat` | `reg.exe` によるレジストリ登録解除 |
+| `register.bat` | `reg.exe` による COM CLSID およびコンテキストメニューのレジストリ登録 |
+| `unregister.bat` | `reg.exe` によるレジストリ登録解除 |
+| `restart_explorer.bat` | DLL 更新・削除時のエクスプローラー再起動用バッチ |
 
 ---
 

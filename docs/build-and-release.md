@@ -143,8 +143,9 @@ Windows 実機上でビルド・テストを行う場合の環境構成です。
 CrustGit/
 ├── crustgit.exe        # メインアプリケーション本体
 ├── crustgit_shell.dll  # エクスプローラー統合用 COM DLL (旧コンテキストメニュー専用)
-├── install.bat         # 初回セットアップ（レジストリ登録）用バッチ
-├── uninstall.bat       # アンインストール（レジストリ解除）用バッチ
+├── register.bat          # 初回セットアップ（レジストリ登録）用バッチ
+├── unregister.bat        # アンインストール（レジストリ解除）用バッチ
+├── restart_explorer.bat  # エクスプローラー再起動用バッチ
 └── LICENSE/            # 本体・フォント・サードパーティクレートのライセンス一式
     ├── LICENSE-MIT
     ├── LICENSE-APACHE
@@ -163,7 +164,7 @@ GitHub Release および Artifact には、上記 Zip とあわせて `SHA256SUM
      - `SHA256SUMS.txt` と Zip のハッシュ値が一致すること
      - `crustgit.exe` の起動
      - About 画面のバージョン表記
-     - `install.bat` によるコンテキストメニュー登録とアイコン表示
+     - `register.bat` によるコンテキストメニュー登録とアイコン表示
 
 2. **ローカルでの差し替え用バイナリ作成（必要な場合）**
    - 手元で `crustgit.exe` / `crustgit_shell.dll` の差し替えモジュールを作成したい場合は、`scripts/package.sh` を使用できます。

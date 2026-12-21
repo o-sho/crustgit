@@ -29,10 +29,11 @@ fi
 RELEASE_DIR="$ROOT_DIR/target/${TARGET}/release"
 EXE_PATH="$RELEASE_DIR/crustgit.exe"
 DLL_PATH="$RELEASE_DIR/crustgit_shell.dll"
-INSTALL_BAT="$ROOT_DIR/scripts/install.bat"
-UNINSTALL_BAT="$ROOT_DIR/scripts/uninstall.bat"
+REGISTER_BAT="$ROOT_DIR/scripts/register.bat"
+UNREGISTER_BAT="$ROOT_DIR/scripts/unregister.bat"
+RESTART_EXPLORER_BAT="$ROOT_DIR/scripts/restart_explorer.bat"
 
-for f in "$EXE_PATH" "$DLL_PATH" "$INSTALL_BAT" "$UNINSTALL_BAT"; do
+for f in "$EXE_PATH" "$DLL_PATH" "$REGISTER_BAT" "$UNREGISTER_BAT" "$RESTART_EXPLORER_BAT"; do
     if [[ ! -f "$f" ]]; then
         echo "Error: Required file not found: $f" >&2
         exit 1
@@ -48,8 +49,9 @@ LICENSE_DIR="$PKG_DIR/LICENSE"
 mkdir -p "$PKG_DIR" "$LICENSE_DIR"
 cp "$EXE_PATH" "$PKG_DIR/"
 cp "$DLL_PATH" "$PKG_DIR/"
-cp "$INSTALL_BAT" "$PKG_DIR/"
-cp "$UNINSTALL_BAT" "$PKG_DIR/"
+cp "$REGISTER_BAT" "$PKG_DIR/"
+cp "$UNREGISTER_BAT" "$PKG_DIR/"
+cp "$RESTART_EXPLORER_BAT" "$PKG_DIR/"
 
 # Copy licenses
 cp "$ROOT_DIR/LICENSE-MIT" "$LICENSE_DIR/"

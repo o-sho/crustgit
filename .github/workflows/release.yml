@@ -79,8 +79,9 @@ jobs:
           # 1. バイナリとセットアップ用バッチを配置
           Copy-Item "target/x86_64-pc-windows-msvc/release/crustgit.exe" "$stageDir/"
           Copy-Item "target/x86_64-pc-windows-msvc/release/crustgit_shell.dll" "$stageDir/"
-          Copy-Item "scripts/install.bat" "$stageDir/"
-          Copy-Item "scripts/uninstall.bat" "$stageDir/"
+          Copy-Item "scripts/register.bat" "$stageDir/"
+          Copy-Item "scripts/unregister.bat" "$stageDir/"
+          Copy-Item "scripts/restart_explorer.bat" "$stageDir/"
 
           # 2. 本体・フォントのライセンスを配置
           Copy-Item "LICENSE-MIT" "$licenseDir/"
