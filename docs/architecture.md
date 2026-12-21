@@ -385,9 +385,9 @@ enum ViewState<T> {
   - コミット一覧上部に取得済みの最古〜最新日時と件数サマリーを表示し、上限到達時のみ同ヘッダー行右端に `[さらに読み込む (+1000件)]` を表示する。
   - `+1000件` 追加読み込み時は選択中のコミットとスクロール位置を維持し、条件変更時は上限を `1000` へリセットする。
 - **Ref パース (`%D`)**:
-  - シンボリック Ref（`*/HEAD`）・ローカルブランチ名・`HEAD` 単体を除外し、リモート参照とタグ（`tag: <name>`）を保持する。
+  - `git log` に `--decorate=full` を付与して完全修飾形式で取得し、`tag: refs/tags/...` および `refs/remotes/...`（`*/HEAD` 除外）のみを抽出する（`refs/heads/...`・`HEAD` 単体・`HEAD -> ...`・未修飾トークンは除外する）。
 - **Hash カラムの進行・分岐可視化**:
-  - 対象ブランチごとの追跡リモートを `git rev-parse --abbrev-ref --symbolic-full-name <target_ref>@{upstream}` で解決する。
+  - 対象ブランチごとの追跡リモートを `git rev-parse --symbolic-full-name <target_ref>@{upstream}` で完全修飾参照として取得し、`refs/remotes/`・`refs/heads/` プレフィックスを除去して正規化する。
   - ローカルブランチかつ追跡リモートありの場合は `git log <target> <upstream>` で双方を起点に取得する。
   - `git rev-list <upstream>..<target>`（未 Push＝薄い青）と `git rev-list <target>..<upstream>`（未 Pull / 分岐＝薄い赤）で `Hash` セル背景を塗り分ける。
   - レイアウトは `[コミットタイプバッジ] ハッシュ [先端バッジ]` 形式に統一する:
@@ -508,12 +508,13 @@ enum ViewState<T> {
 ### 3.4. Branch / Tag 画面
 
 - **データ取得 (`git for-each-ref`)**:
-  - フォーマット: `git for-each-ref --sort=refname --format="%(HEAD)%1f%(refname)%1f%(if)%(*objectname)%(then)%(*objectname:short)%(else)%(objectname:short)%(end)%1f%(if)%(*committerdate)%(then)%(*committerdate:format:%Y/%m/%d %H:%M:%S)%(else)%(committerdate:format:%Y/%m/%d %H:%M:%S)%(end)%1f%(upstream:short)%1f%(upstream:track)%1f%(symref)"`
+  - フォーマット: `git for-each-ref --sort=refname --format="%(HEAD)%1f%(refname)%1f%(if)%(*objectname)%(then)%(*objectname:short)%(else)%(objectname:short)%(end)%1f%(if)%(*committerdate)%(then)%(*committerdate:format:%Y/%m/%d %H:%M:%S)%(else)%(committerdate:format:%Y/%m/%d %H:%M:%S)%(end)%1f%(upstream)%1f%(upstream:track)%1f%(symref)"`
   - ソート順:
     - ローカルブランチ: デフォルトブランチ（`<remote>/HEAD` → `init.defaultBranch` → `main` → `master`）を先頭に固定し、それ以外は自然順ソート（Natural Sort）・昇順（大文字・小文字非区別）。
     - リモートブランチ: 自然順ソート・昇順（大文字・小文字非区別）。
     - タグ: 自然順ソート・降順（大文字・小文字非区別）。
   - 注釈付きタグはデリファレンス先（`*`）の対象コミット短縮ハッシュと日時を取得する。
+  - `%(upstream)` / `%(symref)` の完全修飾参照から `refs/remotes/`・`refs/heads/` プレフィックスを除去して正規化する。
   - `%(symref)` 非空または末尾 `/HEAD` のリモート Ref は除外する。
   - `refs/heads/` / `refs/remotes/` / `refs/tags/` で 3 リストへ振り分け、`%(upstream:track)` から `ahead` / `behind` / `[gone]` を抽出する。
   - いずれのローカルブランチも `%(HEAD) == "*"` でなければ Detached HEAD と判定し、ヘッダーに `[Create branch here...]` を表示する。
