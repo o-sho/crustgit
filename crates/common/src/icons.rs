@@ -15,6 +15,8 @@ pub const REPO: char = '\u{ea62}';
 pub const GIT_BRANCH: char = '\u{ec6f}';
 /// Changes（変更一覧画面）: `git-branch-changes`
 pub const GIT_BRANCH_STAGED_CHANGES: char = '\u{ec6c}';
+/// Conflicts（競合・Unmerged）: `git-branch-conflicts`
+pub const GIT_BRANCH_CONFLICTS: char = '\u{ec6e}';
 /// Fetch（リモート取得）: `repo-fetch`
 pub const CLOUD_DOWNLOAD: char = '\u{ec1d}';
 /// Pull: `repo-pull`
@@ -42,6 +44,8 @@ pub const INFO: char = '\u{ea74}';
 
 /// Diff（差分表示）: `git-compare`
 pub const DIFF: char = '\u{eafd}';
+/// Ignored（無視ファイル）: `diff-ignored`
+pub const DIFF_IGNORED: char = '\u{eadd}';
 /// Merge: `git-merge`
 pub const MERGE: char = '\u{eafe}';
 /// Cherry-pick: `git-commit`
@@ -230,6 +234,7 @@ mod tests {
             ("REPO", REPO),
             ("GIT_BRANCH", GIT_BRANCH),
             ("GIT_BRANCH_STAGED_CHANGES", GIT_BRANCH_STAGED_CHANGES),
+            ("GIT_BRANCH_CONFLICTS", GIT_BRANCH_CONFLICTS),
             ("CLOUD_DOWNLOAD", CLOUD_DOWNLOAD),
             ("DOWNLOAD", DOWNLOAD),
             ("CLOUD_UPLOAD", CLOUD_UPLOAD),
@@ -241,6 +246,7 @@ mod tests {
             ("SETTINGS", SETTINGS),
             ("INFO", INFO),
             ("DIFF", DIFF),
+            ("DIFF_IGNORED", DIFF_IGNORED),
             ("MERGE", MERGE),
             ("GIT_COMMIT", GIT_COMMIT),
             ("SWAP_HORIZONTAL", SWAP_HORIZONTAL),

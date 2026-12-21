@@ -364,6 +364,7 @@ pub struct ChangesApp {
     active_tab: ActiveTab,
     had_unmerged: bool,
     ignored_loaded: bool,
+    ignored_fetched: bool,
     filter_text: String,
     filtered_unmerged_count: usize,
     filtered_staged_count: usize,
@@ -430,6 +431,7 @@ impl ChangesApp {
             active_tab: ActiveTab::StagedUnstaged,
             had_unmerged: false,
             ignored_loaded: false,
+            ignored_fetched: false,
             filter_text: String::new(),
             filtered_unmerged_count: 0,
             filtered_staged_count: 0,
@@ -645,6 +647,9 @@ impl ChangesApp {
                             self.active_tab = ActiveTab::StagedUnstaged;
                         }
                         self.had_unmerged = has_unmerged;
+                        if self.ignored_loaded {
+                            self.ignored_fetched = true;
+                        }
                         self.snapshot = snap;
                         self.prune_selection_to_snapshot();
                         self.rebuild_cached_rows();
@@ -1805,12 +1810,23 @@ impl ChangesApp {
         .into()
     }
 
+    /// `Ignored` タブの表示ラベルを返します（未取得: `(-)`、初回取得中: `(...)`、取得後: `(N)`）。
+    fn ignored_tab_label(&self) -> String {
+        if self.ignored_fetched {
+            format!("Ignored ({})", self.filtered_ignored_count)
+        } else if self.ignored_loaded {
+            "Ignored (...)".to_string()
+        } else {
+            "Ignored (-)".to_string()
+        }
+    }
+
     /// ヘッダー最下段のタブバー（`Unmerged` / `Staged/Unstaged` / `Ignored`）を描画します。
     fn view_tab_bar(&self) -> Element<'_, Message> {
         let mut tabs = row![].spacing(6).align_y(Alignment::Center);
         if !self.snapshot.unmerged.is_empty() {
             tabs = tabs.push(tab_button(
-                icons::WARNING,
+                icons::GIT_BRANCH_CONFLICTS,
                 format!("Unmerged ({})", self.filtered_unmerged_count),
                 self.active_tab == ActiveTab::Unmerged,
                 Message::SwitchTab(ActiveTab::Unmerged),
@@ -1825,14 +1841,9 @@ impl ChangesApp {
             self.active_tab == ActiveTab::StagedUnstaged,
             Message::SwitchTab(ActiveTab::StagedUnstaged),
         ));
-        let ignored_label = if self.ignored_loaded {
-            format!("Ignored ({})", self.filtered_ignored_count)
-        } else {
-            "Ignored".to_string()
-        };
         tabs = tabs.push(tab_button(
-            icons::FILE,
-            ignored_label,
+            icons::DIFF_IGNORED,
+            self.ignored_tab_label(),
             self.active_tab == ActiveTab::Ignored,
             Message::SwitchTab(ActiveTab::Ignored),
         ));
@@ -4539,6 +4550,7 @@ mod tests {
             active_tab: ActiveTab::StagedUnstaged,
             had_unmerged: false,
             ignored_loaded: false,
+            ignored_fetched: false,
             filter_text: String::new(),
             filtered_unmerged_count: 0,
             filtered_staged_count: 0,
@@ -4649,6 +4661,7 @@ mod tests {
             active_tab: ActiveTab::StagedUnstaged,
             had_unmerged: false,
             ignored_loaded: false,
+            ignored_fetched: false,
             filter_text: String::new(),
             filtered_unmerged_count: 0,
             filtered_staged_count: 0,
@@ -4766,6 +4779,7 @@ mod tests {
             active_tab: ActiveTab::StagedUnstaged,
             had_unmerged: false,
             ignored_loaded: false,
+            ignored_fetched: false,
             filter_text: String::new(),
             filtered_unmerged_count: 0,
             filtered_staged_count: 0,
@@ -4836,6 +4850,7 @@ mod tests {
             active_tab: ActiveTab::StagedUnstaged,
             had_unmerged: false,
             ignored_loaded: false,
+            ignored_fetched: false,
             filter_text: String::new(),
             filtered_unmerged_count: 0,
             filtered_staged_count: 0,
@@ -4906,6 +4921,7 @@ mod tests {
             active_tab: ActiveTab::StagedUnstaged,
             had_unmerged: false,
             ignored_loaded: false,
+            ignored_fetched: false,
             filter_text: String::new(),
             filtered_unmerged_count: 0,
             filtered_staged_count: 0,
@@ -4966,6 +4982,7 @@ mod tests {
             active_tab: ActiveTab::StagedUnstaged,
             had_unmerged: false,
             ignored_loaded: false,
+            ignored_fetched: false,
             filter_text: String::new(),
             filtered_unmerged_count: 0,
             filtered_staged_count: 0,
@@ -5075,6 +5092,7 @@ mod tests {
             active_tab: ActiveTab::StagedUnstaged,
             had_unmerged: false,
             ignored_loaded: false,
+            ignored_fetched: false,
             filter_text: String::new(),
             filtered_unmerged_count: 0,
             filtered_staged_count: 0,
@@ -5145,6 +5163,7 @@ mod tests {
             active_tab: ActiveTab::StagedUnstaged,
             had_unmerged: false,
             ignored_loaded: false,
+            ignored_fetched: false,
             filter_text: String::new(),
             filtered_unmerged_count: 0,
             filtered_staged_count: 0,
@@ -5230,6 +5249,7 @@ mod tests {
             active_tab: ActiveTab::StagedUnstaged,
             had_unmerged: false,
             ignored_loaded: false,
+            ignored_fetched: false,
             filter_text: String::new(),
             filtered_unmerged_count: 0,
             filtered_staged_count: 0,
@@ -5299,6 +5319,7 @@ mod tests {
             active_tab: ActiveTab::StagedUnstaged,
             had_unmerged: false,
             ignored_loaded: false,
+            ignored_fetched: false,
             filter_text: String::new(),
             filtered_unmerged_count: 0,
             filtered_staged_count: 0,
@@ -5406,15 +5427,30 @@ mod tests {
             can_merge: false,
         });
 
+        assert_eq!(app.ignored_tab_label(), "Ignored (-)");
         let _ = app.update(Message::SwitchTab(ActiveTab::Ignored));
         assert_eq!(app.active_tab, ActiveTab::Ignored);
         assert!(app.ignored_loaded);
+        assert!(!app.ignored_fetched);
+        assert_eq!(app.ignored_tab_label(), "Ignored (...)");
         assert!(app.selected_section.is_none());
         assert!(app.selected_paths.is_empty());
         assert!(app.last_selected_path.is_none());
         assert!(app.context_menu.is_none());
         assert_eq!(app.changes_scroll_offset, 120.0);
         assert_eq!(app.scroll_offset_y, 0.0);
+
+        // スナップショット読み込み完了後は Ignored (N) 表記になる
+        let req_id = app.request_id;
+        let _ = app.update(Message::SnapshotLoaded {
+            request_id: req_id,
+            result: Ok(ChangesSnapshot {
+                ignored: vec![make_test_fc("!!", "target/")],
+                ..Default::default()
+            }),
+        });
+        assert!(app.ignored_fetched);
+        assert_eq!(app.ignored_tab_label(), "Ignored (1)");
 
         // Ignored タブでスクロール後に StagedUnstaged へ戻すと元のスクロール位置が復元される
         app.scroll_offset_y = 48.0;
@@ -5502,6 +5538,7 @@ mod tests {
     fn test_filter_no_match_renders_empty_state_without_panic() {
         let mut app = make_test_app_for_tabs();
         app.ignored_loaded = true;
+        app.ignored_fetched = true;
         app.snapshot = ChangesSnapshot {
             unmerged: vec![make_test_fc("UU", "conflict.rs")],
             staged: vec![make_test_fc("M ", "staged.rs")],

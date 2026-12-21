@@ -399,9 +399,9 @@
     - フィルタ入力欄（プレースホルダー `Filter files...` / `ファイルを絞り込み...`、`Filter:` ラベルなし、クリア用 `x` ボタン付き）を幅いっぱいに配置する。
   - **5 行目（タブバー）**:
     - `branch_tag.rs` と同様のスタイル（`TabActiveBg` / `TabActiveBorder` / `TabInactiveBg` / `TabHoverBg`、`spacing(6)`）でタブバーを配置する。各件数はフィルタ後の表示件数に連動する。
-    - 1. `Unmerged (N)`: コンフリクト（`unmerged`）が 1 件以上存在するときのみ左端に表示し、発生時に自動でこのタブへ切り替える（コンフリクト解消で 0 件になった場合は自動で `Staged/Unstaged` タブへ戻る）。アイコンは `WARNING`。
+    - 1. `Unmerged (N)`: コンフリクト（`unmerged`）が 1 件以上存在するときのみ左端に表示し、発生時に自動でこのタブへ切り替える（コンフリクト解消で 0 件になった場合は自動で `Staged/Unstaged` タブへ戻る）。アイコンは `GIT_BRANCH_CONFLICTS`。
     - 2. `Staged/Unstaged (N)`: 常時表示（既定アクティブ）。件数は Staged＋Unstaged の合計。アイコンは `GIT_BRANCH_STAGED_CHANGES`。
-    - 3. `Ignored` / `Ignored (N)`: 常時表示。初回選択時に `ignored_loaded = true` として `--ignored` 付きスナップショットを遅延取得し、取得後は `Ignored (N)` 表記となる。アイコンは `FILE`。
+    - 3. `Ignored (-)` / `Ignored (...)` / `Ignored (N)`: 常時表示。未取得時は `Ignored (-)`、初回選択時の読み込み中は `Ignored (...)` を表示する。初回選択時に `ignored_loaded = true` として `--ignored` 付きスナップショットを遅延取得し、取得完了後は `ignored_fetched = true` となって `Ignored (N)` 表記となる。アイコンは `DIFF_IGNORED`。
 - **セクション見出し・リスト行**:
   - リストコンテナ全体を `SurfacePanelBg` ＋ `1px` 枠線（`SurfacePanelBorder`、角丸 `4.0px`）で囲む。
   - タブごとの一覧構成:
