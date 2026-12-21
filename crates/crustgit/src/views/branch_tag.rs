@@ -20,12 +20,12 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Point, Size, T
 
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
 use crate::git_runner::{
-    new_git_command, new_git_command_with_askpass, resolve_git_dir, suppress_askpass_git_env,
-    validate_remote_name,
+    check_ref_name_conflict, new_git_command, new_git_command_with_askpass, resolve_git_dir,
+    suppress_askpass_git_env, validate_git_ref_name, validate_remote_name, RefTargetKind,
 };
 use crate::i18n::{
     tr, tr_behind_warning, tr_delete_branch_confirm, tr_fetch_all_branches_confirm,
-    tr_force_delete_branch_confirm, tr_use_upstream_latest, Lang, TextKey,
+    tr_force_delete_branch_confirm, tr_ref_conflict, tr_use_upstream_latest, Lang, TextKey,
 };
 use crate::logger;
 use crate::settings::AppSettings;
@@ -1028,7 +1028,7 @@ impl BranchTagView {
                                     "fetch".to_string(),
                                     "--".to_string(),
                                     remote.to_string(),
-                                    format!("{remote_branch}:{name}"),
+                                    format!("refs/heads/{remote_branch}:refs/heads/{name}"),
                                 ],
                                 true,
                             );
@@ -1095,6 +1095,22 @@ impl BranchTagView {
             }
             Message::SwitchRemote(name) => {
                 self.context_menu = None;
+                if let Some((_, local_short)) = name.split_once('/') {
+                    if validate_git_ref_name(local_short).is_err() {
+                        self.error_dialog =
+                            Some(tr(self.lang, TextKey::InvalidRefName).to_string());
+                        return Task::none();
+                    }
+                    if let Err(conflict) = check_ref_name_conflict(
+                        &self.working_dir,
+                        local_short,
+                        RefTargetKind::Branch,
+                        None,
+                    ) {
+                        self.error_dialog = Some(tr_ref_conflict(self.lang, &conflict));
+                        return Task::none();
+                    }
+                }
                 return self.dispatch_console(vec![
                     "switch".to_string(),
                     self.working_dir.to_string_lossy().to_string(),
@@ -1105,12 +1121,25 @@ impl BranchTagView {
             }
             Message::CreateLocalBranch(local_short, remote_ref) => {
                 self.context_menu = None;
+                if validate_git_ref_name(&local_short).is_err() {
+                    self.error_dialog = Some(tr(self.lang, TextKey::InvalidRefName).to_string());
+                    return Task::none();
+                }
+                if let Err(conflict) = check_ref_name_conflict(
+                    &self.working_dir,
+                    &local_short,
+                    RefTargetKind::Branch,
+                    None,
+                ) {
+                    self.error_dialog = Some(tr_ref_conflict(self.lang, &conflict));
+                    return Task::none();
+                }
                 return self.run_light_action(
                     vec![
                         "branch".to_string(),
                         "--".to_string(),
                         local_short,
-                        remote_ref,
+                        format!("refs/remotes/{remote_ref}"),
                     ],
                     false,
                 );
@@ -1174,14 +1203,34 @@ impl BranchTagView {
                 let valid = self
                     .create_dialog
                     .as_ref()
-                    .is_some_and(|d| crate::git_runner::validate_git_ref_name(&d.name).is_ok());
+                    .is_some_and(|d| validate_git_ref_name(&d.name).is_ok());
                 if valid {
+                    let name = self
+                        .create_dialog
+                        .as_ref()
+                        .map(|d| d.name.trim().to_string())
+                        .unwrap_or_default();
+                    if let Err(conflict) = check_ref_name_conflict(
+                        &self.working_dir,
+                        &name,
+                        RefTargetKind::Branch,
+                        None,
+                    ) {
+                        self.error_dialog = Some(tr_ref_conflict(self.lang, &conflict));
+                        return Task::none();
+                    }
                     if let Some(d) = self.create_dialog.take() {
                         let name = d.name.trim().to_string();
                         let actual_base = if d.use_upstream {
                             d.behind_upstream
                                 .as_ref()
-                                .map(|(up, _)| up.clone())
+                                .map(|(up, _)| {
+                                    if up.starts_with("refs/") {
+                                        up.clone()
+                                    } else {
+                                        format!("refs/remotes/{up}")
+                                    }
+                                })
                                 .unwrap_or(d.base_ref)
                         } else {
                             d.base_ref
@@ -1224,9 +1273,21 @@ impl BranchTagView {
                     let new_name = d.new_name.trim();
                     !new_name.is_empty()
                         && new_name != d.old_name
-                        && crate::git_runner::validate_git_ref_name(new_name).is_ok()
+                        && validate_git_ref_name(new_name).is_ok()
                 });
                 if valid {
+                    if let Some(d) = self.rename_dialog.as_ref() {
+                        let new_name = d.new_name.trim();
+                        if let Err(conflict) = check_ref_name_conflict(
+                            &self.working_dir,
+                            new_name,
+                            RefTargetKind::Branch,
+                            Some(&d.old_name),
+                        ) {
+                            self.error_dialog = Some(tr_ref_conflict(self.lang, &conflict));
+                            return Task::none();
+                        }
+                    }
                     if let Some(d) = self.rename_dialog.take() {
                         let new_name = d.new_name.trim().to_string();
                         return self.run_light_action(
@@ -1392,7 +1453,8 @@ impl BranchTagView {
             layers.push(self.view_rename_modal(d));
         } else if let Some(d) = &self.delete_dialog {
             layers.push(self.view_delete_modal(d));
-        } else if let Some(err) = &self.error_dialog {
+        }
+        if let Some(err) = &self.error_dialog {
             layers.push(self.view_error_modal(err));
         }
 
@@ -1986,7 +2048,7 @@ impl BranchTagView {
                         icons::GIT_BRANCH,
                         "Create new branch...",
                         (!locked).then(|| Message::OpenCreateBranch {
-                            base_ref: item.name.clone(),
+                            base_ref: format!("refs/heads/{}", item.name),
                             behind_upstream,
                             force_no_track: false,
                         }),
@@ -2022,7 +2084,7 @@ impl BranchTagView {
                     items = items.push(menu_item(
                         icons::MERGE,
                         merge_label,
-                        can_merge.then(|| Message::OpenMerge(item.name.clone())),
+                        can_merge.then(|| Message::OpenMerge(format!("refs/heads/{}", item.name))),
                     ));
 
                     items = items.push(menu_item(
@@ -2084,7 +2146,7 @@ impl BranchTagView {
                         icons::GIT_BRANCH,
                         "Create new branch...",
                         (!locked).then(|| Message::OpenCreateBranch {
-                            base_ref: item.name.clone(),
+                            base_ref: format!("refs/remotes/{}", item.name),
                             behind_upstream: None,
                             force_no_track: true,
                         }),
@@ -2095,7 +2157,7 @@ impl BranchTagView {
                         icons::MERGE,
                         merge_label,
                         (current_branch.is_some() && !locked)
-                            .then(|| Message::OpenMerge(item.name.clone())),
+                            .then(|| Message::OpenMerge(format!("refs/remotes/{}", item.name))),
                     ));
 
                     items = items.push(menu_item(
@@ -2141,7 +2203,7 @@ impl BranchTagView {
                         icons::GIT_BRANCH,
                         "Create new branch...",
                         (!locked).then(|| Message::OpenCreateBranch {
-                            base_ref: item.name.clone(),
+                            base_ref: format!("refs/tags/{}", item.name),
                             behind_upstream: None,
                             force_no_track: false,
                         }),
@@ -2229,9 +2291,16 @@ impl BranchTagView {
             ok_btn
         };
 
+        let base_display = d
+            .base_ref
+            .strip_prefix("refs/heads/")
+            .or_else(|| d.base_ref.strip_prefix("refs/remotes/"))
+            .or_else(|| d.base_ref.strip_prefix("refs/tags/"))
+            .unwrap_or(&d.base_ref);
+
         let mut col = column![
             text("Create New Branch").size(16),
-            text(format!("Base: {}", d.base_ref))
+            text(format!("Base: {base_display}"))
                 .size(12)
                 .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary)),
         ]
@@ -2242,7 +2311,7 @@ impl BranchTagView {
             col = col.push(badge_container(
                 row![
                     text(ICON_WARNING).font(ICON_FONT).size(12),
-                    text(tr_behind_warning(self.lang, &d.base_ref, *behind)).size(12),
+                    text(tr_behind_warning(self.lang, base_display, *behind)).size(12),
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),
@@ -2706,7 +2775,7 @@ pub fn load_branch_tag_snapshot(working_dir: &Path) -> Result<BranchTagSnapshot,
     cmd.args([
         "for-each-ref",
         "--sort=refname",
-        "--format=%(HEAD)%1f%(refname)%1f%(if)%(*objectname)%(then)%(*objectname:short)%(else)%(objectname:short)%(end)%1f%(if)%(*committerdate)%(then)%(*committerdate:format-local:%Y/%m/%d %H:%M:%S)%(else)%(committerdate:format-local:%Y/%m/%d %H:%M:%S)%(end)%1f%(upstream:short)%1f%(upstream:track)%1f%(symref:short)%1f%(objecttype)%1f%(taggername)%1f%(taggerdate:format-local:%Y/%m/%d %H:%M:%S)%1f%(contents)%1e",
+        "--format=%(HEAD)%1f%(refname)%1f%(if)%(*objectname)%(then)%(*objectname:short)%(else)%(objectname:short)%(end)%1f%(if)%(*committerdate)%(then)%(*committerdate:format-local:%Y/%m/%d %H:%M:%S)%(else)%(committerdate:format-local:%Y/%m/%d %H:%M:%S)%(end)%1f%(upstream)%1f%(upstream:track)%1f%(symref)%1f%(objecttype)%1f%(taggername)%1f%(taggerdate:format-local:%Y/%m/%d %H:%M:%S)%1f%(contents)%1e",
         "--",
         "refs/heads",
         "refs/remotes",
@@ -2889,10 +2958,18 @@ fn parse_for_each_ref_record(record: &str, snap: &mut BranchTagSnapshot) {
     let contents = parts.next().map(str::trim).unwrap_or("");
 
     let is_gone = track_raw.contains("[gone]");
-    let upstream = if upstream_raw.is_empty() || is_gone {
+    let upstream_norm = upstream_raw
+        .strip_prefix("refs/remotes/")
+        .or_else(|| upstream_raw.strip_prefix("refs/heads/"))
+        .unwrap_or(upstream_raw);
+    let symref_norm = symref_raw
+        .strip_prefix("refs/remotes/")
+        .or_else(|| symref_raw.strip_prefix("refs/heads/"))
+        .unwrap_or(symref_raw);
+    let upstream = if upstream_norm.is_empty() || is_gone {
         None
     } else {
-        Some(upstream_raw.to_string())
+        Some(upstream_norm.to_string())
     };
     let (ahead, behind) = parse_track_counts(track_raw);
 
@@ -2911,8 +2988,9 @@ fn parse_for_each_ref_record(record: &str, snap: &mut BranchTagSnapshot) {
         });
     } else if let Some(name) = full_ref.strip_prefix("refs/remotes/") {
         if name.ends_with("/HEAD") {
-            if !symref_raw.is_empty() {
-                snap.protected_remote_branches.insert(symref_raw.to_string());
+            if !symref_norm.is_empty() {
+                snap.protected_remote_branches
+                    .insert(symref_norm.to_string());
             }
             return;
         }
@@ -3395,6 +3473,22 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_for_each_ref_normalizes_full_upstream_and_symref() {
+        let sample = concat!(
+            "*\x1frefs/heads/main\x1fa1b2c3d\x1f2026/11/18 14:30:12\x1frefs/remotes/origin/main\x1f[ahead 1]\x1f\n",
+            " \x1frefs/heads/local-track\x1fa1b2c3d\x1f2026/11/18 14:30:12\x1frefs/heads/main\x1f\x1f\n",
+            " \x1frefs/remotes/origin/HEAD\x1fa1b2c3d\x1f2026/11/18 14:30:12\x1f\x1f\x1frefs/remotes/origin/main\n",
+            " \x1frefs/remotes/origin/main\x1fa1b2c3d\x1f2026/11/18 14:30:12\x1f\x1f\x1f\n",
+        );
+        let snap = parse_for_each_ref(sample);
+        let main_branch = snap.local.iter().find(|b| b.name == "main").unwrap();
+        assert_eq!(main_branch.upstream.as_deref(), Some("origin/main"));
+        let local_track = snap.local.iter().find(|b| b.name == "local-track").unwrap();
+        assert_eq!(local_track.upstream.as_deref(), Some("main"));
+        assert!(snap.protected_remote_branches.contains("origin/main"));
+    }
+
+    #[test]
     fn test_parse_for_each_ref_annotated_tag_with_rs() {
         let sample = concat!(
             " \x1frefs/tags/v2.0.0\x1fdeadbee\x1f2026/12/01 10:00:00\x1f\x1f\x1f\x1ftag\x1fAlice\x1f2026/12/01 10:05:00\x1fRelease v2.0.0\n\nSecond line\x1e",
@@ -3679,5 +3773,45 @@ mod tests {
             tag_names,
             vec!["v2.0", "v1.10.0", "v1.2.1", "v1.2.0", "v0.9.0"]
         );
+    }
+
+    #[test]
+    fn test_error_dialog_overlays_create_and_rename_modals() {
+        let mut view = make_test_view();
+        view.create_dialog = Some(CreateBranchDialogState {
+            name: "-bad".to_string(),
+            base_ref: "refs/heads/main".to_string(),
+            switch_after_create: true,
+            behind_upstream: None,
+            use_upstream: false,
+            force_no_track: false,
+        });
+
+        // 不正ブランチ名で確定 → create_dialog を維持したまま error_dialog を設定
+        let _ = view.update(Message::ConfirmCreateBranch);
+        assert!(view.create_dialog.is_some());
+        assert!(view.error_dialog.is_some());
+
+        // create_dialog と error_dialog の同時表示状態で view() がパニックしないこと
+        let _ = view.view();
+
+        // DismissError 後に error_dialog が閉じ、元の入力モーダルへ復帰できること
+        let _ = view.update(Message::DismissError);
+        assert!(view.error_dialog.is_none());
+        assert!(view.create_dialog.is_some());
+
+        // rename_dialog でも同様に維持・復帰・描画できること
+        view.create_dialog = None;
+        view.rename_dialog = Some(RenameDialogState {
+            old_name: "main".to_string(),
+            new_name: "bad..name".to_string(),
+        });
+        let _ = view.update(Message::ConfirmRenameBranch);
+        assert!(view.rename_dialog.is_some());
+        assert!(view.error_dialog.is_some());
+        let _ = view.view();
+        let _ = view.update(Message::DismissError);
+        assert!(view.error_dialog.is_none());
+        assert!(view.rename_dialog.is_some());
     }
 }

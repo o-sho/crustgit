@@ -17,9 +17,10 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Point, Task};
 
 use crate::fonts::{icons, ICON_FONT};
 use crate::git_runner::{
-    format_git_command_error, new_git_command, resolve_git_dir, strip_unc_prefix,
+    check_ref_name_conflict, format_git_command_error, new_git_command, resolve_git_dir,
+    strip_unc_prefix, RefTargetKind,
 };
-use crate::i18n::{tr, Lang, TextKey};
+use crate::i18n::{tr, tr_ref_conflict, Lang, TextKey};
 use crate::logger;
 use crate::settings::{detect_external_tools, AppSettings, DiffMergeToolKind};
 use crate::views::changes_data::{
@@ -930,6 +931,15 @@ impl ChangesApp {
                         self.active_modal = Some(ActiveModal::Error(
                             tr(self.lang(), TextKey::InvalidRefName).to_string(),
                         ));
+                        return Task::none();
+                    }
+                    if let Err(conflict) =
+                        check_ref_name_conflict(&self.working_dir, &b, RefTargetKind::Branch, None)
+                    {
+                        self.active_modal = Some(ActiveModal::Error(tr_ref_conflict(
+                            self.lang(),
+                            &conflict,
+                        )));
                         return Task::none();
                     }
                     cmds.push(vec!["switch".into(), "-c".into(), b]);

@@ -132,11 +132,11 @@ pub fn to_short_hash(full_hash: &str) -> String {
     full_hash.chars().take(7).collect()
 }
 
-/// `git log` の `%D` 装飾文字列をパースして `RefBadge` のリストを返します。
+/// `git log --decorate=full` の `%D` 装飾文字列をパースして `RefBadge` のリストを返します。
 ///
-/// - `tag: <name>` は `RefBadge::Tag(<name>)` としてすべて保持します。
-/// - リモート参照（`/` を含み `HEAD -> ` ではないもの、例: `origin/main`）は `RefBadge::Remote` として保持します。
-/// - ローカルブランチ名や `HEAD` 単体は無視します。
+/// - `tag: refs/tags/<name>`（または `tag: <name>`）は `RefBadge::Tag(<name>)` としてすべて保持します。
+/// - リモート参照（`refs/remotes/<remote>/<branch>`、ただし `.../HEAD` を除く）は `RefBadge::Remote` として保持します。
+/// - ローカルブランチ（`refs/heads/...`）・`HEAD` 単体・`HEAD -> ...`・未修飾トークンは無視します。
 pub fn parse_ref_badges(decorations: &str) -> Vec<RefBadge> {
     let mut badges = Vec::new();
     for raw in decorations.split(',') {
@@ -146,18 +146,26 @@ pub fn parse_ref_badges(decorations: &str) -> Vec<RefBadge> {
         }
         if let Some(tag_name) = token.strip_prefix("tag: ") {
             let tag = tag_name.trim();
+            let tag = tag.strip_prefix("refs/tags/").unwrap_or(tag);
             if !tag.is_empty() {
                 badges.push(RefBadge::Tag(tag.to_string()));
             }
             continue;
         }
-        // "HEAD -> main" や "HEAD"、および "origin/HEAD" 等のシンボリックRefは除外する
-        if token == "HEAD" || token.starts_with("HEAD -> ") || token.ends_with("/HEAD") {
+        // "HEAD -> ...", "HEAD", ローカルブランチ, ".../HEAD" シンボリックRefは除外する
+        if token == "HEAD"
+            || token.starts_with("HEAD -> ")
+            || token.starts_with("refs/heads/")
+            || token.ends_with("/HEAD")
+        {
             continue;
         }
-        // リモート追跡ブランチ（例: "origin/main", "upstream/feature/x"）を保持する
-        if token.contains('/') {
-            badges.push(RefBadge::Remote(token.to_string()));
+        // リモート追跡ブランチ（例: "refs/remotes/origin/main"）のみ保持する
+        if let Some(remote) = token.strip_prefix("refs/remotes/") {
+            let remote = remote.trim();
+            if !remote.is_empty() {
+                badges.push(RefBadge::Remote(remote.to_string()));
+            }
         }
     }
     badges
@@ -254,12 +262,17 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
     // 上流追跡ブランチ名と Ahead / Behind 数（上流ブランチが存在する場合）
     if !snap.is_detached {
         if let Ok(up_out) = new_git_command(working_dir, false)
-            .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
+            .args(["rev-parse", "--symbolic-full-name", "@{upstream}"])
             .output()
             && up_out.status.success() {
-                let up = String::from_utf8_lossy(&up_out.stdout).trim().to_string();
+                let raw = String::from_utf8_lossy(&up_out.stdout);
+                let s = raw.trim();
+                let up = s
+                    .strip_prefix("refs/remotes/")
+                    .or_else(|| s.strip_prefix("refs/heads/"))
+                    .unwrap_or(s);
                 if !up.is_empty() {
-                    snap.upstream_branch = Some(up);
+                    snap.upstream_branch = Some(up.to_string());
                 }
             }
         if let Ok(ab_out) = new_git_command(working_dir, false)
@@ -279,7 +292,7 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
     if let Ok(refs_out) = new_git_command(working_dir, false)
         .args([
             "for-each-ref",
-            "--format=%(refname:short)%09%(symref)",
+            "--format=%(refname)%09%(symref)",
             "refs/heads",
             "refs/remotes",
         ])
@@ -288,10 +301,20 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
             let text = String::from_utf8_lossy(&refs_out.stdout);
             for line in text.lines() {
                 let mut cols = line.splitn(2, '\t');
-                let name = cols.next().unwrap_or("").trim();
+                let full_ref = cols.next().unwrap_or("").trim();
                 let symref = cols.next().unwrap_or("").trim();
                 // シンボリックRef（例: origin/HEAD）は除外する
-                if !name.is_empty() && symref.is_empty() {
+                if !symref.is_empty() {
+                    continue;
+                }
+                let is_remote = full_ref.starts_with("refs/remotes/");
+                let Some(name) = full_ref
+                    .strip_prefix("refs/heads/")
+                    .or_else(|| full_ref.strip_prefix("refs/remotes/"))
+                else {
+                    continue;
+                };
+                if !name.is_empty() && !(is_remote && name.ends_with("/HEAD")) {
                     snap.branches.push(name.to_string());
                 }
             }
@@ -299,18 +322,48 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
     snap
 }
 
+/// 短縮ブランチ名を完全修飾参照（`refs/heads/...` / `refs/remotes/...`）へ解決します。
+///
+/// 空文字・`HEAD`・既に `refs/` 始まり・40桁16進ハッシュはそのまま返します。
+/// 同名タグが存在する場合でもブランチ側を優先して解決します。
+pub(crate) fn resolve_branch_full_ref(working_dir: &Path, target_ref: &str) -> String {
+    let target = target_ref.trim();
+    if target.is_empty() {
+        return "HEAD".to_string();
+    }
+    if target == "HEAD"
+        || target.starts_with("refs/")
+        || (target.len() == 40 && target.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return target.to_string();
+    }
+    let head_ref = format!("refs/heads/{target}");
+    if new_git_command(working_dir, false)
+        .args(["rev-parse", "--verify", "--quiet", &head_ref])
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        return head_ref;
+    }
+    let remote_ref = format!("refs/remotes/{target}");
+    if new_git_command(working_dir, false)
+        .args(["rev-parse", "--verify", "--quiet", &remote_ref])
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        return remote_ref;
+    }
+    target.to_string()
+}
+
 /// 指定された `target_ref` のフルハッシュを解決します。
 pub fn resolve_ref_full_hash(working_dir: &Path, target_ref: &str) -> Option<String> {
-    let r = if target_ref.trim().is_empty() {
-        "HEAD"
-    } else {
-        target_ref.trim()
-    };
-    if crate::git_runner::validate_revision_arg(r).is_err() {
+    let r = resolve_branch_full_ref(working_dir, target_ref);
+    if crate::git_runner::validate_revision_arg(&r).is_err() {
         return None;
     }
     new_git_command(working_dir, false)
-        .args(["rev-parse", "--verify", r])
+        .args(["rev-parse", "--verify", &r])
         .output()
         .ok()
         .filter(|o| o.status.success())
@@ -321,10 +374,18 @@ pub fn resolve_ref_full_hash(working_dir: &Path, target_ref: &str) -> Option<Str
 /// 指定された `target_ref` がリモートブランチ（`refs/remotes/<target_ref>`）かどうかを判定します。
 pub fn is_remote_ref(working_dir: &Path, target_ref: &str) -> bool {
     let target = target_ref.trim();
-    if target.is_empty() || target == "HEAD" {
+    if target.is_empty()
+        || target == "HEAD"
+        || target.starts_with("refs/heads/")
+        || target.starts_with("refs/tags/")
+    {
         return false;
     }
-    let ref_path = format!("refs/remotes/{target}");
+    let ref_path = if target.starts_with("refs/remotes/") {
+        target.to_string()
+    } else {
+        format!("refs/remotes/{target}")
+    };
     new_git_command(working_dir, false)
         .args(["rev-parse", "--verify", "--quiet", &ref_path])
         .output()
@@ -343,20 +404,36 @@ pub fn resolve_upstream_branch(working_dir: &Path, target_ref: &str) -> Option<S
         target_ref.trim()
     };
     if is_remote_ref(working_dir, target) {
-        return Some(target.to_string());
+        return Some(
+            target
+                .strip_prefix("refs/remotes/")
+                .unwrap_or(target)
+                .to_string(),
+        );
     }
 
-    let query = if target == "HEAD" {
+    let resolved = resolve_branch_full_ref(working_dir, target);
+    let query = if resolved == "HEAD" {
         "@{upstream}".to_string()
+    } else if let Some(local_name) = resolved.strip_prefix("refs/heads/") {
+        // Git の `<branch>@{upstream}` は短縮ブランチ名のみ受け付けるため `refs/heads/` を除去する
+        format!("{local_name}@{{upstream}}")
     } else {
-        format!("{target}@{{upstream}}")
+        format!("{resolved}@{{upstream}}")
     };
     new_git_command(working_dir, false)
-        .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", &query])
+        .args(["rev-parse", "--symbolic-full-name", &query])
         .output()
         .ok()
         .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .map(|o| {
+            let raw = String::from_utf8_lossy(&o.stdout);
+            let s = raw.trim();
+            s.strip_prefix("refs/remotes/")
+                .or_else(|| s.strip_prefix("refs/heads/"))
+                .unwrap_or(s)
+                .to_string()
+        })
         .filter(|s| !s.is_empty())
 }
 
@@ -375,11 +452,8 @@ pub fn fetch_branch_divergence_sets(
     let Some(up) = upstream_branch.filter(|s| !s.is_empty()) else {
         return (HashSet::new(), HashSet::new());
     };
-    let target = if target_ref.trim().is_empty() {
-        "HEAD"
-    } else {
-        target_ref.trim()
-    };
+    let target = resolve_branch_full_ref(working_dir, target_ref);
+    let up_ref = resolve_branch_full_ref(working_dir, up);
 
     let collect_rev_list = |range: &str| -> HashSet<String> {
         new_git_command(working_dir, false)
@@ -397,8 +471,8 @@ pub fn fetch_branch_divergence_sets(
             .unwrap_or_default()
     };
 
-    let ahead = collect_rev_list(&format!("{up}..{target}"));
-    let behind = collect_rev_list(&format!("{target}..{up}"));
+    let ahead = collect_rev_list(&format!("{up_ref}..{target}"));
+    let behind = collect_rev_list(&format!("{target}..{up_ref}"));
     (ahead, behind)
 }
 
@@ -408,12 +482,8 @@ pub fn fetch_first_parent_hashes(
     target_ref: &str,
     limit: Option<usize>,
 ) -> HashSet<String> {
-    let target = if target_ref.trim().is_empty() {
-        "HEAD"
-    } else {
-        target_ref.trim()
-    };
-    if crate::git_runner::validate_revision_arg(target).is_err() {
+    let target = resolve_branch_full_ref(working_dir, target_ref);
+    if crate::git_runner::validate_revision_arg(&target).is_err() {
         return HashSet::new();
     }
     let mut cmd = new_git_command(working_dir, false);
@@ -421,7 +491,7 @@ pub fn fetch_first_parent_hashes(
     if let Some(n) = limit {
         cmd.args(["-n", &n.to_string()]);
     }
-    cmd.arg(target);
+    cmd.arg(&target);
     cmd.output()
         .ok()
         .filter(|o| o.status.success())
@@ -475,6 +545,7 @@ fn fetch_single_commit_log_with_filters(
     cmd.args([
         "log",
         "-z",
+        "--decorate=full",
         "--no-walk",
         "-n",
         "1",
@@ -520,15 +591,19 @@ pub fn fetch_commit_logs(
     show_out_of_scope: bool,
     rel_anchor_path: Option<&str>,
 ) -> Result<Vec<CommitEntry>, String> {
-    let target = if target_ref.trim().is_empty() {
+    let raw_target = if target_ref.trim().is_empty() {
         "HEAD"
     } else {
         target_ref.trim()
     };
-    if let Err(e) = crate::git_runner::validate_revision_arg(target) {
+    if let Err(e) = crate::git_runner::validate_revision_arg(raw_target) {
         return Err(e.to_string());
     }
-    let upstream = resolve_upstream_branch(working_dir, target);
+    let target = resolve_branch_full_ref(working_dir, raw_target);
+    let upstream = resolve_upstream_branch(working_dir, raw_target);
+    let upstream_full = upstream
+        .as_deref()
+        .map(|u| resolve_branch_full_ref(working_dir, u));
 
     let trimmed_query = search_query.trim();
     if search_kind == SearchKind::Hash && !trimmed_query.is_empty() {
@@ -539,10 +614,10 @@ pub fn fetch_commit_logs(
         // 4文字以上の16進数ハッシュは git rev-parse で直接解決を試み、
         // limit（1000件）より古い履歴にあるコミットも取得できるようにする
         if let Some(resolved_hash) = resolve_commit_hash_prefix(working_dir, &needle) {
-            let reachable = is_commit_ancestor_of(working_dir, &resolved_hash, target)
-                || upstream
+            let reachable = is_commit_ancestor_of(working_dir, &resolved_hash, &target)
+                || upstream_full
                     .as_deref()
-                    .filter(|u| *u != target)
+                    .filter(|u| *u != target.as_str())
                     .is_some_and(|u| is_commit_ancestor_of(working_dir, &resolved_hash, u));
             if !reachable {
                 return Ok(Vec::new());
@@ -562,6 +637,7 @@ pub fn fetch_commit_logs(
     cmd.args([
         "log",
         "-z",
+        "--decorate=full",
         "-n",
         &limit.to_string(),
         "--pretty=format:%H%x1f%P%x1f%D%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%ad",
@@ -591,12 +667,13 @@ pub fn fetch_commit_logs(
         }
     }
 
-    cmd.arg(target);
+    cmd.arg(&target);
     // ローカルブランチ表示時は追跡リモートも併せて渡し、Reset 後や未 Pull 時の分岐を可視化する
-    if let Some(upstream) = upstream
-        && upstream != target {
-            cmd.arg(upstream);
-        }
+    if let Some(up_full) = upstream_full
+        && up_full != target
+    {
+        cmd.arg(up_full);
+    }
 
     if !show_out_of_scope
         && let Some(rel) = rel_anchor_path.map(str::trim).filter(|s| !s.is_empty() && *s != ".") {
@@ -629,12 +706,8 @@ pub fn fetch_surrounding_commits(
     target_ref: &str,
     center_full_hash: &str,
 ) -> Result<(Vec<CommitEntry>, Option<usize>), String> {
-    let target = if target_ref.trim().is_empty() {
-        "HEAD"
-    } else {
-        target_ref.trim()
-    };
-    if let Err(e) = crate::git_runner::validate_revision_arg(target) {
+    let target = resolve_branch_full_ref(working_dir, target_ref);
+    if let Err(e) = crate::git_runner::validate_revision_arg(&target) {
         return Err(e.to_string());
     }
     if let Err(e) = crate::git_runner::validate_revision_arg(center_full_hash) {
@@ -648,6 +721,7 @@ pub fn fetch_surrounding_commits(
         .args([
             "log",
             "-z",
+            "--decorate=full",
             &range,
             "--reverse",
             "-n",
@@ -667,6 +741,7 @@ pub fn fetch_surrounding_commits(
         .args([
             "log",
             "-z",
+            "--decorate=full",
             center_full_hash,
             "-n",
             "51",
@@ -764,6 +839,7 @@ pub fn fetch_merged_commit_entries(
         .args([
             "log",
             "-z",
+            "--decorate=full",
             &range,
             "--pretty=format:%H%x1f%P%x1f%D%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%ad",
             "--date=format-local:%Y/%m/%d %H:%M:%S",
@@ -1264,12 +1340,22 @@ mod tests {
     #[test]
     fn test_parse_ref_badges() {
         let badges = parse_ref_badges(
-            "HEAD -> main, origin/HEAD, origin/main, tag: v1.0.0, tag: v1.0.1, dev",
+            "HEAD -> refs/heads/v1, tag: refs/tags/v1, refs/heads/feature/foo, refs/remotes/origin/main, refs/remotes/origin/HEAD",
         );
         assert_eq!(
             badges,
             vec![
+                RefBadge::Tag("v1".to_string()),
                 RefBadge::Remote("origin/main".to_string()),
+            ]
+        );
+        // 未修飾トークンやタグプレフィックスなしのローカルブランチも無視されること
+        let badges2 = parse_ref_badges(
+            "HEAD, HEAD -> refs/heads/main, refs/remotes/origin/HEAD, tag: refs/tags/v1.0.0, tag: v1.0.1, dev, feature/bar, origin/main",
+        );
+        assert_eq!(
+            badges2,
+            vec![
                 RefBadge::Tag("v1.0.0".to_string()),
                 RefBadge::Tag("v1.0.1".to_string()),
             ]
@@ -1278,7 +1364,7 @@ mod tests {
 
     #[test]
     fn test_parse_commit_log_output_multiline_and_merge() {
-        let rec1 = b"1111111111111111111111111111111111111111\x1f0000000000000000000000000000000000000000 2222222222222222222222222222222222222222\x1fHEAD -> main, origin/main, tag: v2.0\x1fMerge branch 'feat'\x1fline1\nline2\n\x1fAlice\x1falice@example.com\x1f2026/11/29 12:00:00\0";
+        let rec1 = b"1111111111111111111111111111111111111111\x1f0000000000000000000000000000000000000000 2222222222222222222222222222222222222222\x1fHEAD -> refs/heads/main, refs/remotes/origin/main, tag: refs/tags/v2.0\x1fMerge branch 'feat'\x1fline1\nline2\n\x1fAlice\x1falice@example.com\x1f2026/11/29 12:00:00\0";
         let entries = parse_commit_log_output(rec1);
         assert_eq!(entries.len(), 1);
         let e = &entries[0];
@@ -1911,6 +1997,279 @@ mod tests {
         )
         .unwrap();
         assert!(res_non_hex.is_empty());
+
+        let _ = std::fs::remove_dir_all(&repo_dir);
+    }
+
+    #[test]
+    fn test_resolve_branch_full_ref_prefers_branch_over_same_name_tag() {
+        let unique = format!(
+            "crustgit_test_same_name_ref_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let repo_dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let out = crate::git_runner::new_bare_git_command()
+                .current_dir(&repo_dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.name", "Test User"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+
+        std::fs::write(repo_dir.join("file.txt"), "base\n").unwrap();
+        run_git(&["add", "file.txt"]);
+        run_git(&["commit", "-m", "tagged commit"]);
+        let tag_hash = run_git(&["rev-parse", "HEAD"]);
+        run_git(&["tag", "v1"]);
+
+        run_git(&["checkout", "-b", "v1"]);
+        std::fs::write(repo_dir.join("file.txt"), "branch\n").unwrap();
+        run_git(&["add", "file.txt"]);
+        run_git(&["commit", "-m", "branch commit"]);
+        let branch_hash = run_git(&["rev-parse", "HEAD"]);
+
+        assert_ne!(tag_hash, branch_hash);
+        assert_eq!(resolve_branch_full_ref(&repo_dir, "v1"), "refs/heads/v1");
+        assert_eq!(
+            resolve_branch_full_ref(&repo_dir, "HEAD"),
+            "HEAD"
+        );
+        assert_eq!(resolve_branch_full_ref(&repo_dir, ""), "HEAD");
+        assert_eq!(
+            resolve_branch_full_ref(&repo_dir, "refs/tags/v1"),
+            "refs/tags/v1"
+        );
+        assert_eq!(
+            resolve_branch_full_ref(&repo_dir, &branch_hash),
+            branch_hash
+        );
+
+        assert_eq!(
+            resolve_ref_full_hash(&repo_dir, "v1").as_deref(),
+            Some(branch_hash.as_str())
+        );
+
+        let entries = fetch_commit_logs(
+            &repo_dir,
+            "v1",
+            10,
+            None,
+            None,
+            SearchKind::Message,
+            "",
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(entries.first().map(|e| e.full_hash.as_str()), Some(branch_hash.as_str()));
+
+        let _ = std::fs::remove_dir_all(&repo_dir);
+    }
+
+    #[test]
+    fn test_is_remote_ref_handles_full_and_short_refs() {
+        let unique = format!(
+            "crustgit_test_is_remote_ref_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let repo_dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let out = crate::git_runner::new_bare_git_command()
+                .current_dir(&repo_dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.name", "Test User"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+
+        std::fs::write(repo_dir.join("file.txt"), "base\n").unwrap();
+        run_git(&["add", "file.txt"]);
+        run_git(&["commit", "-m", "initial"]);
+        let head_hash = run_git(&["rev-parse", "HEAD"]);
+        run_git(&["tag", "v1"]);
+        run_git(&["update-ref", "refs/remotes/origin/main", &head_hash]);
+
+        assert!(is_remote_ref(&repo_dir, "refs/remotes/origin/main"));
+        assert!(is_remote_ref(&repo_dir, "origin/main"));
+        assert!(!is_remote_ref(&repo_dir, "refs/heads/main"));
+        assert!(!is_remote_ref(&repo_dir, "refs/tags/v1"));
+
+        let _ = std::fs::remove_dir_all(&repo_dir);
+    }
+
+    #[test]
+    fn test_resolve_upstream_branch_with_same_name_tag() {
+        let unique = format!(
+            "crustgit_test_upstream_same_name_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let base_dir = std::env::temp_dir().join(unique);
+        let remote_dir = base_dir.join("remote.git");
+        let repo_dir = base_dir.join("local");
+        std::fs::create_dir_all(&remote_dir).unwrap();
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        let run_git = |cwd: &Path, args: &[&str]| {
+            let out = crate::git_runner::new_bare_git_command()
+                .current_dir(cwd)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        run_git(&remote_dir, &["init", "--bare", "-b", "main"]);
+        run_git(&repo_dir, &["init", "-b", "main"]);
+        run_git(&repo_dir, &["config", "user.name", "Test User"]);
+        run_git(&repo_dir, &["config", "user.email", "test@example.com"]);
+        run_git(
+            &repo_dir,
+            &["remote", "add", "origin", remote_dir.to_str().unwrap()],
+        );
+
+        std::fs::write(repo_dir.join("file.txt"), "tagged\n").unwrap();
+        run_git(&repo_dir, &["add", "file.txt"]);
+        run_git(&repo_dir, &["commit", "-m", "tagged commit"]);
+        // 別コミットを指す同名タグ `main` を作成
+        run_git(&repo_dir, &["tag", "main"]);
+
+        std::fs::write(repo_dir.join("file.txt"), "branch\n").unwrap();
+        run_git(&repo_dir, &["add", "file.txt"]);
+        run_git(&repo_dir, &["commit", "-m", "branch commit"]);
+        run_git(&repo_dir, &["push", "-u", "origin", "refs/heads/main:refs/heads/main"]);
+
+        assert_eq!(
+            resolve_upstream_branch(&repo_dir, "main"),
+            Some("origin/main".to_string())
+        );
+        assert_eq!(
+            resolve_upstream_branch(&repo_dir, "refs/heads/main"),
+            Some("origin/main".to_string())
+        );
+        assert_eq!(
+            resolve_upstream_branch(&repo_dir, "refs/remotes/origin/main"),
+            Some("origin/main".to_string())
+        );
+
+        let _ = std::fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn test_fetch_logs_header_snapshot_branches_with_same_name_tag() {
+        let unique = format!(
+            "crustgit_test_snapshot_same_name_tag_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let repo_dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let out = crate::git_runner::new_bare_git_command()
+                .current_dir(&repo_dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.name", "Test User"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+
+        std::fs::write(repo_dir.join("file.txt"), "base\n").unwrap();
+        run_git(&["add", "file.txt"]);
+        run_git(&["commit", "-m", "initial commit"]);
+        let base_hash = run_git(&["rev-parse", "HEAD"]);
+        run_git(&["tag", "v1"]);
+
+        run_git(&["checkout", "-b", "v1"]);
+        std::fs::write(repo_dir.join("file.txt"), "branch\n").unwrap();
+        run_git(&["add", "file.txt"]);
+        run_git(&["commit", "-m", "branch commit"]);
+
+        // リモート追跡ブランチとリモート HEAD（実参照として作成された場合も含め除外対象）を追加
+        run_git(&["update-ref", "refs/remotes/origin/main", &base_hash]);
+        run_git(&["update-ref", "refs/remotes/origin/HEAD", &base_hash]);
+
+        let snap = fetch_logs_header_snapshot(&repo_dir);
+        assert!(
+            snap.branches.iter().any(|b| b == "v1"),
+            "expected 'v1' in {:?}",
+            snap.branches
+        );
+        assert!(
+            !snap.branches.iter().any(|b| b == "heads/v1"),
+            "did not expect 'heads/v1' in {:?}",
+            snap.branches
+        );
+        assert!(
+            snap.branches.iter().any(|b| b == "main"),
+            "expected 'main' in {:?}",
+            snap.branches
+        );
+        assert!(
+            snap.branches.iter().any(|b| b == "origin/main"),
+            "expected 'origin/main' in {:?}",
+            snap.branches
+        );
+        assert!(
+            !snap.branches.iter().any(|b| b == "origin/HEAD"),
+            "did not expect 'origin/HEAD' in {:?}",
+            snap.branches
+        );
 
         let _ = std::fs::remove_dir_all(&repo_dir);
     }

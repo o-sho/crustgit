@@ -16,9 +16,10 @@ use iced::{Alignment, Background, Border, Element, Length, Point, Size, Task};
 
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
 use crate::git_runner::{
-    decode_git_output, format_git_command_error, new_git_command, strip_unc_prefix,
+    check_ref_name_conflict, decode_git_output, format_git_command_error, new_git_command,
+    strip_unc_prefix, RefTargetKind,
 };
-use crate::i18n::{tr, Lang, TextKey};
+use crate::i18n::{tr, tr_ref_conflict, Lang, TextKey};
 use crate::logger;
 use crate::settings::{detect_external_tools, AppSettings, DetectedTools, DiffMergeToolKind};
 use crate::views::changes_data::parse_porcelain_z;
@@ -784,6 +785,17 @@ impl StashManagerState {
                                 StashManagerOutcome::ShowError(
                                     tr(lang, TextKey::InvalidRefName).to_string(),
                                 ),
+                            );
+                        }
+                        if let Err(conflict) = check_ref_name_conflict(
+                            &self.working_dir,
+                            &branch,
+                            RefTargetKind::Branch,
+                            None,
+                        ) {
+                            return (
+                                Task::none(),
+                                StashManagerOutcome::ShowError(tr_ref_conflict(lang, &conflict)),
                             );
                         }
                         let selector = dlg.selector.clone();

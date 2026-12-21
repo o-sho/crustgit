@@ -1303,3 +1303,21 @@ pub fn tr_fetch_all_branches_confirm(lang: Lang, remote: &str) -> String {
         ),
     }
 }
+
+pub fn tr_ref_conflict(lang: Lang, conflict: &crate::git_runner::RefConflictKind) -> String {
+    use crate::git_runner::RefConflictKind;
+    match (lang, conflict) {
+        (Lang::Ja, RefConflictKind::ExistingBranch(name)) => format!(
+            "既存のブランチ '{name}' と名前が競合しています（大文字・小文字の違いや階層重複を含む）。"
+        ),
+        (Lang::En, RefConflictKind::ExistingBranch(name)) => format!(
+            "Name conflicts with existing branch '{name}' (including case-insensitive or hierarchical conflict)."
+        ),
+        (Lang::Ja, RefConflictKind::ExistingTag(name)) => format!(
+            "既存のタグ '{name}' と名前が競合しています（大文字・小文字の違いや階層重複を含む）。"
+        ),
+        (Lang::En, RefConflictKind::ExistingTag(name)) => format!(
+            "Name conflicts with existing tag '{name}' (including case-insensitive or hierarchical conflict)."
+        ),
+    }
+}

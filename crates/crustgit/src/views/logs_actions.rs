@@ -13,10 +13,10 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Task};
 
 use crate::git_runner::{
-    format_git_command_error, new_git_command, new_git_command_with_askpass,
-    resolve_default_remote, resolve_git_dir,
+    check_ref_name_conflict, format_git_command_error, new_git_command,
+    new_git_command_with_askpass, resolve_default_remote, resolve_git_dir, RefTargetKind,
 };
-use crate::i18n::{tr, Lang, TextKey};
+use crate::i18n::{tr, tr_ref_conflict, Lang, TextKey};
 use crate::views::filter_ascii_ref;
 use crate::views::logs_data::CommitEntry;
 
@@ -672,6 +672,7 @@ impl LogsActionController {
                                 annotation.trim().to_string(),
                                 push_to_remote,
                                 remote_name,
+                                lang,
                             ),
                             None,
                         );
@@ -910,6 +911,11 @@ impl LogsActionController {
                 if crate::git_runner::validate_git_ref_name(&branch_name).is_err() {
                     return LogsActionOutcome::Error(tr(lang, TextKey::InvalidRefName).to_string());
                 }
+                if let Err(conflict) =
+                    check_ref_name_conflict(&wd, &branch_name, RefTargetKind::Branch, None)
+                {
+                    return LogsActionOutcome::Error(tr_ref_conflict(lang, &conflict));
+                }
                 let mut cmd = new_git_command(&wd, false);
                 if switch_after_create {
                     cmd.args(["switch", "-c", &branch_name, "--", &base_rev]);
@@ -963,6 +969,7 @@ impl LogsActionController {
         annotation: String,
         push_to_remote: bool,
         remote_name: Option<String>,
+        lang: Lang,
     ) -> Task<LogsActionMessage> {
         self.is_busy = true;
         let wd = working_dir.to_path_buf();
@@ -970,6 +977,11 @@ impl LogsActionController {
             async move {
                 if let Err(e) = crate::git_runner::validate_git_ref_name(&tag_name) {
                     return LogsActionOutcome::Error(e.to_string());
+                }
+                if let Err(conflict) =
+                    check_ref_name_conflict(&wd, &tag_name, RefTargetKind::Tag, None)
+                {
+                    return LogsActionOutcome::Error(tr_ref_conflict(lang, &conflict));
                 }
                 let mut cmd = new_git_command(&wd, false);
                 cmd.arg("tag");

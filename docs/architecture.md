@@ -139,6 +139,9 @@ DLL 自体は自己登録関数を持たず、バッチファイルから以下�
   - **コマンド組み立て・クリップボード読取時のバリデーション**:
     - `git_runner::validate_git_url` / `validate_clone_dir_name` / `validate_git_ref_name` / `validate_remote_name` を使用する。
     - 先頭 `-`・制御文字・空白・不正スキーム（`ext::` / `fd::` / `file://` 等。許可は `http://` / `https://` / `ssh://` / `git://` / `user@host:path` のみ）・ディレクトリ名のパス区切りや `..` を拒否する。
+  - **参照衝突ガード・完全修飾参照化**:
+    - ブランチ／タグ作成・リネームの全経路で `git_runner::check_ref_name_conflict` を呼び出し、既存ローカルブランチ・タグとの同名／大文字・小文字違い／同一名前空間内の階層衝突を事前ブロックする（エラー文言は `i18n::tr_ref_conflict` で日英表示）。
+    - `Switch` / `Merge` / `DeleteRemoteBranch` / `FastForwardPull` / `Logs`（`logs_data::resolve_branch_full_ref`）では完全修飾参照（`refs/heads/...` / `refs/remotes/...` / `refs/tags/...`）を用い、同名タグ・ブランチが併存するリポジトリでも曖昧参照を防ぐ。
 - **超軽量多言語モジュール (`i18n.rs`)**:
   - 外部クレートを使わず、`enum Lang { Ja, En }` と `enum TextKey` によるコンパイル時網羅チェック付き関数 `tr(lang: Lang, key: TextKey) -> &'static str` を実装する。
   - 初回起動時は `GetUserDefaultUILanguage()` のプライマリ言語 ID が `LANG_JAPANESE` (`0x11`) なら `Lang::Ja`、それ以外は `Lang::En` を選択する。

@@ -17,14 +17,15 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Subscription, 
 use crate::cli::Action;
 use crate::fonts::{icons, ICON_FONT};
 use crate::git_runner::{
-    ahead_commit_count, has_uncommitted_changes, has_unpushed_merge_commits, has_upstream_branch,
-    index_lock_path, infer_line_fallback_color, parse_ansi_line, sanitize_dir_name_input,
-    sanitize_url_input, spawn_streaming_git_sequence_with_stdin, strip_ansi,
-    validate_clone_dir_name, validate_git_ref_name, validate_git_url, validate_remote_name,
-    GitStreamEvent,
+    ahead_commit_count, check_ref_name_conflict, has_uncommitted_changes,
+    has_unpushed_merge_commits, has_upstream_branch, index_lock_path, infer_line_fallback_color,
+    new_git_command, parse_ansi_line, sanitize_dir_name_input, sanitize_url_input,
+    spawn_streaming_git_sequence_with_stdin, strip_ansi, validate_clone_dir_name,
+    validate_git_ref_name, validate_git_url, validate_remote_name, GitStreamEvent, RefTargetKind,
 };
 use crate::i18n::{
-    tr, tr_failed_remove_index_lock, tr_pull_unpushed_banner, tr_push_no_upstream, Lang, TextKey,
+    tr, tr_failed_remove_index_lock, tr_pull_unpushed_banner, tr_push_no_upstream, tr_ref_conflict,
+    Lang, TextKey,
 };
 use crate::settings::AppSettings;
 
@@ -661,9 +662,33 @@ impl ConsoleView {
                     Ok(vec![clean_args])
                 }
             }
-            // Switch: タグの場合は --detach、リモート追跡ブランチの場合は --track を付与
+            // Switch: タグの場合は --detach、リモート追跡ブランチの場合は --track を付与。
+            // 標準 refs/... 形式・短縮名自動解決・--track 時の衝突チェックにも対応する。
             ConsoleMode::Switch { target } => {
-                if let Some(tag) = target.strip_prefix("tags/") {
+                let ref_exists = |full_ref: &str| -> bool {
+                    new_git_command(&self.working_dir, false)
+                        .args(["rev-parse", "--verify", "--quiet", full_ref])
+                        .output()
+                        .is_ok_and(|o| o.status.success())
+                };
+                let check_remote_track_conflict = |remote_ref: &str| -> Result<(), String> {
+                    if let Some((_, local_short)) = remote_ref.split_once('/')
+                        && let Err(conflict) = check_ref_name_conflict(
+                            &self.working_dir,
+                            local_short,
+                            RefTargetKind::Branch,
+                            None,
+                        )
+                    {
+                        return Err(tr_ref_conflict(self.lang, &conflict));
+                    }
+                    Ok(())
+                };
+
+                if let Some(tag) = target
+                    .strip_prefix("refs/tags/")
+                    .or_else(|| target.strip_prefix("tags/"))
+                {
                     if validate_git_ref_name(tag).is_err() {
                         return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
                     }
@@ -672,29 +697,69 @@ impl ConsoleView {
                         "--progress".to_string(),
                         "--detach".to_string(),
                         "--".to_string(),
-                        tag.to_string(),
+                        format!("refs/tags/{tag}"),
                     ]])
-                } else if let Some(remote_ref) = target.strip_prefix("remotes/") {
+                } else if let Some(remote_ref) = target
+                    .strip_prefix("refs/remotes/")
+                    .or_else(|| target.strip_prefix("remotes/"))
+                {
                     if validate_git_ref_name(remote_ref).is_err() {
                         return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
                     }
+                    check_remote_track_conflict(remote_ref)?;
                     Ok(vec![vec![
                         "switch".to_string(),
                         "--progress".to_string(),
                         "--track".to_string(),
                         "--".to_string(),
-                        remote_ref.to_string(),
+                        format!("refs/remotes/{remote_ref}"),
                     ]])
-                } else {
-                    if validate_git_ref_name(target).is_err() {
+                } else if let Some(branch) = target.strip_prefix("refs/heads/") {
+                    if validate_git_ref_name(branch).is_err() {
                         return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
                     }
                     Ok(vec![vec![
                         "switch".to_string(),
                         "--progress".to_string(),
                         "--".to_string(),
-                        target.clone(),
+                        branch.to_string(),
                     ]])
+                } else {
+                    if validate_git_ref_name(target).is_err() {
+                        return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
+                    }
+                    if ref_exists(&format!("refs/heads/{target}")) {
+                        Ok(vec![vec![
+                            "switch".to_string(),
+                            "--progress".to_string(),
+                            "--".to_string(),
+                            target.clone(),
+                        ]])
+                    } else if ref_exists(&format!("refs/remotes/{target}")) {
+                        check_remote_track_conflict(target)?;
+                        Ok(vec![vec![
+                            "switch".to_string(),
+                            "--progress".to_string(),
+                            "--track".to_string(),
+                            "--".to_string(),
+                            format!("refs/remotes/{target}"),
+                        ]])
+                    } else if ref_exists(&format!("refs/tags/{target}")) {
+                        Ok(vec![vec![
+                            "switch".to_string(),
+                            "--progress".to_string(),
+                            "--detach".to_string(),
+                            "--".to_string(),
+                            format!("refs/tags/{target}"),
+                        ]])
+                    } else {
+                        Ok(vec![vec![
+                            "switch".to_string(),
+                            "--progress".to_string(),
+                            "--".to_string(),
+                            target.clone(),
+                        ]])
+                    }
                 }
             }
             // Merge: --ff-only / --no-commit / --squash オプションを付与
@@ -721,7 +786,7 @@ impl ConsoleView {
                 args.push(target.clone());
                 Ok(vec![args])
             }
-            // DeleteRemoteBranch: git push --delete -- <remote> <branch> を実行
+            // DeleteRemoteBranch: git push --delete -- <remote> <ref> を実行
             ConsoleMode::DeleteRemoteBranch { remote, branch } => {
                 if validate_remote_name(remote).is_err() {
                     return Err(tr(self.lang, TextKey::InvalidRemoteName).to_string());
@@ -729,13 +794,18 @@ impl ConsoleView {
                 if validate_git_ref_name(branch).is_err() {
                     return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
                 }
+                let delete_ref = if branch.starts_with("refs/") {
+                    branch.clone()
+                } else {
+                    format!("refs/heads/{branch}")
+                };
                 Ok(vec![vec![
                     "push".to_string(),
                     "--progress".to_string(),
                     "--delete".to_string(),
                     "--".to_string(),
                     remote.clone(),
-                    branch.clone(),
+                    delete_ref,
                 ]])
             }
             // SubmoduleUpdate: git submodule update --init [--recursive] [--remote] [-- <paths...>]
@@ -2265,7 +2335,71 @@ mod tests {
         );
         assert_eq!(
             view.build_git_commands().unwrap(),
-            vec![vec!["switch", "--progress", "--detach", "--", "v1.0.0"]]
+            vec![vec![
+                "switch",
+                "--progress",
+                "--detach",
+                "--",
+                "refs/tags/v1.0.0"
+            ]]
+        );
+
+        view.mode = ConsoleMode::Switch {
+            target: "refs/tags/v2.0.0".to_string(),
+        };
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "switch",
+                "--progress",
+                "--detach",
+                "--",
+                "refs/tags/v2.0.0"
+            ]]
+        );
+
+        view.mode = ConsoleMode::Switch {
+            target: "remotes/origin/main".to_string(),
+        };
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "switch",
+                "--progress",
+                "--track",
+                "--",
+                "refs/remotes/origin/main"
+            ]]
+        );
+
+        view.mode = ConsoleMode::Switch {
+            target: "refs/remotes/origin/topic".to_string(),
+        };
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "switch",
+                "--progress",
+                "--track",
+                "--",
+                "refs/remotes/origin/topic"
+            ]]
+        );
+
+        view.mode = ConsoleMode::Switch {
+            target: "refs/heads/main".to_string(),
+        };
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec!["switch", "--progress", "--", "main"]]
+        );
+
+        view.mode = ConsoleMode::Switch {
+            target: "feature/local".to_string(),
+        };
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec!["switch", "--progress", "--", "feature/local"]]
         );
 
         view.mode = ConsoleMode::Switch {
@@ -2284,13 +2418,47 @@ mod tests {
             vec![vec!["merge", "--progress", "--ff-only", "--", "feature/x"]]
         );
 
+        view.mode = ConsoleMode::Merge {
+            target: "refs/heads/feature/x".to_string(),
+            ff_only: false,
+            no_commit: false,
+            squash: false,
+        };
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec!["merge", "--progress", "--", "refs/heads/feature/x"]]
+        );
+
         view.mode = ConsoleMode::DeleteRemoteBranch {
             remote: "origin".to_string(),
             branch: "feat/y".to_string(),
         };
         assert_eq!(
             view.build_git_commands().unwrap(),
-            vec![vec!["push", "--progress", "--delete", "--", "origin", "feat/y"]]
+            vec![vec![
+                "push",
+                "--progress",
+                "--delete",
+                "--",
+                "origin",
+                "refs/heads/feat/y"
+            ]]
+        );
+
+        view.mode = ConsoleMode::DeleteRemoteBranch {
+            remote: "origin".to_string(),
+            branch: "refs/heads/feat/y".to_string(),
+        };
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "push",
+                "--progress",
+                "--delete",
+                "--",
+                "origin",
+                "refs/heads/feat/y"
+            ]]
         );
 
         view.mode = ConsoleMode::Push {
