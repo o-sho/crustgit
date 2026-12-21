@@ -86,7 +86,10 @@ enum ConsoleMode {
     Init,
     /// フェッチ操作。
     Fetch {
+        all: bool,
         prune: bool,
+        tags: bool,
+        prune_tags: bool,
     },
     /// プル操作。
     Pull {
@@ -178,7 +181,10 @@ pub enum Message {
     CloneSubmodulesToggled(bool),
     CloneSparseCheckoutToggled(bool),
     // Fetch 設定
+    FetchAllToggled(bool),
     FetchPruneToggled(bool),
+    FetchPruneTagsToggled(bool),
+    FetchTagsToggled(bool),
     // Pull 設定
     PullFfOnlyToggled(bool),
     PullRebaseToggled(bool),
@@ -302,7 +308,12 @@ impl ConsoleView {
                 paths: Vec::new(),
             },
             Action::Init => ConsoleMode::Init,
-            Action::Fetch => ConsoleMode::Fetch { prune: false },
+            Action::Fetch => ConsoleMode::Fetch {
+                all: false,
+                prune: false,
+                tags: false,
+                prune_tags: false,
+            },
             Action::Pull => ConsoleMode::Pull {
                 ff_only: true,
                 rebase: false,
@@ -479,11 +490,25 @@ impl ConsoleView {
             }
             // Init: 単純な git init を実行
             ConsoleMode::Init => Ok(vec![vec!["init".to_string()]]),
-            // Fetch: 必要に応じて --prune を付与
-            ConsoleMode::Fetch { prune } => {
+            // Fetch: 選択されたオプションを付与（--prune-tags は必ず --prune と併用）
+            ConsoleMode::Fetch {
+                all,
+                prune,
+                tags,
+                prune_tags,
+            } => {
                 let mut args = vec!["fetch".to_string(), "--progress".to_string()];
-                if *prune {
+                if *all {
+                    args.push("--all".to_string());
+                }
+                if *prune || *prune_tags {
                     args.push("--prune".to_string());
+                }
+                if *tags {
+                    args.push("--tags".to_string());
+                }
+                if *prune_tags {
+                    args.push("--prune-tags".to_string());
                 }
                 Ok(vec![args])
             }
@@ -1004,9 +1029,40 @@ impl ConsoleView {
                     *sparse_checkout = v;
                 }
             }
+            Message::FetchAllToggled(v) => {
+                if self.phase == ExecPhase::Configuring
+                    && let ConsoleMode::Fetch { all, .. } = &mut self.mode
+                {
+                    *all = v;
+                }
+            }
             Message::FetchPruneToggled(v) => {
-                if let ConsoleMode::Fetch { prune } = &mut self.mode {
+                if self.phase == ExecPhase::Configuring
+                    && let ConsoleMode::Fetch {
+                        prune, prune_tags, ..
+                    } = &mut self.mode
+                {
                     *prune = v;
+                    if !*prune {
+                        *prune_tags = false;
+                    }
+                }
+            }
+            Message::FetchPruneTagsToggled(v) => {
+                if self.phase == ExecPhase::Configuring
+                    && let ConsoleMode::Fetch {
+                        prune, prune_tags, ..
+                    } = &mut self.mode
+                    && *prune
+                {
+                    *prune_tags = v;
+                }
+            }
+            Message::FetchTagsToggled(v) => {
+                if self.phase == ExecPhase::Configuring
+                    && let ConsoleMode::Fetch { tags, .. } = &mut self.mode
+                {
+                    *tags = v;
                 }
             }
             Message::PullFfOnlyToggled(v) => {
@@ -1060,7 +1116,7 @@ impl ConsoleView {
                 }
             }
             Message::CleanupModeSelected(m) => {
-                if self.phase != ExecPhase::Running
+                if self.phase == ExecPhase::Configuring
                     && let ConsoleMode::Cleanup { mode } = &mut self.mode {
                         *mode = m;
                     }
@@ -1220,7 +1276,8 @@ impl ConsoleView {
     /// `iced` ビュー描画。
     pub fn view(&self) -> Element<'_, Message> {
         let is_running = self.phase == ExecPhase::Running;
-        let top = self.view_top_panel(is_running);
+        let controls_disabled = self.phase != ExecPhase::Configuring;
+        let top = self.view_top_panel(controls_disabled);
         let center = self.view_central_panel();
         let bottom = self.view_bottom_panel(is_running);
 
@@ -1382,15 +1439,54 @@ impl ConsoleView {
                     .size(13),
                 );
             }
-            ConsoleMode::Fetch { prune } => {
-                let mut chk = checkbox(*prune)
+            ConsoleMode::Fetch {
+                all,
+                prune,
+                tags,
+                prune_tags,
+            } => {
+                let mut all_chk = checkbox(*all)
+                    .label(tr(lang, TextKey::FetchAllLabel))
+                    .size(15)
+                    .text_size(13);
+                if !is_running {
+                    all_chk = all_chk.on_toggle(Message::FetchAllToggled);
+                }
+                let mut prune_chk = checkbox(*prune)
                     .label(tr(lang, TextKey::FetchPruneLabel))
                     .size(15)
                     .text_size(13);
                 if !is_running {
-                    chk = chk.on_toggle(Message::FetchPruneToggled);
+                    prune_chk = prune_chk.on_toggle(Message::FetchPruneToggled);
                 }
-                col = col.push(chk);
+                let mut prune_tags_chk = checkbox(*prune_tags)
+                    .label(tr(lang, TextKey::FetchPruneTagsLabel))
+                    .size(15)
+                    .text_size(13);
+                if !is_running && *prune {
+                    prune_tags_chk = prune_tags_chk.on_toggle(Message::FetchPruneTagsToggled);
+                }
+                let mut tags_chk = checkbox(*tags)
+                    .label(tr(lang, TextKey::FetchTagsLabel))
+                    .size(15)
+                    .text_size(13);
+                if !is_running {
+                    tags_chk = tags_chk.on_toggle(Message::FetchTagsToggled);
+                }
+                col = col.push(
+                    column![
+                        all_chk,
+                        prune_chk,
+                        container(prune_tags_chk).padding(iced::Padding {
+                            top: 0.0,
+                            right: 0.0,
+                            bottom: 0.0,
+                            left: 20.0,
+                        }),
+                        tags_chk,
+                    ]
+                    .spacing(6),
+                );
             }
             ConsoleMode::Pull {
                 ff_only,
@@ -2122,7 +2218,13 @@ mod tests {
             sparse_checkout: false,
         }
         .requires_askpass());
-        assert!(ConsoleMode::Fetch { prune: false }.requires_askpass());
+        assert!(ConsoleMode::Fetch {
+            all: false,
+            prune: false,
+            tags: false,
+            prune_tags: false,
+        }
+        .requires_askpass());
         assert!(ConsoleMode::Pull {
             ff_only: true,
             rebase: false,
@@ -2189,7 +2291,13 @@ mod tests {
             target_tag: None,
         }
         .requires_index_lock());
-        assert!(!ConsoleMode::Fetch { prune: false }.requires_index_lock());
+        assert!(!ConsoleMode::Fetch {
+            all: false,
+            prune: false,
+            tags: false,
+            prune_tags: false,
+        }
+        .requires_index_lock());
         assert!(!ConsoleMode::Init.requires_index_lock());
         assert!(!ConsoleMode::DeleteRemoteBranch {
             remote: "origin".to_string(),
@@ -2245,5 +2353,94 @@ mod tests {
             paths: vec![],
         }
         .requires_index_lock());
+    }
+
+    #[test]
+    fn test_fetch_build_git_commands_and_prune_tags_dependency() {
+        let mut view = ConsoleView::new(
+            Action::Fetch,
+            PathBuf::from("."),
+            PathBuf::from("."),
+            None,
+            false,
+        );
+
+        // 既定: すべて OFF
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec!["fetch".to_string(), "--progress".to_string()]]
+        );
+
+        // --prune が OFF のときは --prune-tags を有効化できない
+        let _ = view.update(Message::FetchPruneTagsToggled(true));
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec!["fetch".to_string(), "--progress".to_string()]]
+        );
+
+        // --all / --prune / --prune-tags / --tags をすべて ON
+        let _ = view.update(Message::FetchAllToggled(true));
+        let _ = view.update(Message::FetchPruneToggled(true));
+        let _ = view.update(Message::FetchPruneTagsToggled(true));
+        let _ = view.update(Message::FetchTagsToggled(true));
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "fetch".to_string(),
+                "--progress".to_string(),
+                "--all".to_string(),
+                "--prune".to_string(),
+                "--tags".to_string(),
+                "--prune-tags".to_string(),
+            ]]
+        );
+
+        // --prune を OFF にすると --prune-tags も自動解除される
+        let _ = view.update(Message::FetchPruneToggled(false));
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "fetch".to_string(),
+                "--progress".to_string(),
+                "--all".to_string(),
+                "--tags".to_string(),
+            ]]
+        );
+
+        // 防御的確認: 内部状態が prune: false, prune_tags: true でも --prune を必ず併用する
+        view.mode = ConsoleMode::Fetch {
+            all: false,
+            prune: false,
+            tags: false,
+            prune_tags: true,
+        };
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "fetch".to_string(),
+                "--progress".to_string(),
+                "--prune".to_string(),
+                "--prune-tags".to_string(),
+            ]]
+        );
+
+        // 実行完了後（Finished）はメッセージによる変更を無視する
+        view.phase = ExecPhase::Finished {
+            exit_code: 0,
+            has_warning: false,
+        };
+        let _ = view.update(Message::FetchAllToggled(true));
+        let _ = view.update(Message::FetchPruneToggled(true));
+        let _ = view.update(Message::FetchTagsToggled(true));
+        let _ = view.update(Message::FetchPruneTagsToggled(false));
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "fetch".to_string(),
+                "--progress".to_string(),
+                "--prune".to_string(),
+                "--prune-tags".to_string(),
+            ]]
+        );
     }
 }

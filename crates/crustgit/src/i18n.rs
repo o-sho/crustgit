@@ -88,7 +88,10 @@ pub enum TextKey {
     NoButton,
     // Console 追加
     InitRepoDesc,
+    FetchAllLabel,
     FetchPruneLabel,
+    FetchPruneTagsLabel,
+    FetchTagsLabel,
     DeleteRemoteBranchWarning,
     SubmoduleUpdateDesc,
     PushRejectedHint,
@@ -580,12 +583,22 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         // Console 追加
         (Lang::Ja, TextKey::InitRepoDesc) => "空の Git リポジトリを初期化します (git init)",
         (Lang::En, TextKey::InitRepoDesc) => "Initialize an empty Git repository (git init).",
+        (Lang::Ja, TextKey::FetchAllLabel) => "--all (すべてのリモートから取得する)",
+        (Lang::En, TextKey::FetchAllLabel) => "--all (fetch all remotes)",
         (Lang::Ja, TextKey::FetchPruneLabel) => {
             "--prune (リモートで削除済みの追跡参照を掃除する)"
         }
         (Lang::En, TextKey::FetchPruneLabel) => {
             "--prune (remove obsolete remote-tracking references)"
         }
+        (Lang::Ja, TextKey::FetchPruneTagsLabel) => {
+            "--prune-tags (リモートに存在しないローカルタグを削除する)"
+        }
+        (Lang::En, TextKey::FetchPruneTagsLabel) => {
+            "--prune-tags (remove local tags absent on the remote)"
+        }
+        (Lang::Ja, TextKey::FetchTagsLabel) => "--tags (リモートからすべてのタグを取得する)",
+        (Lang::En, TextKey::FetchTagsLabel) => "--tags (fetch all tags from the remote)",
         (Lang::Ja, TextKey::DeleteRemoteBranchWarning) => {
             "警告: リモートリポジトリ上のブランチが削除されます"
         }
