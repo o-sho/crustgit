@@ -239,7 +239,7 @@ enum ViewState<T> {
 
 ### 3.1. Changes 画面 (変更一覧・競合解決)
 
-#### 状態検知ロジック（更新時および `Show ignored` 切替時に実行）
+#### 状態検知ロジック（更新時および `Ignored` タブ初回選択時に実行）
 1. **特殊状態・ロック検知**:
    - `git_dir` 配下の `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `rebase-merge/`, `rebase-apply/`, `index.lock` の存在をチェックする。
 2. **デフォルトメッセージの読込・補完（優先順位）**:
@@ -255,7 +255,7 @@ enum ViewState<T> {
 3. **Stash 一覧取得**:
    - `git stash list -z --format="%gd%x1f%H%x1f%gs%x1f%ci"` を実行・パースする。
 4. **変更ファイル取得**:
-   - `git status --porcelain -z`（`Show ignored` ON 時のみ `--ignored` 追加）＋ `git ls-files -s` / `git ls-tree` によるモード `160000` 判定を実行する。
+   - `git status --porcelain -z`（`Ignored` タブ初回選択後＝`ignored_loaded == true` 時のみ `--ignored` 追加）＋ `git ls-files -s` / `git ls-tree` によるモード `160000` 判定を実行する。
    - **リネーム・コピーの 2 パス消費**: `R` / `C` を含むエントリは `XY <new_path>\0<old_path>\0` の 2 トークンを必ず消費する。
    - **Submodule 判定 (`is_submodule: bool`)**: モード `160000`（gitlink）を検知し、`SubmoduleSummary`（`old_commit`, `new_commit`, `has_modified_content`, `has_untracked_content`）を構築する。
    - **Worktree 扱い**:
@@ -267,10 +267,10 @@ enum ViewState<T> {
 
 | セクション | 対象ステータスコード | 備考 |
 |---|---|---|
-| `Unmerged` | `UU`, `AA`, `DD`, `AU`, `UA`, `DU`, `UD`（全 7 種） | `is_conflicted = true`。描画最上部に配置 |
-| `Staged` | 1 文字目が空白・`?`・`!` 以外（`M `, `A ` 等） | `MM` / `AM` は Staged・Unstaged 両方に生成 |
-| `Unstaged` | 2 文字目が空白・`!` 以外（` M`, `??` 等） | `??` は `is_untracked = true` |
-| `Ignored` | `!!` | `Show ignored` ON 時のみ取得。単一仮想スクロール（`VirtualList`）内で描画 |
+| `Unmerged` | `UU`, `AA`, `DD`, `AU`, `UA`, `DU`, `UD`（全 7 種） | `is_conflicted = true`。1 件以上存在時のみ `Unmerged` タブを表示・自動切替（見出し行なし） |
+| `Staged` | 1 文字目が空白・`?`・`!` 以外（`M `, `A ` 等） | `MM` / `AM` は Staged・Unstaged 両方に生成。`Staged/Unstaged` タブ内で描画 |
+| `Unstaged` | 2 文字目が空白・`!` 以外（` M`, `??` 等） | `??` は `is_untracked = true`。`Staged/Unstaged` タブ内で描画 |
+| `Ignored` | `!!` | `Ignored` タブ初回選択後に遅延取得。`Ignored` タブ内で見出し行なし・フッター非表示で描画 |
 
 #### ファイル・フォルダ操作ハンドラ
 - **`Rename...`（DLL 経由起動）**:

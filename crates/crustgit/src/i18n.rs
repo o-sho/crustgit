@@ -137,8 +137,7 @@ pub enum TextKey {
     StashClearAllConfirm,
     StashBranchNameLabel,
     StashNoChangesToSave,
-    // Ignored ファイル表示・強制ステージング
-    ShowIgnoredLabel,
+    // Ignored ファイル強制ステージング
     StageForceAddLabel,
     // 内蔵 Diff ビューア
     LargeFileSkipMessage,
@@ -772,9 +771,7 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::StashNoChangesToSave) => {
             "No local changes to save (enable -u to include untracked files)."
         }
-        // Ignored ファイル表示・強制ステージング
-        (Lang::Ja, TextKey::ShowIgnoredLabel) => "無視ファイルを表示する",
-        (Lang::En, TextKey::ShowIgnoredLabel) => "Show ignored",
+        // Ignored ファイル強制ステージング
         (Lang::Ja, TextKey::StageForceAddLabel) => "Stage (強制追加)",
         (Lang::En, TextKey::StageForceAddLabel) => "Stage (Force add)",
         // 内蔵 Diff ビューア

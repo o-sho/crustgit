@@ -165,6 +165,14 @@ pub enum ContextSection {
     Ignored,
 }
 
+/// Changes 画面のアクティブタブ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveTab {
+    Unmerged,
+    StagedUnstaged,
+    Ignored,
+}
+
 /// 右クリックコンテキストメニュー状態。
 #[derive(Debug, Clone)]
 pub struct ContextMenuState {
@@ -195,8 +203,8 @@ pub enum Message {
     ExternalSpawned,
     /// フィルタ文字列変更。
     FilterChanged(String),
-    /// Show ignored トグル。
-    ToggleShowIgnored(bool),
+    /// 表示タブ切り替え。
+    SwitchTab(ActiveTab),
     /// スクロール位置変更。
     ListScrolled(scrollable::Viewport),
     /// セクション折りたたみトグル。
@@ -353,13 +361,20 @@ pub struct ChangesApp {
     request_id: u64,
 
     // --- ファイル一覧・フィルタ・仮想スクロール関連 ---
+    active_tab: ActiveTab,
+    had_unmerged: bool,
+    ignored_loaded: bool,
     filter_text: String,
-    show_ignored: bool,
-    collapsed_unmerged: bool,
+    filtered_unmerged_count: usize,
+    filtered_staged_count: usize,
+    filtered_unstaged_count: usize,
+    filtered_ignored_count: usize,
     collapsed_staged: bool,
     collapsed_unstaged: bool,
-    collapsed_ignored: bool,
     scroll_offset_y: f32,
+    unmerged_scroll_offset: f32,
+    changes_scroll_offset: f32,
+    ignored_scroll_offset: f32,
     viewport_height: f32,
     list_scroll_id: Id,
     /// 仮想スクロール用にフラット化した表示行キャッシュ。
@@ -412,13 +427,20 @@ impl ChangesApp {
             loading: true,
             busy: false,
             request_id: 1,
+            active_tab: ActiveTab::StagedUnstaged,
+            had_unmerged: false,
+            ignored_loaded: false,
             filter_text: String::new(),
-            show_ignored: false,
-            collapsed_unmerged: false,
+            filtered_unmerged_count: 0,
+            filtered_staged_count: 0,
+            filtered_unstaged_count: 0,
+            filtered_ignored_count: 0,
             collapsed_staged: false,
             collapsed_unstaged: false,
-            collapsed_ignored: false,
             scroll_offset_y: 0.0,
+            unmerged_scroll_offset: 0.0,
+            changes_scroll_offset: 0.0,
+            ignored_scroll_offset: 0.0,
             viewport_height: 600.0,
             list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
@@ -462,10 +484,10 @@ impl ChangesApp {
         self.request_id = self.request_id.wrapping_add(1);
         let req_id = self.request_id;
         let dir = self.working_dir.clone();
-        let show_ignored = self.show_ignored;
+        let include_ignored = self.ignored_loaded;
 
         Task::perform(
-            async move { load_changes_snapshot(&dir, show_ignored) },
+            async move { load_changes_snapshot(&dir, include_ignored) },
             move |result| Message::SnapshotLoaded {
                 request_id: req_id,
                 result,
@@ -616,6 +638,13 @@ impl ChangesApp {
                         if snap.special_status.is_some() {
                             self.amend = false;
                         }
+                        let has_unmerged = !snap.unmerged.is_empty();
+                        if has_unmerged && !self.had_unmerged {
+                            self.active_tab = ActiveTab::Unmerged;
+                        } else if !has_unmerged && self.active_tab == ActiveTab::Unmerged {
+                            self.active_tab = ActiveTab::StagedUnstaged;
+                        }
+                        self.had_unmerged = has_unmerged;
                         self.snapshot = snap;
                         self.prune_selection_to_snapshot();
                         self.rebuild_cached_rows();
@@ -675,9 +704,37 @@ impl ChangesApp {
                     operation::AbsoluteOffset { x: 0.0, y: 0.0 },
                 );
             }
-            Message::ToggleShowIgnored(v) => {
-                self.show_ignored = v;
-                return self.trigger_refresh();
+            Message::SwitchTab(tab) => {
+                match self.active_tab {
+                    ActiveTab::Unmerged => self.unmerged_scroll_offset = self.scroll_offset_y,
+                    ActiveTab::StagedUnstaged => self.changes_scroll_offset = self.scroll_offset_y,
+                    ActiveTab::Ignored => self.ignored_scroll_offset = self.scroll_offset_y,
+                }
+                self.active_tab = tab;
+                let restored_scroll = match tab {
+                    ActiveTab::Unmerged => self.unmerged_scroll_offset,
+                    ActiveTab::StagedUnstaged => self.changes_scroll_offset,
+                    ActiveTab::Ignored => self.ignored_scroll_offset,
+                };
+                self.scroll_offset_y = restored_scroll;
+                self.selected_section = None;
+                self.selected_paths.clear();
+                self.last_selected_path = None;
+                self.context_menu = None;
+                let scroll_task = operation::scroll_to(
+                    self.list_scroll_id.clone(),
+                    operation::AbsoluteOffset {
+                        x: 0.0,
+                        y: restored_scroll,
+                    },
+                );
+                if tab == ActiveTab::Ignored && !self.ignored_loaded {
+                    self.ignored_loaded = true;
+                    self.rebuild_cached_rows();
+                    return Task::batch([self.trigger_refresh(), scroll_task]);
+                }
+                self.rebuild_cached_rows();
+                return scroll_task;
             }
             Message::ListScrolled(vp) => {
                 self.scroll_offset_y = vp.absolute_offset().y;
@@ -688,10 +745,9 @@ impl ChangesApp {
             }
             Message::ToggleSection(sec) => {
                 match sec {
-                    ContextSection::Unmerged => self.collapsed_unmerged = !self.collapsed_unmerged,
                     ContextSection::Staged => self.collapsed_staged = !self.collapsed_staged,
                     ContextSection::Unstaged => self.collapsed_unstaged = !self.collapsed_unstaged,
-                    ContextSection::Ignored => self.collapsed_ignored = !self.collapsed_ignored,
+                    ContextSection::Unmerged | ContextSection::Ignored => {}
                 }
                 self.rebuild_cached_rows();
             }
@@ -1514,18 +1570,19 @@ impl ChangesApp {
         // 画面の3層構造（ヘッダー / ファイル一覧 / フッター）を構築
         let header = self.view_header();
         let list = self.view_file_list();
-        let footer = self.view_footer();
+        let mut main_col = column![header, list]
+            .spacing(12)
+            .width(Length::Fill)
+            .height(Length::Fill);
+        if self.active_tab != ActiveTab::Ignored {
+            main_col = main_col.push(self.view_footer());
+        }
 
         // ベース画面全体
-        let base = container(
-            column![header, list, footer]
-                .spacing(12)
-                .width(Length::Fill)
-                .height(Length::Fill),
-        )
-        .padding(12)
-        .width(Length::Fill)
-        .height(Length::Fill);
+        let base = container(main_col)
+            .padding(12)
+            .width(Length::Fill)
+            .height(Length::Fill);
 
         // オーバーレイ層: コンテキストメニューとモーダルを必要に応じて重ねる
         let mut layers: Vec<Element<'_, Message>> = vec![base.into()];
@@ -1714,7 +1771,8 @@ impl ChangesApp {
         }
 
         let row3 = self.view_header_filter_row();
-        header_col = header_col.push(row3);
+        let tab_bar = self.view_tab_bar();
+        header_col = header_col.push(row3).push(tab_bar);
 
         container(header_col)
             .width(Length::Fill)
@@ -1724,89 +1782,164 @@ impl ChangesApp {
 
 
 impl ChangesApp {
-    /// ヘッダー最下段のファイルフィルタ入力欄と「Ignored を表示」チェックボックスを描画します。
+    /// ヘッダーのファイルフィルタ入力欄を描画します。
     fn view_header_filter_row(&self) -> Element<'_, Message> {
         let lang = self.lang();
         row![
             // ファイルパス絞り込み用のテキスト入力欄
             text_input(tr(lang, TextKey::FilterFilesPlaceholder), &self.filter_text)
                 .on_input(Message::FilterChanged)
-                .width(Length::FillPortion(2))
+                .width(Length::Fill)
                 .size(13),
             // フィルタ入力のクリアボタン
             button(text("x").size(11))
                 .padding([3, 6])
                 .on_press(Message::FilterChanged(String::new())),
-            // Ignored ファイル表示切り替えチェックボックス
-            checkbox(self.show_ignored)
-                .label(tr(lang, TextKey::ShowIgnoredLabel))
-                .on_toggle(Message::ToggleShowIgnored)
-                .size(15)
-                .text_size(13),
         ]
         .spacing(8)
         .align_y(Alignment::Center)
         .into()
     }
 
-    /// 仮想スクロール用のフラット行キャッシュ（`cached_rows`）を現在のスナップショット・フィルタ・折りたたみ状態から再構築します。
+    /// ヘッダー最下段のタブバー（`Unmerged` / `Staged/Unstaged` / `Ignored`）を描画します。
+    fn view_tab_bar(&self) -> Element<'_, Message> {
+        let mut tabs = row![].spacing(6).align_y(Alignment::Center);
+        if !self.snapshot.unmerged.is_empty() {
+            tabs = tabs.push(tab_button(
+                icons::WARNING,
+                format!("Unmerged ({})", self.filtered_unmerged_count),
+                self.active_tab == ActiveTab::Unmerged,
+                Message::SwitchTab(ActiveTab::Unmerged),
+            ));
+        }
+        tabs = tabs.push(tab_button(
+            icons::GIT_BRANCH_STAGED_CHANGES,
+            format!(
+                "Staged/Unstaged ({})",
+                self.filtered_staged_count + self.filtered_unstaged_count
+            ),
+            self.active_tab == ActiveTab::StagedUnstaged,
+            Message::SwitchTab(ActiveTab::StagedUnstaged),
+        ));
+        let ignored_label = if self.ignored_loaded {
+            format!("Ignored ({})", self.filtered_ignored_count)
+        } else {
+            "Ignored".to_string()
+        };
+        tabs = tabs.push(tab_button(
+            icons::FILE,
+            ignored_label,
+            self.active_tab == ActiveTab::Ignored,
+            Message::SwitchTab(ActiveTab::Ignored),
+        ));
+        tabs.into()
+    }
+
+    /// 仮想スクロール用のフラット行キャッシュ（`cached_rows`）を現在のタブ・スナップショット・フィルタ・折りたたみ状態から再構築します。
     fn rebuild_cached_rows(&mut self) {
         self.cached_rows.clear();
-        let mut push_sec = |section: ContextSection,
-                            title: &'static str,
-                            files: &[FileChange],
-                            collapsed: bool| {
-            let indices: Vec<usize> = files
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| matches_filter(f, &self.filter_text))
-                .map(|(i, _)| i)
-                .collect();
-            self.cached_rows.push(CachedRow::Header {
-                section,
-                title,
-                count: indices.len(),
-                total_count: files.len(),
-                collapsed,
-            });
-            if !collapsed {
+        self.filtered_unmerged_count = self
+            .snapshot
+            .unmerged
+            .iter()
+            .filter(|f| matches_filter(f, &self.filter_text))
+            .count();
+        self.filtered_staged_count = self
+            .snapshot
+            .staged
+            .iter()
+            .filter(|f| matches_filter(f, &self.filter_text))
+            .count();
+        self.filtered_unstaged_count = self
+            .snapshot
+            .unstaged
+            .iter()
+            .filter(|f| matches_filter(f, &self.filter_text))
+            .count();
+        self.filtered_ignored_count = self
+            .snapshot
+            .ignored
+            .iter()
+            .filter(|f| matches_filter(f, &self.filter_text))
+            .count();
+
+        match self.active_tab {
+            ActiveTab::Unmerged => {
+                let indices: Vec<usize> = self
+                    .snapshot
+                    .unmerged
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| matches_filter(f, &self.filter_text))
+                    .map(|(i, _)| i)
+                    .collect();
                 for (vis_idx, index) in indices.into_iter().enumerate() {
                     self.cached_rows.push(CachedRow::File {
-                        section,
+                        section: ContextSection::Unmerged,
                         index,
                         is_even: vis_idx % 2 == 0,
                     });
                 }
             }
-        };
+            ActiveTab::StagedUnstaged => {
+                let mut push_sec = |section: ContextSection,
+                                    title: &'static str,
+                                    files: &[FileChange],
+                                    collapsed: bool| {
+                    let indices: Vec<usize> = files
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, f)| matches_filter(f, &self.filter_text))
+                        .map(|(i, _)| i)
+                        .collect();
+                    self.cached_rows.push(CachedRow::Header {
+                        section,
+                        title,
+                        count: indices.len(),
+                        total_count: files.len(),
+                        collapsed,
+                    });
+                    if !collapsed {
+                        for (vis_idx, index) in indices.into_iter().enumerate() {
+                            self.cached_rows.push(CachedRow::File {
+                                section,
+                                index,
+                                is_even: vis_idx % 2 == 0,
+                            });
+                        }
+                    }
+                };
 
-        if !self.snapshot.unmerged.is_empty() {
-            push_sec(
-                ContextSection::Unmerged,
-                "Unmerged",
-                &self.snapshot.unmerged,
-                self.collapsed_unmerged,
-            );
-        }
-        push_sec(
-            ContextSection::Staged,
-            "Staged Changes",
-            &self.snapshot.staged,
-            self.collapsed_staged,
-        );
-        push_sec(
-            ContextSection::Unstaged,
-            "Unstaged Changes",
-            &self.snapshot.unstaged,
-            self.collapsed_unstaged,
-        );
-        if self.show_ignored && !self.snapshot.ignored.is_empty() {
-            push_sec(
-                ContextSection::Ignored,
-                "Ignored",
-                &self.snapshot.ignored,
-                self.collapsed_ignored,
-            );
+                push_sec(
+                    ContextSection::Staged,
+                    "Staged Changes",
+                    &self.snapshot.staged,
+                    self.collapsed_staged,
+                );
+                push_sec(
+                    ContextSection::Unstaged,
+                    "Unstaged Changes",
+                    &self.snapshot.unstaged,
+                    self.collapsed_unstaged,
+                );
+            }
+            ActiveTab::Ignored => {
+                let indices: Vec<usize> = self
+                    .snapshot
+                    .ignored
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| matches_filter(f, &self.filter_text))
+                    .map(|(i, _)| i)
+                    .collect();
+                for (vis_idx, index) in indices.into_iter().enumerate() {
+                    self.cached_rows.push(CachedRow::File {
+                        section: ContextSection::Ignored,
+                        index,
+                        is_even: vis_idx % 2 == 0,
+                    });
+                }
+            }
         }
         self.row_offsets.clear();
         self.row_offsets.reserve(self.cached_rows.len() + 1);
@@ -1824,15 +1957,14 @@ impl ChangesApp {
     /// 仮想スクロール対応の変更ファイル一覧を描画します。
     fn view_file_list(&self) -> Element<'_, Message> {
         let lang = self.lang();
-        let has_any_changes = !self.snapshot.unmerged.is_empty()
-            || !self.snapshot.staged.is_empty()
-            || !self.snapshot.unstaged.is_empty()
-            || (self.show_ignored && !self.snapshot.ignored.is_empty());
+        let is_filtering = !self.filter_text.trim().is_empty();
 
-        // 変更が1件もない場合はプレースホルダー（「読み込み中」または「変更なし」）を中央表示
-        if !has_any_changes {
+        // 表示行が1件もない場合はプレースホルダーを中央表示
+        if self.cached_rows.is_empty() {
             let key = if self.loading {
                 TextKey::LoadingLabel
+            } else if is_filtering {
+                TextKey::NoMatchingItems
             } else {
                 TextKey::NoChanges
             };
@@ -1850,8 +1982,7 @@ impl ChangesApp {
         }
 
         // 仮想スクロール: 事前計算済みの累積 Y 座標配列から O(log N) で描画対象範囲を算出
-        let is_filtering = !self.filter_text.trim().is_empty();
-        let overscan = 6usize;
+        let overscan = 3usize;
         let (start, end, top_spacer, bottom_spacer) =
             crate::views::compute_virtual_window_from_offsets(
                 &self.row_offsets,
@@ -2010,8 +2141,60 @@ impl ChangesApp {
 }
 
 
+/// タブバー用の切り替えボタンを構築します（アクティブ状態に応じて背景色・枠線を変更）。
+fn tab_button<'a>(
+    icon: char,
+    label: String,
+    active: bool,
+    on_press: Message,
+) -> Element<'a, Message> {
+    button(
+        row![
+            text(icon.to_string()).font(ICON_FONT).size(13),
+            text(label).size(13),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .padding([5, 14])
+    .style(move |theme, status| {
+        let bg = if active {
+            crate::theme::ColorKey::TabActiveBg.from_iced(theme)
+        } else {
+            match status {
+                button::Status::Hovered => crate::theme::ColorKey::TabHoverBg.from_iced(theme),
+                _ => crate::theme::ColorKey::TabInactiveBg.from_iced(theme),
+            }
+        };
+        let border_color = if active {
+            crate::theme::ColorKey::TabActiveBorder.from_iced(theme)
+        } else {
+            crate::theme::ColorKey::TabInactiveBorder.from_iced(theme)
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: if active {
+                crate::theme::ColorKey::TextPrimary.from_iced(theme)
+            } else {
+                crate::theme::ColorKey::TextSecondary.from_iced(theme)
+            },
+            border: Border {
+                radius: 4.0.into(),
+                width: 1.0,
+                color: border_color,
+            },
+            ..Default::default()
+        }
+    })
+    .on_press(on_press)
+    .into()
+}
+
 /// 長いファイルパスの中央を `...` で省略します。
 fn truncate_path_middle(path: &str, max_chars: usize) -> String {
+    if path.is_ascii() && path.len() <= max_chars {
+        return path.to_string();
+    }
     let chars: Vec<char> = path.chars().collect();
     if chars.len() <= max_chars || max_chars < 10 {
         return path.to_string();
@@ -2046,6 +2229,9 @@ fn split_file_dir_and_name(path: &str) -> (Option<String>, String) {
 /// 利用可能文字数 `max_total_chars` を超える場合はファイル名を優先して残し、
 /// 親ディレクトリ部分の中央を `...` で省略します。
 fn format_continuous_path_parts(path: &str, max_total_chars: usize) -> (Option<String>, String) {
+    if path.is_ascii() && path.len() <= max_total_chars {
+        return split_file_dir_and_name(path);
+    }
     let (dir_opt, file_name) = split_file_dir_and_name(path);
     match dir_opt {
         None => {
@@ -4346,13 +4532,20 @@ mod tests {
             loading: false,
             busy: false,
             request_id: 1,
+            active_tab: ActiveTab::StagedUnstaged,
+            had_unmerged: false,
+            ignored_loaded: false,
             filter_text: String::new(),
-            show_ignored: false,
-            collapsed_unmerged: false,
+            filtered_unmerged_count: 0,
+            filtered_staged_count: 0,
+            filtered_unstaged_count: 0,
+            filtered_ignored_count: 0,
             collapsed_staged: false,
             collapsed_unstaged: false,
-            collapsed_ignored: false,
             scroll_offset_y: 0.0,
+            unmerged_scroll_offset: 0.0,
+            changes_scroll_offset: 0.0,
+            ignored_scroll_offset: 0.0,
             viewport_height: 600.0,
             list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
@@ -4449,13 +4642,20 @@ mod tests {
             loading: false,
             busy: false,
             request_id: 1,
+            active_tab: ActiveTab::StagedUnstaged,
+            had_unmerged: false,
+            ignored_loaded: false,
             filter_text: String::new(),
-            show_ignored: false,
-            collapsed_unmerged: false,
+            filtered_unmerged_count: 0,
+            filtered_staged_count: 0,
+            filtered_unstaged_count: 0,
+            filtered_ignored_count: 0,
             collapsed_staged: false,
             collapsed_unstaged: false,
-            collapsed_ignored: false,
             scroll_offset_y: 0.0,
+            unmerged_scroll_offset: 0.0,
+            changes_scroll_offset: 0.0,
+            ignored_scroll_offset: 0.0,
             viewport_height: 600.0,
             list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
@@ -4559,13 +4759,20 @@ mod tests {
             loading: false,
             busy: false,
             request_id: 1,
+            active_tab: ActiveTab::StagedUnstaged,
+            had_unmerged: false,
+            ignored_loaded: false,
             filter_text: String::new(),
-            show_ignored: false,
-            collapsed_unmerged: false,
+            filtered_unmerged_count: 0,
+            filtered_staged_count: 0,
+            filtered_unstaged_count: 0,
+            filtered_ignored_count: 0,
             collapsed_staged: false,
             collapsed_unstaged: false,
-            collapsed_ignored: false,
             scroll_offset_y: 0.0,
+            unmerged_scroll_offset: 0.0,
+            changes_scroll_offset: 0.0,
+            ignored_scroll_offset: 0.0,
             viewport_height: 600.0,
             list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
@@ -4622,13 +4829,20 @@ mod tests {
             loading: false,
             busy: false,
             request_id: 1,
+            active_tab: ActiveTab::StagedUnstaged,
+            had_unmerged: false,
+            ignored_loaded: false,
             filter_text: String::new(),
-            show_ignored: false,
-            collapsed_unmerged: false,
+            filtered_unmerged_count: 0,
+            filtered_staged_count: 0,
+            filtered_unstaged_count: 0,
+            filtered_ignored_count: 0,
             collapsed_staged: false,
             collapsed_unstaged: false,
-            collapsed_ignored: false,
             scroll_offset_y: 0.0,
+            unmerged_scroll_offset: 0.0,
+            changes_scroll_offset: 0.0,
+            ignored_scroll_offset: 0.0,
             viewport_height: 600.0,
             list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
@@ -4685,13 +4899,20 @@ mod tests {
             loading: false,
             busy: false,
             request_id: 1,
+            active_tab: ActiveTab::StagedUnstaged,
+            had_unmerged: false,
+            ignored_loaded: false,
             filter_text: String::new(),
-            show_ignored: false,
-            collapsed_unmerged: false,
+            filtered_unmerged_count: 0,
+            filtered_staged_count: 0,
+            filtered_unstaged_count: 0,
+            filtered_ignored_count: 0,
             collapsed_staged: false,
             collapsed_unstaged: false,
-            collapsed_ignored: false,
             scroll_offset_y: 0.0,
+            unmerged_scroll_offset: 0.0,
+            changes_scroll_offset: 0.0,
+            ignored_scroll_offset: 0.0,
             viewport_height: 600.0,
             list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
@@ -4738,13 +4959,20 @@ mod tests {
             loading: false,
             busy: true,
             request_id: 1,
+            active_tab: ActiveTab::StagedUnstaged,
+            had_unmerged: false,
+            ignored_loaded: false,
             filter_text: String::new(),
-            show_ignored: false,
-            collapsed_unmerged: false,
+            filtered_unmerged_count: 0,
+            filtered_staged_count: 0,
+            filtered_unstaged_count: 0,
+            filtered_ignored_count: 0,
             collapsed_staged: false,
             collapsed_unstaged: false,
-            collapsed_ignored: false,
             scroll_offset_y: 0.0,
+            unmerged_scroll_offset: 0.0,
+            changes_scroll_offset: 0.0,
+            ignored_scroll_offset: 0.0,
             viewport_height: 600.0,
             list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
@@ -4840,13 +5068,20 @@ mod tests {
             loading: false,
             busy: false,
             request_id: 1,
+            active_tab: ActiveTab::StagedUnstaged,
+            had_unmerged: false,
+            ignored_loaded: false,
             filter_text: String::new(),
-            show_ignored: false,
-            collapsed_unmerged: false,
+            filtered_unmerged_count: 0,
+            filtered_staged_count: 0,
+            filtered_unstaged_count: 0,
+            filtered_ignored_count: 0,
             collapsed_staged: false,
             collapsed_unstaged: false,
-            collapsed_ignored: false,
             scroll_offset_y: 0.0,
+            unmerged_scroll_offset: 0.0,
+            changes_scroll_offset: 0.0,
+            ignored_scroll_offset: 0.0,
             viewport_height: 600.0,
             list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
@@ -4903,13 +5138,20 @@ mod tests {
             loading: false,
             busy: false,
             request_id: 1,
+            active_tab: ActiveTab::StagedUnstaged,
+            had_unmerged: false,
+            ignored_loaded: false,
             filter_text: String::new(),
-            show_ignored: false,
-            collapsed_unmerged: false,
+            filtered_unmerged_count: 0,
+            filtered_staged_count: 0,
+            filtered_unstaged_count: 0,
+            filtered_ignored_count: 0,
             collapsed_staged: false,
             collapsed_unstaged: false,
-            collapsed_ignored: false,
             scroll_offset_y: 0.0,
+            unmerged_scroll_offset: 0.0,
+            changes_scroll_offset: 0.0,
+            ignored_scroll_offset: 0.0,
             viewport_height: 600.0,
             list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
@@ -4981,13 +5223,20 @@ mod tests {
             loading: false,
             busy: false,
             request_id: 1,
+            active_tab: ActiveTab::StagedUnstaged,
+            had_unmerged: false,
+            ignored_loaded: false,
             filter_text: String::new(),
-            show_ignored: false,
-            collapsed_unmerged: false,
+            filtered_unmerged_count: 0,
+            filtered_staged_count: 0,
+            filtered_unstaged_count: 0,
+            filtered_ignored_count: 0,
             collapsed_staged: false,
             collapsed_unstaged: false,
-            collapsed_ignored: false,
             scroll_offset_y: 0.0,
+            unmerged_scroll_offset: 0.0,
+            changes_scroll_offset: 0.0,
+            ignored_scroll_offset: 0.0,
             viewport_height: 600.0,
             list_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
@@ -5033,6 +5282,246 @@ mod tests {
         assert_eq!(app.selected_section, Some(ContextSection::Unstaged));
         assert_eq!(app.selected_paths, HashSet::from(["a.rs".to_string()]));
         assert_eq!(app.last_selected_path, None);
+    }
+
+    fn make_test_app_for_tabs() -> ChangesApp {
+        ChangesApp {
+            working_dir: PathBuf::from("."),
+            window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            snapshot: ChangesSnapshot::default(),
+            loading: false,
+            busy: false,
+            request_id: 1,
+            active_tab: ActiveTab::StagedUnstaged,
+            had_unmerged: false,
+            ignored_loaded: false,
+            filter_text: String::new(),
+            filtered_unmerged_count: 0,
+            filtered_staged_count: 0,
+            filtered_unstaged_count: 0,
+            filtered_ignored_count: 0,
+            collapsed_staged: false,
+            collapsed_unstaged: false,
+            scroll_offset_y: 0.0,
+            unmerged_scroll_offset: 0.0,
+            changes_scroll_offset: 0.0,
+            ignored_scroll_offset: 0.0,
+            viewport_height: 600.0,
+            list_scroll_id: Id::unique(),
+            cached_rows: Vec::new(),
+            row_offsets: Vec::new(),
+            last_refresh_at: None,
+            selected_section: None,
+            selected_paths: HashSet::new(),
+            last_selected_path: None,
+            modifiers: Modifiers::empty(),
+            cursor_position: Point::ORIGIN,
+            last_click: None,
+            commit_title: String::new(),
+            commit_body: text_editor::Content::new(),
+            footer_height: 180.0,
+            dragging_editor_splitter: false,
+            drag_start_y: 0.0,
+            drag_start_height: 180.0,
+            preset_applied_for_special: false,
+            pending_commit_message: None,
+            pending_resolved_submodules: Vec::new(),
+            amend: false,
+            new_branch: false,
+            new_branch_name: String::new(),
+            context_menu: None,
+            active_modal: None,
+            settings: AppSettings::default(),
+        }
+    }
+
+    fn make_test_fc(status_code: &str, path: &str) -> FileChange {
+        FileChange {
+            status_code: status_code.to_string(),
+            path: path.to_string(),
+            orig_path: None,
+            is_untracked: false,
+            is_submodule: false,
+            submodule_summary: None,
+        }
+    }
+
+    #[test]
+    fn test_auto_switch_unmerged_tab_on_snapshot_transitions() {
+        let mut app = make_test_app_for_tabs();
+        assert_eq!(app.active_tab, ActiveTab::StagedUnstaged);
+        assert!(!app.had_unmerged);
+
+        // 0 -> 1+: 自動で Unmerged タブへ切り替わる
+        let _ = app.update(Message::SnapshotLoaded {
+            request_id: 1,
+            result: Ok(ChangesSnapshot {
+                unmerged: vec![make_test_fc("UU", "conflict.rs")],
+                ..Default::default()
+            }),
+        });
+        assert_eq!(app.active_tab, ActiveTab::Unmerged);
+        assert!(app.had_unmerged);
+
+        // コンフリクト継続中に手動で StagedUnstaged へ切り替え、再読み込みしても強制戻しされない
+        let _ = app.update(Message::SwitchTab(ActiveTab::StagedUnstaged));
+        assert_eq!(app.active_tab, ActiveTab::StagedUnstaged);
+        let _ = app.update(Message::SnapshotLoaded {
+            request_id: 1,
+            result: Ok(ChangesSnapshot {
+                unmerged: vec![make_test_fc("UU", "conflict.rs")],
+                ..Default::default()
+            }),
+        });
+        assert_eq!(app.active_tab, ActiveTab::StagedUnstaged);
+        assert!(app.had_unmerged);
+
+        // 再度 Unmerged タブへ戻してから 1+ -> 0 に遷移すると StagedUnstaged へ自動復帰する
+        let _ = app.update(Message::SwitchTab(ActiveTab::Unmerged));
+        assert_eq!(app.active_tab, ActiveTab::Unmerged);
+        let _ = app.update(Message::SnapshotLoaded {
+            request_id: 1,
+            result: Ok(ChangesSnapshot::default()),
+        });
+        assert_eq!(app.active_tab, ActiveTab::StagedUnstaged);
+        assert!(!app.had_unmerged);
+    }
+
+    #[test]
+    fn test_switch_tab_ignored_loads_clears_selection_and_preserves_scroll() {
+        let mut app = make_test_app_for_tabs();
+        app.scroll_offset_y = 120.0;
+        app.selected_section = Some(ContextSection::Staged);
+        app.selected_paths = HashSet::from(["a.rs".to_string()]);
+        app.last_selected_path = Some((ContextSection::Staged, "a.rs".to_string()));
+        app.context_menu = Some(ContextMenuState {
+            position: Point::ORIGIN,
+            section: ContextSection::Staged,
+            paths: vec!["a.rs".to_string()],
+            can_diff: true,
+            can_merge: false,
+        });
+
+        let _ = app.update(Message::SwitchTab(ActiveTab::Ignored));
+        assert_eq!(app.active_tab, ActiveTab::Ignored);
+        assert!(app.ignored_loaded);
+        assert!(app.selected_section.is_none());
+        assert!(app.selected_paths.is_empty());
+        assert!(app.last_selected_path.is_none());
+        assert!(app.context_menu.is_none());
+        assert_eq!(app.changes_scroll_offset, 120.0);
+        assert_eq!(app.scroll_offset_y, 0.0);
+
+        // Ignored タブでスクロール後に StagedUnstaged へ戻すと元のスクロール位置が復元される
+        app.scroll_offset_y = 48.0;
+        let _ = app.update(Message::SwitchTab(ActiveTab::StagedUnstaged));
+        assert_eq!(app.ignored_scroll_offset, 48.0);
+        assert_eq!(app.scroll_offset_y, 120.0);
+
+        // 再度 Ignored へ切り替えると Ignored タブのスクロール位置が復元される
+        let _ = app.update(Message::SwitchTab(ActiveTab::Ignored));
+        assert_eq!(app.scroll_offset_y, 48.0);
+    }
+
+    #[test]
+    fn test_cached_rows_per_active_tab() {
+        let mut app = make_test_app_for_tabs();
+        app.snapshot = ChangesSnapshot {
+            unmerged: vec![make_test_fc("UU", "conflict.rs")],
+            staged: vec![make_test_fc("M ", "staged.rs")],
+            unstaged: vec![make_test_fc(" M", "unstaged.rs")],
+            ignored: vec![make_test_fc("!!", "target/")],
+            ..Default::default()
+        };
+
+        // Unmerged タブ: Unmerged のファイル行のみ（見出し行なし）
+        app.active_tab = ActiveTab::Unmerged;
+        app.rebuild_cached_rows();
+        assert_eq!(app.cached_rows.len(), 1);
+        assert!(matches!(
+            app.cached_rows[0],
+            CachedRow::File {
+                section: ContextSection::Unmerged,
+                index: 0,
+                is_even: true
+            }
+        ));
+
+        // StagedUnstaged タブ: Staged / Unstaged の見出し行 + ファイル行のみ
+        app.active_tab = ActiveTab::StagedUnstaged;
+        app.rebuild_cached_rows();
+        assert_eq!(app.cached_rows.len(), 4);
+        assert!(matches!(
+            app.cached_rows[0],
+            CachedRow::Header {
+                section: ContextSection::Staged,
+                ..
+            }
+        ));
+        assert!(matches!(
+            app.cached_rows[1],
+            CachedRow::File {
+                section: ContextSection::Staged,
+                ..
+            }
+        ));
+        assert!(matches!(
+            app.cached_rows[2],
+            CachedRow::Header {
+                section: ContextSection::Unstaged,
+                ..
+            }
+        ));
+        assert!(matches!(
+            app.cached_rows[3],
+            CachedRow::File {
+                section: ContextSection::Unstaged,
+                ..
+            }
+        ));
+
+        // Ignored タブ: Ignored のファイル行のみ（見出し行なし）
+        app.active_tab = ActiveTab::Ignored;
+        app.rebuild_cached_rows();
+        assert_eq!(app.cached_rows.len(), 1);
+        assert!(matches!(
+            app.cached_rows[0],
+            CachedRow::File {
+                section: ContextSection::Ignored,
+                index: 0,
+                is_even: true
+            }
+        ));
+    }
+
+    #[test]
+    fn test_filter_no_match_renders_empty_state_without_panic() {
+        let mut app = make_test_app_for_tabs();
+        app.ignored_loaded = true;
+        app.snapshot = ChangesSnapshot {
+            unmerged: vec![make_test_fc("UU", "conflict.rs")],
+            staged: vec![make_test_fc("M ", "staged.rs")],
+            unstaged: vec![make_test_fc(" M", "unstaged.rs")],
+            ignored: vec![make_test_fc("!!", "target/")],
+            ..Default::default()
+        };
+
+        // Ignored タブで一致しないフィルタを入力すると cached_rows が空になり、描画がパニックしない
+        app.active_tab = ActiveTab::Ignored;
+        let _ = app.update(Message::FilterChanged("no_such_file_xyz".to_string()));
+        assert!(app.cached_rows.is_empty());
+        assert_eq!(app.filtered_unmerged_count, 0);
+        assert_eq!(app.filtered_staged_count, 0);
+        assert_eq!(app.filtered_unstaged_count, 0);
+        assert_eq!(app.filtered_ignored_count, 0);
+        let _ = app.view_file_list();
+        let _ = app.view();
+
+        // Unmerged タブでも cached_rows が空になり、描画がパニックしない
+        let _ = app.update(Message::SwitchTab(ActiveTab::Unmerged));
+        assert!(app.cached_rows.is_empty());
+        let _ = app.view_file_list();
+        let _ = app.view();
     }
 }
 

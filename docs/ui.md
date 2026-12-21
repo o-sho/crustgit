@@ -395,15 +395,21 @@
     - 特殊ステータス検知時（`[! MERGING] [Abort] [Continue]`）および `index.lock` 残留検知時（`[! index.lock] [ロック解除]`）のみ表示し、通常時は行ごと非表示にする。
     - `[Abort]` 押下時は誤操作防止のため確認モーダルを表示する。
   - **4 行目**:
-    - フィルタ入力欄（プレースホルダー `Filter files...` / `ファイルを絞り込み...`、`Filter:` ラベルなし、クリア用 `x` ボタン付き）を配置する。
-    - `[ ] Show ignored` チェックボックス（既定: OFF）を配置する。
+    - フィルタ入力欄（プレースホルダー `Filter files...` / `ファイルを絞り込み...`、`Filter:` ラベルなし、クリア用 `x` ボタン付き）を幅いっぱいに配置する。
+  - **5 行目（タブバー）**:
+    - `branch_tag.rs` と同様のスタイル（`TabActiveBg` / `TabActiveBorder` / `TabInactiveBg` / `TabHoverBg`、`spacing(6)`）でタブバーを配置する。各件数はフィルタ後の表示件数に連動する。
+    - 1. `Unmerged (N)`: コンフリクト（`unmerged`）が 1 件以上存在するときのみ左端に表示し、発生時に自動でこのタブへ切り替える（コンフリクト解消で 0 件になった場合は自動で `Staged/Unstaged` タブへ戻る）。アイコンは `WARNING`。
+    - 2. `Staged/Unstaged (N)`: 常時表示（既定アクティブ）。件数は Staged＋Unstaged の合計。アイコンは `GIT_BRANCH_STAGED_CHANGES`。
+    - 3. `Ignored` / `Ignored (N)`: 常時表示。初回選択時に `ignored_loaded = true` として `--ignored` 付きスナップショットを遅延取得し、取得後は `Ignored (N)` 表記となる。アイコンは `FILE`。
 - **セクション見出し・リスト行**:
   - リストコンテナ全体を `SurfacePanelBg` ＋ `1px` 枠線（`SurfacePanelBorder`、角丸 `4.0px`）で囲む。
-  - **セクション見出し**:
-    - 対象: `Unmerged` / `Staged Changes` / `Unstaged Changes` / `Ignored`（`Show ignored` ON 時のみ）。
-    - スタイルは帯なし・色強調なし・下線なしの `▼` / `▶` 折りたたみトグル＋ `TextPrimary` Bold (`13.0`) 見出し（高さ `22.0px`）＋下マージン `6px`（見出し行高さ `28.0px`）で統一する。
-    - `Unmerged` 横のみ、クリムゾン背景＋白文字の `Conflict` バッジ（Codicons `WARNING` アイコン付き）を添える。
-    - `Staged Changes` / `Unstaged Changes` 右端に枠なしフラットボタン（`[-]` / `[+]`）を配置する（`Ignored` には配置しない）。
+  - タブごとの一覧構成:
+    - **`Unmerged` タブ**: 折りたたみ見出し行を持たず、`Unmerged` ファイルを直接一覧表示する。
+    - **`Staged/Unstaged` タブ**: `Staged Changes` / `Unstaged Changes` の 2 セクション（折りたたみヘッダー＋ファイル行）を表示する。
+      - 見出しスタイルは帯なし・色強調なし・下線なしの `▼` / `▶` 折りたたみトグル＋ `TextPrimary` Bold (`13.0`) 見出し（高さ `22.0px`）＋下マージン `6px`（見出し行高さ `28.0px`）で統一する。
+      - 右端に枠なしフラットボタン（`[-]` / `[+]`）を配置する。
+    - **`Ignored` タブ**: 折りたたみ見出し行を持たず、`Ignored` ファイルを直接一覧表示する。コミット対象外のためフッター（コミットメッセージ入力欄・コミットボタン群）を非表示とし、一覧領域を広く表示する。
+  - タブごとにスクロール位置を保持・復元し、タブ切替時に選択状態およびコンテキストメニューをクリアする。
   - **リスト行描画**:
     - 全行 Full-Width 描画（行高さ `24.0px`、余白クリックで選択解除）とする。
     - 背景色の優先順位: 「選択中 (`RowSelectedBg`) ＞ ホバー (`TableRowHoverBg`) ＞ 偶数インデックス行 (`TableRowAltBg`) ＞ 奇数インデックス行 (`Transparent`)」。
@@ -447,25 +453,25 @@
     - `[Commit & Push]` はコミット完了後に `crustgit.exe push <working_dir> --exec` を自動起動する。
     - フッター最下段左端の `[メッセージ履歴]`（`[Message History]`）アイコンボタンから直近 20 件のコミットメッセージ履歴モーダルを開き、選択してタイトル／ボディ入力欄を上書きできる。
 
-```
+```text
 （通常時のヘッダー構成）
 +-----------------------------------------------------------------+
 | CrustGit - Changes                                    [_][ ][X] |
 +-----------------------------------------------------------------+
 | [icon] Changes | <working_dir>                                  |
 | Branch: main (GLOBE) [↑2 / ↓1]  [Stash...] [Stashes (2)] [↻] |
-| [ Filter files...          ] [x]  [ ] Show ignored              |
+| [ Filter files...                                         ] [x] |
+| [ Staged/Unstaged (5) ] [ Ignored ]                             |
 
-（特殊ステータス・index.lock 検知時の全体構成）
+（特殊ステータス・index.lock 検知時の全体構成 - Staged/Unstaged タブ）
 +-----------------------------------------------------------------+
 | CrustGit - Changes                                    [_][ ][X] |
 +-----------------------------------------------------------------+
 | [icon] Changes | <working_dir>                                  |
 | Branch: main (GLOBE) [↑2 / ↓1]  [Stash...] [Stashes (2)] [↻] |
 | Status: [! MERGING] [Abort] [Continue] [! index.lock] [Unlock]  |
-| [ Filter files...          ] [x]  [x] Show ignored              |
-| ▼ Unmerged (1)  [! Conflict]          (Central                 |
-|   UU  src/config.rs                    VirtualList)             |
+| [ Filter files...                                         ] [x] |
+| [ Unmerged (1) ] [ Staged/Unstaged (5) ] [ Ignored (1) ]        |
 | ▼ Staged Changes (2)                                       [-] |
 |   M   src/main.rs                                               |
 |   R   src/utils_v2.rs  [← src/utils.rs]                        |
@@ -473,8 +479,6 @@
 |   M   src/main.rs                                               |
 |   M   libs/core  [Submodule: a1b2c3d → e4f5g6h]                |
 |   ??  notes.txt                                                 |
-| ▶ Ignored (1)                                                  |
-|   !!  target/                                                   |
 | +-------------------------------------------------------------+ |
 | | Commit title... (ウォーターマーク)                          | |
 | | Merge branch 'feature/login' into main                      | |
@@ -485,6 +489,14 @@
 | +-------------------------------------------------------------+ |
 | [Message History] | [ ] Amend  [ ] New Branch: [   ]   [Commit] [Commit & Push] |
 +-----------------------------------------------------------------+
+
+（Unmerged タブ画面）
+| [ Unmerged (1) ] [ Staged/Unstaged (5) ] [ Ignored (1) ]        |
+|   UU  src/config.rs                                             |
+
+（Ignored タブ画面 ※フッター非表示）
+| [ Unmerged (1) ] [ Staged/Unstaged (5) ] [ Ignored (1) ]        |
+|   !!  target/                                                   |
 ```
 
 ---
