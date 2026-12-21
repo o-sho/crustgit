@@ -230,6 +230,10 @@ enum Message {
         remote_tags: HashSet<String>,
     },
     ActionFinished(Result<(), String>),
+    CreateBranchFinished {
+        result: Result<(), String>,
+        switch_to_branches: bool,
+    },
     DeleteBranchAttemptFinished {
         branch: String,
         result: Result<(), String>,
@@ -529,6 +533,19 @@ impl BranchTagView {
 
     /// 対話入力不要な軽量 Git コマンド（`branch`, `tag -d`, `fetch` 等）をバックグラウンドで実行します。
     fn run_light_action(&mut self, args: Vec<String>, use_askpass: bool) -> Task<Message> {
+        self.run_light_action_with(args, use_askpass, Message::ActionFinished)
+    }
+
+    /// 対話入力不要な軽量 Git コマンドをバックグラウンドで実行し、完了結果を任意のメッセージへ変換します。
+    fn run_light_action_with<F>(
+        &mut self,
+        args: Vec<String>,
+        use_askpass: bool,
+        map_result: F,
+    ) -> Task<Message>
+    where
+        F: FnOnce(Result<(), String>) -> Message + Send + 'static,
+    {
         self.loading = true;
         let dir = self.working_dir.clone();
         Task::perform(
@@ -562,7 +579,22 @@ impl BranchTagView {
                 rx.await
                     .unwrap_or_else(|_| Err("Worker thread panicked".to_string()))
             },
-            Message::ActionFinished,
+            map_result,
+        )
+    }
+
+    /// アクティブタブを切り替え、キャッシュ行とスクロール位置を更新します。
+    fn switch_tab(&mut self, tab: ActiveTab) -> Task<Message> {
+        self.active_tab = tab;
+        self.context_menu = None;
+        self.hovered_tooltip = None;
+        self.rebuild_cached_rows();
+        let max_y = (self.total_cached_height() - self.list_viewport_height.max(100.0)).max(0.0);
+        let offset = self.current_scroll_offset().clamp(0.0, max_y);
+        self.set_current_scroll_offset(offset);
+        iced::widget::operation::scroll_to(
+            self.current_scroll_id(),
+            iced::widget::operation::AbsoluteOffset { x: 0.0, y: offset },
         )
     }
 
@@ -805,6 +837,26 @@ impl BranchTagView {
                 }
                 return self.trigger_refresh();
             }
+            Message::CreateBranchFinished {
+                result,
+                switch_to_branches,
+            } => {
+                self.loading = false;
+                match result {
+                    Ok(()) => {
+                        let refresh_task = self.trigger_refresh();
+                        if switch_to_branches {
+                            let switch_task = self.switch_tab(ActiveTab::Branches);
+                            return Task::batch([switch_task, refresh_task]);
+                        }
+                        return refresh_task;
+                    }
+                    Err(e) => {
+                        self.error_dialog = Some(e);
+                        return self.trigger_refresh();
+                    }
+                }
+            }
             Message::DeleteBranchAttemptFinished { branch, result } => {
                 self.loading = false;
                 match result {
@@ -844,18 +896,7 @@ impl BranchTagView {
                 );
             }
             Message::SwitchTab(tab) => {
-                self.active_tab = tab;
-                self.context_menu = None;
-                self.hovered_tooltip = None;
-                self.rebuild_cached_rows();
-                let max_y = (self.total_cached_height() - self.list_viewport_height.max(100.0))
-                    .max(0.0);
-                let offset = self.current_scroll_offset().clamp(0.0, max_y);
-                self.set_current_scroll_offset(offset);
-                return iced::widget::operation::scroll_to(
-                    self.current_scroll_id(),
-                    iced::widget::operation::AbsoluteOffset { x: 0.0, y: offset },
-                );
+                return self.switch_tab(tab);
             }
             Message::ToggleLocal => {
                 self.local_open = !self.local_open;
@@ -1243,6 +1284,8 @@ impl BranchTagView {
                         if d.force_no_track || (d.use_upstream && d.behind_upstream.is_some()) {
                             args.push("--no-track".to_string());
                         }
+                        let switch_to_branches = self.active_tab == ActiveTab::Tags
+                            || actual_base.starts_with("refs/tags/");
                         if d.switch_after_create {
                             // `git switch -c <new-branch> [--no-track] -- <start-point>`
                             args.push("--".to_string());
@@ -1254,7 +1297,12 @@ impl BranchTagView {
                             args.push(branch_name);
                             args.push(actual_base);
                         }
-                        return self.run_light_action(args, false);
+                        return self.run_light_action_with(args, false, move |result| {
+                            Message::CreateBranchFinished {
+                                result,
+                                switch_to_branches,
+                            }
+                        });
                     }
                 } else if self.create_dialog.is_some() {
                     self.error_dialog = Some(tr(self.lang, TextKey::InvalidRefName).to_string());
@@ -3813,5 +3861,43 @@ mod tests {
         let _ = view.update(Message::DismissError);
         assert!(view.error_dialog.is_none());
         assert!(view.rename_dialog.is_some());
+    }
+
+    #[test]
+    fn test_create_branch_from_tag_switches_to_branches_tab_only_on_success() {
+        let mut view = make_test_view();
+        view.active_tab = ActiveTab::Tags;
+        view.loading = true;
+
+        // 失敗時は Tags タブのまま維持し、error_dialog を設定した上でリフレッシュを開始する
+        let prev_req_id = view.request_id;
+        let _ = view.update(Message::CreateBranchFinished {
+            result: Err("git switch failed".to_string()),
+            switch_to_branches: true,
+        });
+        assert!(view.loading);
+        assert_eq!(view.request_id, prev_req_id + 1);
+        assert_eq!(view.active_tab, ActiveTab::Tags);
+        assert_eq!(view.error_dialog.as_deref(), Some("git switch failed"));
+
+        // 成功時は Branches タブへ切り替わり、リフレッシュを開始する
+        view.error_dialog = None;
+        let prev_req_id = view.request_id;
+        let _ = view.update(Message::CreateBranchFinished {
+            result: Ok(()),
+            switch_to_branches: true,
+        });
+        assert!(view.loading);
+        assert_eq!(view.request_id, prev_req_id + 1);
+        assert_eq!(view.active_tab, ActiveTab::Branches);
+        assert!(view.error_dialog.is_none());
+
+        // switch_to_branches が false の場合は現在のタブを維持する
+        view.active_tab = ActiveTab::Tags;
+        let _ = view.update(Message::CreateBranchFinished {
+            result: Ok(()),
+            switch_to_branches: false,
+        });
+        assert_eq!(view.active_tab, ActiveTab::Tags);
     }
 }
