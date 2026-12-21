@@ -1846,21 +1846,11 @@ impl BranchTagView {
             .on_enter(Message::ShowTooltip(RefSection::Local, idx))
             .on_exit(Message::HideTooltip);
             left = left.push(globe);
-            if item.ahead > 0 || item.behind > 0 {
-                let mut s = String::new();
-                if item.ahead > 0 {
-                    s.push_str(&format!("↑ {}", item.ahead));
-                }
-                if item.behind > 0 {
-                    if !s.is_empty() {
-                        s.push(' ');
-                    }
-                    s.push_str(&format!("↓ {}", item.behind));
-                }
-                left = left.push(badge_container(
-                    text(s).size(11),
-                    crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeInfoBg),
-                ));
+            if let Some(badge) = crate::views::ahead_behind_badge(
+                item.ahead as usize,
+                item.behind as usize,
+            ) {
+                left = left.push(badge);
             }
         }
 

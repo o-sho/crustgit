@@ -84,8 +84,8 @@ pub struct BranchHeaderInfo {
     pub is_detached: bool,
     /// 初回コミット前（Unborn HEAD）かどうか。
     pub is_unborn: bool,
-    /// 上流追跡ブランチが設定されているか。
-    pub has_upstream: bool,
+    /// 現在のブランチの上流追跡ブランチ名（例: `"origin/main"`）。
+    pub upstream_branch: Option<String>,
     /// 上流に対する先行コミット数（`ahead`）。
     pub ahead: u32,
     /// 上流に対する遅延コミット数（`behind`）。
@@ -463,8 +463,9 @@ pub fn parse_porcelain_v2_z(
                     branch.is_detached = false;
                 }
             } else if let Some(up) = rest.strip_prefix("branch.upstream ") {
-                if !up.trim().is_empty() {
-                    branch.has_upstream = true;
+                let trimmed = up.trim();
+                if !trimmed.is_empty() {
+                    branch.upstream_branch = Some(trimmed.to_string());
                 }
             } else if let Some(ab) = rest.strip_prefix("branch.ab ") {
                 for part in ab.split_whitespace() {

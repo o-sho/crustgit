@@ -114,6 +114,35 @@ pub fn badge_container<'a, Message: 'a>(
         })
 }
 
+/// Ahead / Behind 件数を表示する角丸バッジを生成します（`branch_tag.rs` 準拠）。
+///
+/// 両方とも `0` の場合は `None` を返します。
+pub fn ahead_behind_badge<'a, Message: 'a>(
+    ahead: usize,
+    behind: usize,
+) -> Option<Element<'a, Message>> {
+    if ahead == 0 && behind == 0 {
+        return None;
+    }
+    let mut s = String::new();
+    if ahead > 0 {
+        s.push_str(&format!("↑ {ahead}"));
+    }
+    if behind > 0 {
+        if !s.is_empty() {
+            s.push(' ');
+        }
+        s.push_str(&format!("↓ {behind}"));
+    }
+    Some(
+        badge_container(
+            text(s).size(11),
+            crate::theme::color(crate::theme::current_resolved_theme(), ColorKey::BadgeInfoBg),
+        )
+        .into(),
+    )
+}
+
 /// カード・モーダル用の枠線付きコンテナスタイルを返します。
 #[allow(dead_code)]
 pub fn card_container_style(theme: &iced::Theme) -> container::Style {

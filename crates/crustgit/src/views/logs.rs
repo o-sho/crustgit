@@ -2196,6 +2196,11 @@ impl LogsViewApp {
                         .style(crate::views::tooltip_container_style),
                     tooltip::Position::Bottom,
                 ));
+                if let Some(badge) =
+                    crate::views::ahead_behind_badge(self.header.ahead, self.header.behind)
+                {
+                    branch_row = branch_row.push(badge);
+                }
             }
         }
 

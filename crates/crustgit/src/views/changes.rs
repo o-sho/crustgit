@@ -1644,24 +1644,28 @@ impl ChangesApp {
         .spacing(6)
         .align_y(Alignment::Center);
 
-        if self.snapshot.branch.has_upstream {
-            row2 = row2.push(
-                text(icons::GLOBE.to_string())
-                    .font(ICON_FONT)
-                    .size(13)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitRenamed)),
-            );
+        if let Some(upstream) = &self.snapshot.branch.upstream_branch {
+            let icon = text(icons::GLOBE.to_string())
+                .font(ICON_FONT)
+                .size(13)
+                .color(crate::theme::color(
+                    crate::theme::current_resolved_theme(),
+                    crate::theme::ColorKey::GitRenamed,
+                ));
+            row2 = row2.push(tooltip(
+                icon,
+                container(text(format!("Upstream: {upstream}")).size(12))
+                    .padding([4, 8])
+                    .style(crate::views::tooltip_container_style),
+                tooltip::Position::Bottom,
+            ));
         }
 
-        if self.snapshot.branch.ahead > 0 || self.snapshot.branch.behind > 0 {
-            row2 = row2.push(
-                text(format!(
-                    "[↑{} / ↓{}]",
-                    self.snapshot.branch.ahead, self.snapshot.branch.behind
-                ))
-                .size(12)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
-            );
+        if let Some(badge) = crate::views::ahead_behind_badge(
+            self.snapshot.branch.ahead as usize,
+            self.snapshot.branch.behind as usize,
+        ) {
+            row2 = row2.push(badge);
         }
 
         if self.snapshot.branch.is_detached {
