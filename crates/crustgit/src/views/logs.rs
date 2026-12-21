@@ -1645,6 +1645,7 @@ impl LogsViewApp {
                 if !self.commits.is_empty()
                     && self.date_dialog.is_none()
                     && self.notice_dialog.is_none()
+                    && !self.action_ctrl.has_open_modal()
                 {
                     self.commit_selection.selected = (0..self.commits.len()).collect();
                     self.commit_selection.last_clicked = Some(0);
@@ -1660,6 +1661,7 @@ impl LogsViewApp {
                 if !self.commits.is_empty()
                     && self.date_dialog.is_none()
                     && self.notice_dialog.is_none()
+                    && !self.action_ctrl.has_open_modal()
                     && self.context_menu.is_none()
                 {
                     let len = self.commits.len();
@@ -3331,15 +3333,14 @@ impl LogsViewApp {
     /// 日付範囲指定モーダルダイアログ（From / To 入力欄とカレンダーピッカー起動ボタン）を構築します。
     fn view_date_dialog(&self, d: &DateRangeDialogState) -> Element<'_, Message> {
         let placeholder = tr(self.lang, TextKey::DateRangePlaceholder);
-        let card = mouse_area(
-            container(
-                column![
-                    text(tr(self.lang, TextKey::DateRangeDialogTitle)).size(16),
-                    row![
-                        text("From:")
-                            .size(13)
-                            .width(Length::Fixed(48.0)),
-                        text_input(placeholder, &d.start_date)
+        let card = container(
+            column![
+                text(tr(self.lang, TextKey::DateRangeDialogTitle)).size(16),
+                row![
+                    text("From:")
+                        .size(13)
+                        .width(Length::Fixed(48.0)),
+                    text_input(placeholder, &d.start_date)
                         .on_input(Message::DateDialogStartChanged)
                         .size(13)
                         .padding(6),
@@ -3352,11 +3353,11 @@ impl LogsViewApp {
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
-                    row![
-                        text("To:")
-                            .size(13)
-                            .width(Length::Fixed(48.0)),
-                        text_input(placeholder, &d.end_date)
+                row![
+                    text("To:")
+                        .size(13)
+                        .width(Length::Fixed(48.0)),
+                    text_input(placeholder, &d.end_date)
                         .on_input(Message::DateDialogEndChanged)
                         .size(13)
                         .padding(6),
@@ -3384,58 +3385,19 @@ impl LogsViewApp {
             .width(380),
         )
         .padding(16)
-        .style(|theme| container::Style {
-            background: Some(Background::Color(crate::theme::ColorKey::SurfaceCardBg.from_iced(theme))),
-            border: Border {
-                color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
-                width: 1.0,
-                radius: 6.0.into(),
-            },
-            ..Default::default()
-        }),
-        )
-        .on_press(Message::Noop);
+        .style(crate::views::card_container_style);
 
-        let backdrop = mouse_area(
-            container(Space::new().width(Length::Fill).height(Length::Fill))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(|theme| container::Style {
-                    background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
-                    ..Default::default()
-                }),
-        )
-        .on_press(Message::DateDialogClose);
+        let base_modal = crate::views::modal_backdrop_on_press(card, Message::DateDialogClose);
 
-        let fg: Element<'_, Message> = if let Some(p) = &d.picker {
-            let picker_card = mouse_area(self.view_date_picker(p)).on_press(Message::Noop);
-            iced::widget::stack![
-                container(card)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill),
-                container(picker_card)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill)
-                    .style(|theme| container::Style {
-                        background: Some(Background::Color(crate::theme::ColorKey::OverlayBackdrop.from_iced(theme))),
-                        ..Default::default()
-                    }),
-            ]
-            .into()
+        if let Some(p) = &d.picker {
+            let picker_modal = crate::views::modal_backdrop_on_press(
+                self.view_date_picker(p),
+                Message::DatePickerClose,
+            );
+            iced::widget::stack![base_modal, picker_modal].into()
         } else {
-            container(card)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill)
-                .into()
-        };
-
-        iced::widget::stack![backdrop, fg].into()
+            base_modal
+        }
     }
 
     /// カレンダー型日付ピッカー（年月切り替えヘッダー・曜日ヘッダー・日付グリッド）を構築します。

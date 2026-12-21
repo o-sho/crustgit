@@ -27,9 +27,16 @@ pub const EMPTY_TREE_HASH: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// 作業ツリー上のファイルを直接読み込むための特別リビジョン識別子。
 pub const WORKING_TREE_REV: &str = "WORKING_TREE";
 
-use iced::widget::{button, column, container, mouse_area, row, space, text, tooltip, Container, Row};
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer;
+use iced::advanced::widget::{self, Tree, Widget};
+use iced::advanced::{Clipboard, Shell};
+use iced::widget::{button, column, container, row, space, text, tooltip, Container, Row};
 use crate::theme::ColorKey;
-use iced::{Alignment, Background, Border, Color, Element, Length};
+use iced::{
+    mouse, touch, Alignment, Background, Border, Color, Element, Event, Length, Rectangle, Size,
+    Vector,
+};
 
 use crate::fonts::{icons, ICON_FONT};
 
@@ -262,24 +269,200 @@ pub struct ModalCopy<'a, Message> {
     pub on_press: Message,
 }
 
-/// モーダルコンテンツを半透明オーバーレイで中央配置し、背面へのクリック・右クリック・中クリック・スクロール貫通を遮断します。
+/// 子ウィジェットが捕捉しなかったマウス／タッチイベントをすべて吸収し、背面への貫通を遮断するラッパーウィジェット。
+struct ModalBlocker<'a, Message> {
+    content: Element<'a, Message>,
+    on_press: Option<Message>,
+}
+
+impl<'a, Message> ModalBlocker<'a, Message> {
+    fn new(content: impl Into<Element<'a, Message>>, on_press: Option<Message>) -> Self {
+        Self {
+            content: content.into(),
+            on_press,
+        }
+    }
+}
+
+impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for ModalBlocker<'_, Message> {
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        self.content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+
+        if shell.is_event_captured() || !cursor.is_over(layout.bounds()) {
+            return;
+        }
+
+        if let Some(msg) = self.on_press.as_ref()
+            && matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                    | Event::Touch(touch::Event::FingerPressed { .. })
+            )
+        {
+            shell.publish(msg.clone());
+        }
+
+        if matches!(event, Event::Mouse(_) | Event::Touch(_)) {
+            shell.capture_event();
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        let inner = self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        );
+
+        if inner != mouse::Interaction::None {
+            inner
+        } else if cursor.is_over(layout.bounds()) {
+            mouse::Interaction::Idle
+        } else {
+            mouse::Interaction::None
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        renderer_style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            renderer_style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<iced::advanced::overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
+}
+
+impl<'a, Message: Clone + 'a> From<ModalBlocker<'a, Message>> for Element<'a, Message> {
+    fn from(blocker: ModalBlocker<'a, Message>) -> Self {
+        Element::new(blocker)
+    }
+}
+
+/// モーダルコンテンツを半透明オーバーレイで中央配置し、背面へのマウス／タッチイベント（押下・解放・スクロール・移動）およびカーソル形状変化の貫通を遮断します。
 pub fn modal_backdrop<'a, Message: Clone + 'a>(
     content: impl Into<Element<'a, Message>>,
-    noop: Message,
+    _noop: Message,
 ) -> Element<'a, Message> {
-    let scroll_noop = noop.clone();
-    mouse_area(
+    ModalBlocker::new(
         container(content)
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
             .center_y(Length::Fill)
             .style(overlay_backdrop_style),
+        None,
     )
-    .on_press(noop.clone())
-    .on_right_press(noop.clone())
-    .on_middle_press(noop)
-    .on_scroll(move |_| scroll_noop.clone())
+    .into()
+}
+
+/// `modal_backdrop` と同様に背面へのイベント貫通を完全に遮断しつつ、背景（コンテンツ外側）の左クリックで `on_backdrop_press` を発行します。
+pub fn modal_backdrop_on_press<'a, Message: Clone + 'a>(
+    content: impl Into<Element<'a, Message>>,
+    on_backdrop_press: Message,
+) -> Element<'a, Message> {
+    let inner = ModalBlocker::new(content, None);
+    ModalBlocker::new(
+        container(inner)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .style(overlay_backdrop_style),
+        Some(on_backdrop_press),
+    )
     .into()
 }
 
