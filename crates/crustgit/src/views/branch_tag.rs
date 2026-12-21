@@ -14,17 +14,18 @@ use std::thread;
 use iced::futures::channel::oneshot;
 use iced::widget::{
     button, checkbox, column, container, mouse_area, row, rule, scrollable, space, stack, text,
-    text_input, Column, Space,
+    text_input, tooltip, Column, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Size, Task};
 
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
 use crate::git_runner::{
     new_git_command, new_git_command_with_askpass, resolve_git_dir, suppress_askpass_git_env,
+    validate_remote_name,
 };
 use crate::i18n::{
-    tr, tr_behind_warning, tr_delete_branch_confirm, tr_force_delete_branch_confirm,
-    tr_use_upstream_latest, Lang, TextKey,
+    tr, tr_behind_warning, tr_delete_branch_confirm, tr_fetch_all_branches_confirm,
+    tr_force_delete_branch_confirm, tr_use_upstream_latest, Lang, TextKey,
 };
 use crate::logger;
 use crate::settings::AppSettings;
@@ -150,6 +151,7 @@ pub struct BranchTagSnapshot {
     pub detached_head_label: Option<String>,
     pub init_default_branch: Option<String>,
     pub default_remote: Option<String>,
+    pub single_branch_remote: Option<String>,
     pub protected_remote_branches: HashSet<String>,
 }
 
@@ -212,6 +214,7 @@ enum DeleteConfirmKind {
         remote_name: Option<String>,
         delete_remote: bool,
     },
+    FetchAllBranches(String),
 }
 
 /// UI メッセージ。
@@ -249,6 +252,8 @@ enum Message {
     WindowFocused,
     // ヘッダー操作
     FetchRepo,
+    RequestFetchAllBranches(String),
+    FetchAllBranchesConfigured(Result<(), String>),
     OpenChanges,
     // ローカルブランチ操作
     SwitchLocal(String),
@@ -595,6 +600,44 @@ impl BranchTagView {
         )
     }
 
+    /// 指定リモートの single-branch fetch 制限を解除（`--replace-all`）します。
+    fn run_fetch_all_branches_config(&mut self, remote: String) -> Task<Message> {
+        if validate_remote_name(&remote).is_err() {
+            self.error_dialog = Some(tr(self.lang, TextKey::InvalidRemoteName).to_string());
+            return Task::none();
+        }
+        self.loading = true;
+        let dir = self.working_dir.clone();
+        Task::perform(
+            async move {
+                let (tx, rx) = oneshot::channel();
+                thread::spawn(move || {
+                    let key = format!("remote.{remote}.fetch");
+                    let val = format!("+refs/heads/*:refs/remotes/{remote}/*");
+                    let args = ["config", "--replace-all", &key, &val];
+                    logger::log_line(
+                        "BRANCH_TAG_ACT",
+                        &format!("cwd={:?} cmd=git {}", dir, args.join(" ")),
+                    );
+                    let mut cmd = new_git_command(&dir, false);
+                    cmd.args(args).stdin(Stdio::null());
+                    let result = match cmd.output() {
+                        Ok(out) if out.status.success() => Ok(()),
+                        Ok(out) => Err(crate::git_runner::format_git_command_error(
+                            &out,
+                            &format!("git config --replace-all {key}"),
+                        )),
+                        Err(e) => Err(format!("Failed to execute git config: {e}")),
+                    };
+                    let _ = tx.send(result);
+                });
+                rx.await
+                    .unwrap_or_else(|_| Err("Worker thread panicked".to_string()))
+            },
+            Message::FetchAllBranchesConfigured,
+        )
+    }
+
     /// リモートタグ（`git push <remote> --delete refs/tags/<tag>`）を削除した後にローカルタグ（`git tag -d <tag>`）を削除します。
     fn run_delete_tag_with_remote(&mut self, remote: String, tag: String) -> Task<Message> {
         self.loading = true;
@@ -928,6 +971,23 @@ impl BranchTagView {
                     "--exec".to_string(),
                 ]);
             }
+            Message::RequestFetchAllBranches(remote) => {
+                self.context_menu = None;
+                self.delete_dialog = Some(DeleteConfirmKind::FetchAllBranches(remote));
+            }
+            Message::FetchAllBranchesConfigured(res) => match res {
+                Ok(()) => {
+                    return self.dispatch_console(vec![
+                        "fetch".to_string(),
+                        self.working_dir.to_string_lossy().to_string(),
+                        "--exec".to_string(),
+                    ]);
+                }
+                Err(msg) => {
+                    self.loading = false;
+                    self.error_dialog = Some(msg);
+                }
+            },
             Message::OpenChanges => {
                 self.context_menu = None;
                 return self.dispatch_console(vec![
@@ -1234,6 +1294,9 @@ impl BranchTagView {
                                 false,
                             );
                         }
+                        DeleteConfirmKind::FetchAllBranches(remote) => {
+                            return self.run_fetch_all_branches_config(remote);
+                        }
                     }
                 }
             }
@@ -1454,6 +1517,37 @@ impl BranchTagView {
             ]
             .spacing(8)
             .align_y(Alignment::Center);
+            col = col.push(banner);
+        }
+
+        if let Some(remote) = &self.snapshot.single_branch_remote {
+            let resolved_theme = crate::theme::current_resolved_theme();
+            let badge = tooltip(
+                badge_container(
+                    row![
+                        text(ICON_INFO).font(ICON_FONT).size(12),
+                        text(format!("Single-branch ({remote})")).size(12),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                    crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg),
+                ),
+                container(text(tr(self.lang, TextKey::SingleBranchTooltip)).size(12))
+                    .padding([4, 8])
+                    .style(crate::views::tooltip_container_style),
+                tooltip::Position::Bottom,
+            );
+            let fetch_all_btn = {
+                let b = button(text("Fetch all branches").size(12)).padding([3, 8]);
+                if locked || self.loading {
+                    b
+                } else {
+                    b.on_press(Message::RequestFetchAllBranches(remote.clone()))
+                }
+            };
+            let banner = row![badge, fetch_all_btn]
+                .spacing(8)
+                .align_y(Alignment::Center);
             col = col.push(banner);
         }
 
@@ -2231,6 +2325,22 @@ impl BranchTagView {
     fn view_delete_modal<'a>(&'a self, d: &'a DeleteConfirmKind) -> Element<'a, Message> {
         let mut col = Column::new().spacing(12).width(440);
         match d {
+            DeleteConfirmKind::FetchAllBranches(remote) => {
+                col = col.push(text(tr(self.lang, TextKey::FetchAllBranchesTitle)).size(16));
+                col = col.push(text(tr_fetch_all_branches_confirm(self.lang, remote)).size(13));
+                col = col.push(
+                    row![
+                        space::horizontal(),
+                        button(text(tr(self.lang, TextKey::FetchAllBranchesConfirmButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(Message::ConfirmDelete),
+                        button(text(tr(self.lang, TextKey::CancelButton)).size(13))
+                            .padding([6, 14])
+                            .on_press(Message::CancelDelete),
+                    ]
+                    .spacing(8),
+                );
+            }
             DeleteConfirmKind::LocalBranchSafe(branch) => {
                 col = col.push(text(tr(self.lang, TextKey::DeleteBranchTitle)).size(16));
                 col = col.push(text(tr_delete_branch_confirm(self.lang, branch)).size(13));
@@ -2617,6 +2727,8 @@ pub fn load_branch_tag_snapshot(working_dir: &Path) -> Result<BranchTagSnapshot,
     snap.detached_head_label = detect_detached_head(working_dir, &snap);
     snap.init_default_branch = read_init_default_branch(working_dir);
     snap.default_remote = default_remote_name(working_dir);
+    snap.single_branch_remote =
+        detect_single_branch_remote(working_dir, snap.default_remote.as_deref());
     sort_snapshot_refs(&mut snap);
     Ok(snap)
 }
@@ -2654,6 +2766,48 @@ fn detect_detached_head(working_dir: &Path, snap: &BranchTagSnapshot) -> Option<
     } else {
         Some(hash)
     }
+}
+
+/// 指定リモートの `remote.<remote>.fetch` が single-branch 設定かどうかを判定します。
+fn detect_single_branch_remote(working_dir: &Path, remote: Option<&str>) -> Option<String> {
+    let remote = remote?;
+    if validate_remote_name(remote).is_err() {
+        return None;
+    }
+    let key = format!("remote.{remote}.fetch");
+    let mut cmd = new_git_command(working_dir, false);
+    cmd.args(["config", "--get-all", &key]);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if is_single_branch_fetch_spec(&stdout) {
+        Some(remote.to_string())
+    } else {
+        None
+    }
+}
+
+/// `git config --get-all remote.<remote>.fetch` の出力から、
+/// `refs/heads/*` ワイルドカードを含まず個別 `refs/heads/` または `refs/tags/` refspec のみを持つか判定します。
+pub(crate) fn is_single_branch_fetch_spec(output: &str) -> bool {
+    let mut has_specific_ref = false;
+    for raw in output.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let spec = line.strip_prefix('+').unwrap_or(line);
+        let src = spec.split(':').next().unwrap_or("");
+        if src == "refs/heads/*" {
+            return false;
+        }
+        if (src.starts_with("refs/heads/") || src.starts_with("refs/tags/")) && !src.contains('*') {
+            has_specific_ref = true;
+        }
+    }
+    has_specific_ref
 }
 
 /// `git config --get init.defaultBranch` からデフォルトブランチ名を取得します。
@@ -3083,6 +3237,36 @@ mod tests {
         assert!(!view2.loading);
         assert!(view2.delete_dialog.is_none());
         assert_eq!(view2.error_dialog.as_deref(), Some(worktree_err));
+    }
+
+    #[test]
+    fn test_is_single_branch_fetch_spec() {
+        // 標準のワイルドカード refspec -> false
+        assert!(!is_single_branch_fetch_spec(
+            "+refs/heads/*:refs/remotes/origin/*"
+        ));
+        // 単一ブランチ -> true
+        assert!(is_single_branch_fetch_spec(
+            "+refs/heads/main:refs/remotes/origin/main"
+        ));
+        // 複数個別ブランチ（set-branches --add） -> true
+        assert!(is_single_branch_fetch_spec(
+            "+refs/heads/main:refs/remotes/origin/main\n+refs/heads/release/v1:refs/remotes/origin/release/v1"
+        ));
+        // 個別ブランチ + ワイルドカード混在 -> false
+        assert!(!is_single_branch_fetch_spec(
+            "+refs/heads/main:refs/remotes/origin/main\n+refs/heads/*:refs/remotes/origin/*"
+        ));
+        // タグのみ（--branch <tag> --single-branch） -> true
+        assert!(is_single_branch_fetch_spec(
+            "+refs/tags/v1.0.0:refs/tags/v1.0.0"
+        ));
+        // 個別タグ + ワイルドカード混在 -> false
+        assert!(!is_single_branch_fetch_spec(
+            "+refs/tags/v1.0.0:refs/tags/v1.0.0\n+refs/heads/*:refs/remotes/origin/*"
+        ));
+        // 空出力 -> false
+        assert!(!is_single_branch_fetch_spec(""));
     }
 
     #[test]

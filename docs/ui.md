@@ -82,7 +82,7 @@
   - **DLL（エクスプローラー右クリックメニュー）**: 英語固定とする。
   - **EXE 側**: 多言語対象文言（警告・確認ダイアログ・補足説明文・一部ボタン／ラベル等）を `Settings` の `Language`（`日本語` / `English`、初回は OS 言語自動判定）および `i18n.rs` に応じて切り替える（第 9 章参照）。
 - **ASCII 専用入力欄**:
-  - **対象**: ブランチ名（Create New Branch / Rename Branch / Stash からの Create branch / Changes の New Branch）、タグ名（Create Tag）、リモート名、リポジトリ URL、Clone Depth。
+  - **対象**: ブランチ名（Create New Branch / Rename Branch / Stash からの Create branch / Changes の New Branch / Clone の Branch/Tag）、タグ名（Create Tag）、リモート名、リポジトリ URL、Clone Depth。
   - **制御**: `text_input` の `on_input` ハンドラで、全角文字・空白・Git Ref 禁止文字（`~ ^ : ? * [ \`）を即時除去する共通ヘルパーを使用する。
   - **例外（日本語許可）**: ファイル／フォルダの `Rename...`、コミットメッセージ、Stash メッセージ、検索フィルター。
 - **日本語 IME 入力ガード**:
@@ -245,6 +245,7 @@
 | URL:    [ https://github.com/user/repo.git    ] |
 | ----------------------------------------------- |
 | [x] DirName: [ repo                           ] |
+| [ ] Branch/Tag: [ main / v1.0.0               ] |
 | [ ] Depth:   [ 1      ]                         |
 | [ ] --recurse-submodules (サブモジュールもクローン) |
 | [ ] --sparse (必要なフォルダだけを取得 / Sparse checkout)|
@@ -564,7 +565,7 @@ Select Date Range画面
     - `[icon] Branch / Tag | <path>`
     - 検索バー（`Filter branches / tags...`、入力時のみクリアボタン `[x]` 表示）
     - `[Fetch]` ボタン、`[↻]`（Refresh）ボタン
-    - 状態バナー（特殊状態時・Detached HEAD 時のみ）
+    - 状態バナー（特殊状態時・Detached HEAD 時・Single-branch クローン時のみ）
     - タブ切り替えバー（`Branches (N)` / `Tags (N)`、各件数はフィルタ後の表示件数に連動）
   - **中央可変領域**:
     - `SurfacePanelBg` ＋ `1px` 枠線（`SurfacePanelBorder`、角丸 `4.0px`）で囲まれた単一の仮想 `scrollable`（`VirtualList`、データ行 `ROW_HEIGHT = 24.0` / 見出し行 `HEADER_ROW_HEIGHT = 28.0`）。
@@ -601,6 +602,9 @@ Select Date Range画面
   - **Detached HEAD 時**:
     - Codicons `WARNING` アイコン付き `Detached HEAD (<short_hash>)` と `[Create branch here...]` を表示する。
     - `Merge into ...` は非活性とする。
+  - **Single-branch クローン時（`remote.<remote>.fetch` が `refs/heads/*` を含まず個別ブランチ／タグのみの場合）**:
+    - 特殊状態・Detached HEAD バナーとは独立して併設し、Codicons `INFO` アイコン付き `Single-branch (<remote>)` バッジ（ホバー `tooltip` で「指定ブランチのみ取得設定のため他ブランチは非表示」の補足を表示）と `[Fetch all branches]` ボタンを配置する。
+    - `[Fetch all branches]` 押下時は確認モーダル承認後に `git config --replace-all remote.<remote>.fetch "+refs/heads/*:refs/remotes/<remote>/*"` を実行し、続けてコンソール画面で `fetch --exec` を起動する。
 - **大量データ対策・仮想スクロール**:
   - 件数制限なしで全件を軽快にスクロール閲覧できる。
   - 検索入力時は、ブランチ名・タグ名を対象にメモリ上の全件からインクリメンタル検索する（フィルタ結果をキャッシュしてスクロール時の再計算を回避）。

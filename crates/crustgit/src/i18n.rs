@@ -269,6 +269,9 @@ pub enum TextKey {
     DeleteBranchTitle,
     ForceDeleteBranchTitle,
     DeleteTagTitle,
+    SingleBranchTooltip,
+    FetchAllBranchesTitle,
+    FetchAllBranchesConfirmButton,
     // Logs Actions
     RevertCommitsTitle,
     RevertButton,
@@ -990,6 +993,16 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::ForceDeleteBranchTitle) => "Force Delete Branch",
         (Lang::Ja, TextKey::DeleteTagTitle) => "タグの削除",
         (Lang::En, TextKey::DeleteTagTitle) => "Delete Tag",
+        (Lang::Ja, TextKey::SingleBranchTooltip) => {
+            "指定ブランチ／タグのみ取得する設定のため、他のリモートブランチは表示されません"
+        }
+        (Lang::En, TextKey::SingleBranchTooltip) => {
+            "Configured to fetch a single branch/tag only; other remote branches are hidden."
+        }
+        (Lang::Ja, TextKey::FetchAllBranchesTitle) => "全リモートブランチの取得",
+        (Lang::En, TextKey::FetchAllBranchesTitle) => "Fetch All Branches",
+        (Lang::Ja, TextKey::FetchAllBranchesConfirmButton) => "解除して Fetch",
+        (Lang::En, TextKey::FetchAllBranchesConfirmButton) => "Reset & Fetch",
         // Logs Actions
         (Lang::Ja, TextKey::RevertCommitsTitle) => "コミットを取り消す (Revert)",
         (Lang::En, TextKey::RevertCommitsTitle) => "Revert Commits",
@@ -1236,5 +1249,16 @@ pub fn tr_temp_files_cleared(lang: Lang, count: usize) -> String {
     match lang {
         Lang::Ja => format!("{count} 件の一時ファイルを削除しました。"),
         Lang::En => format!("Deleted {count} temporary file(s)."),
+    }
+}
+
+pub fn tr_fetch_all_branches_confirm(lang: Lang, remote: &str) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "リモート '{remote}' の single-branch 制限を解除し（+refs/heads/*:refs/remotes/{remote}/*）、全リモートブランチを取得（Fetch）しますか？"
+        ),
+        Lang::En => format!(
+            "Reset the single-branch fetch refspec for remote '{remote}' (+refs/heads/*:refs/remotes/{remote}/*) and fetch all remote branches?"
+        ),
     }
 }

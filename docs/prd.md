@@ -128,7 +128,7 @@
 
 | Codicons アイコン | メニュー項目 | 起動画面 | 動作・オプション |
 |---|---|---|---|
-| `repo-clone` (`\u{eb3e}`) | `Clone here...` | コンソール付き実行画面 | ・実行前ダイアログを表示し、`git clone --progress ... -- <url> [dir]` で実行する。<br>・URL 自動入力: クリップボードに安全な Git URL（`http` / `https` / `ssh` / `git` / `user@host:path` かつ先頭 `-` や制御文字なし）があれば自動入力する。<br>・オプション:<br>  - フォルダ指定（既定: リポジトリ名）<br>  - Depth 指定（既定: Full）<br>  - サブモジュール取得（既定: No / Depth はメインに合わせ `--shallow-submodules`）<br>  - Sparse checkout（既定: No / ON 時は `--filter=blob:none --sparse` を付与し、完了後に Sparse Checkout 管理画面を起動可能） |
+| `repo-clone` (`\u{eb3e}`) | `Clone here...` | コンソール付き実行画面 | ・実行前ダイアログを表示し、`git clone --progress ... -- <url> [dir]` で実行する。<br>・URL 自動入力: クリップボードに安全な Git URL（`http` / `https` / `ssh` / `git` / `user@host:path` かつ先頭 `-` や制御文字なし）があれば自動入力する。<br>・オプション:<br>  - フォルダ指定（既定: リポジトリ名）<br>  - ブランチ／タグ指定（既定: 未指定 / ON かつ入力あり時は `--branch <ref> --single-branch` を付与、空欄時は省略）<br>  - Depth 指定（既定: Full）<br>  - サブモジュール取得（既定: No / Depth はメインに合わせ `--shallow-submodules`）<br>  - Sparse checkout（既定: No / ON 時は `--filter=blob:none --sparse` を付与し、完了後に Sparse Checkout 管理画面を起動可能） |
 | `repo` (`\u{ea62}`) | `Init repository...` | コンソール付き実行画面 | アンカーディレクトリで `git init` を実行する。 |
 | `settings-gear` (`\u{eb51}`) | `Settings` | 専用 UI | アプリケーション設定画面を開く。 |
 | `info` (`\u{ea74}`) | `About` | 専用 UI | バージョン・システム Git・ログフォルダ案内画面を開く。 |
@@ -456,6 +456,7 @@
   - 通常時は `Status: Normal` 行を省略する。
   - 特殊状態時は警告バッジと `[Open Changes]` ボタンを表示し、リスト上の右クリック操作を一括ロックする。
   - Detached HEAD 時は Codicons `WARNING` アイコン付き `Detached HEAD (<tag / hash>)` と `[Create branch here...]` ボタンを表示する。
+  - Single-branch クローン設定（`remote.<remote>.fetch` に `refs/heads/*` を含まない個別 `refs/heads/` または `refs/tags/` refspec のみ）を検知した場合は、特殊状態・Detached HEAD バナーとは独立して `Single-branch (<remote>)` バッジ（ホバーツールチップ補足付き）と `[Fetch all branches]` ボタンを表示する。確認承認後に `git config --replace-all remote.<remote>.fetch "+refs/heads/*:refs/remotes/<remote>/*"` を実行し、続けて `fetch --exec` をディスパッチする。
 - **リスト領域**:
   - 共通仕様:
     - 2 タブ構成（**Branches タブ** / **Tags タブ**）、仮想スクロール。

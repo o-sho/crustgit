@@ -71,6 +71,8 @@ enum ConsoleMode {
         dir_name_edited: bool,
         use_depth: bool,
         depth: String,
+        use_branch: bool,
+        branch: String,
         clone_submodules: bool,
         sparse_checkout: bool,
     },
@@ -171,6 +173,8 @@ pub enum Message {
     CloneDirNameChanged(String),
     CloneUseDepthToggled(bool),
     CloneDepthChanged(String),
+    CloneUseBranchToggled(bool),
+    CloneBranchChanged(String),
     CloneSubmodulesToggled(bool),
     CloneSparseCheckoutToggled(bool),
     // Fetch 設定
@@ -287,6 +291,8 @@ impl ConsoleView {
                 dir_name_edited: false,
                 use_depth: false,
                 depth: "1".to_string(),
+                use_branch: false,
+                branch: String::new(),
                 clone_submodules: false,
                 sparse_checkout: false,
             },
@@ -412,6 +418,8 @@ impl ConsoleView {
                 dir_name,
                 use_depth,
                 depth,
+                use_branch,
+                branch,
                 clone_submodules,
                 sparse_checkout,
                 ..
@@ -438,6 +446,17 @@ impl ConsoleView {
                     }
                     args.push("--depth".to_string());
                     args.push(parsed.to_string());
+                }
+                if *use_branch {
+                    let b = branch.trim();
+                    if !b.is_empty() {
+                        if validate_git_ref_name(b).is_err() {
+                            return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
+                        }
+                        args.push("--branch".to_string());
+                        args.push(b.to_string());
+                        args.push("--single-branch".to_string());
+                    }
                 }
                 if *clone_submodules {
                     args.push("--recurse-submodules".to_string());
@@ -959,6 +978,16 @@ impl ConsoleView {
                     *depth = crate::views::filter_ascii_digits(&v);
                 }
             }
+            Message::CloneUseBranchToggled(v) => {
+                if let ConsoleMode::Clone { use_branch, .. } = &mut self.mode {
+                    *use_branch = v;
+                }
+            }
+            Message::CloneBranchChanged(v) => {
+                if let ConsoleMode::Clone { branch, .. } = &mut self.mode {
+                    *branch = crate::views::filter_ascii_ref(&v);
+                }
+            }
             Message::CloneSubmodulesToggled(v) => {
                 if let ConsoleMode::Clone {
                     clone_submodules, ..
@@ -1259,6 +1288,8 @@ impl ConsoleView {
                 dir_name,
                 use_depth,
                 depth,
+                use_branch,
+                branch,
                 clone_submodules,
                 sparse_checkout,
                 ..
@@ -1286,6 +1317,26 @@ impl ConsoleView {
                 }
                 col = col.push(
                     row![dir_chk, dir_input]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                );
+
+                let mut branch_chk = checkbox(*use_branch)
+                    .label("Branch/Tag:")
+                    .size(15)
+                    .text_size(13);
+                if !is_running {
+                    branch_chk = branch_chk.on_toggle(Message::CloneUseBranchToggled);
+                }
+                let mut branch_input = text_input("main / v1.0.0", branch)
+                    .size(13)
+                    .padding(5)
+                    .width(220);
+                if !is_running && *use_branch {
+                    branch_input = branch_input.on_input(Message::CloneBranchChanged);
+                }
+                col = col.push(
+                    row![branch_chk, branch_input]
                         .spacing(8)
                         .align_y(Alignment::Center),
                 );
@@ -1891,6 +1942,8 @@ mod tests {
             dir_name_edited: true,
             use_depth: true,
             depth: "1".to_string(),
+            use_branch: false,
+            branch: String::new(),
             clone_submodules: false,
             sparse_checkout: false,
         };
@@ -1907,6 +1960,62 @@ mod tests {
                 "my-dir",
             ]]
         );
+
+        // Branch/Tag 指定時は --branch <ref> --single-branch を付与すること
+        if let ConsoleMode::Clone {
+            use_branch, branch, ..
+        } = &mut view.mode
+        {
+            *use_branch = true;
+            *branch = "release/v1.0".to_string();
+        }
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "clone",
+                "--progress",
+                "--depth",
+                "1",
+                "--branch",
+                "release/v1.0",
+                "--single-branch",
+                "--",
+                "https://github.com/user/crustgit.git",
+                "my-dir",
+            ]]
+        );
+
+        // Branch/Tag チェック ON でも空欄時は省略されること（案B）
+        if let ConsoleMode::Clone { branch, .. } = &mut view.mode {
+            *branch = "   ".to_string();
+        }
+        assert_eq!(
+            view.build_git_commands().unwrap(),
+            vec![vec![
+                "clone",
+                "--progress",
+                "--depth",
+                "1",
+                "--",
+                "https://github.com/user/crustgit.git",
+                "my-dir",
+            ]]
+        );
+
+        // 不正な Branch/Tag 名は拒否されること
+        if let ConsoleMode::Clone { branch, .. } = &mut view.mode {
+            *branch = "-evil-ref".to_string();
+        }
+        assert!(view.build_git_commands().is_err());
+
+        // 元の有効状態に戻してから URL / ディレクトリ名チェック
+        if let ConsoleMode::Clone {
+            use_branch, branch, ..
+        } = &mut view.mode
+        {
+            *use_branch = false;
+            branch.clear();
+        }
 
         // `-` 始まりの URL やディレクトリ名は拒否されること
         if let ConsoleMode::Clone { url, .. } = &mut view.mode {
@@ -2007,6 +2116,8 @@ mod tests {
             dir_name_edited: false,
             use_depth: false,
             depth: String::new(),
+            use_branch: false,
+            branch: String::new(),
             clone_submodules: false,
             sparse_checkout: false,
         }
@@ -2092,6 +2203,8 @@ mod tests {
             dir_name_edited: false,
             use_depth: false,
             depth: String::new(),
+            use_branch: false,
+            branch: String::new(),
             clone_submodules: false,
             sparse_checkout: false,
         }
