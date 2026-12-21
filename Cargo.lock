@@ -440,7 +440,7 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "crustgit"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "clap",
  "crustgit-common",
@@ -456,11 +456,11 @@ dependencies = [
 
 [[package]]
 name = "crustgit-common"
-version = "0.8.0"
+version = "0.8.1"
 
 [[package]]
 name = "crustgit-shell"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "crustgit-common",
  "windows",
