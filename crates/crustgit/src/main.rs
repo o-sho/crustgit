@@ -211,7 +211,7 @@ fn main() {
                 views::about::run_about_view();
             }
             Action::Logs => {
-                views::logs::run_logs_view(working_dir, anchor_path, None);
+                views::logs::run_logs_view(working_dir, anchor_path, target);
             }
             Action::StashManager => {
                 views::stash::run_stash_manager_view(working_dir);
