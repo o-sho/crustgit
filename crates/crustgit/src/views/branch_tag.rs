@@ -1758,7 +1758,7 @@ impl BranchTagView {
             .height(ROW_HEIGHT)
             .center_x(20.0)
             .center_y(ROW_HEIGHT);
-            left = left.push(info_tooltip(globe_icon, format!("Upstream: {upstream}")));
+            left = left.push(crate::views::info_tooltip(globe_icon, format!("Upstream: {upstream}")));
             if let Some(badge) = crate::views::ahead_behind_badge(
                 item.ahead as usize,
                 item.behind as usize,
@@ -1867,7 +1867,7 @@ impl BranchTagView {
             .height(ROW_HEIGHT)
             .center_x(22.0)
             .center_y(ROW_HEIGHT);
-            left = left.push(info_tooltip(info_icon, annotation));
+            left = left.push(crate::views::info_tooltip(info_icon, annotation));
         }
 
         if item.is_unpushed_tag {
@@ -2401,28 +2401,6 @@ impl BranchTagView {
             Message::NoOp,
         )
     }
-}
-
-/// 標準 `iced::widget::tooltip` を用いて、アイコン用の軽量・遅延付きツールチップを構築します。
-///
-/// `CursorMoved` のグローバル購読や `view()` 全体再構築を起こさずウィジェット内部で完結し、
-/// 実測レイアウトサイズに基づいてビューポート内に収まる位置へ自動調整されます。
-fn info_tooltip<'a>(
-    target: impl Into<Element<'a, Message>>,
-    tip: impl Into<String>,
-) -> Element<'a, Message> {
-    tooltip(
-        target,
-        container(text(tip.into()).size(12))
-            .padding([5, 8])
-            .max_width(480)
-            .style(crate::views::tooltip_container_style),
-        tooltip::Position::Bottom,
-    )
-    .gap(4)
-    .delay(std::time::Duration::from_millis(300))
-    .snap_within_viewport(true)
-    .into()
 }
 
 /// `CursorMoved` を座標保存のみに留めて再描画を抑止するイベントフィルタ。

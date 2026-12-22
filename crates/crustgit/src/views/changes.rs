@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use iced::keyboard::Modifiers;
 use iced::widget::{
     button, checkbox, column, container, mouse_area, operation, row, rule, scrollable, space,
-    stack, text, text_editor, text_input, tooltip, Column, Id, Space,
+    stack, text, text_editor, text_input, Column, Id, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Task};
 
@@ -1659,7 +1659,7 @@ impl ChangesApp {
             )
             .center_x(22.0)
             .center_y(20.0);
-            row2 = row2.push(info_tooltip(icon, format!("Upstream: {upstream}")));
+            row2 = row2.push(crate::views::info_tooltip(icon, format!("Upstream: {upstream}")));
         }
 
         if let Some(badge) = crate::views::ahead_behind_badge(
@@ -2979,7 +2979,7 @@ impl ChangesApp {
                         let btn = button(text(first_line).size(13))
                             .width(Length::Fill)
                             .on_press(Message::SelectCommitHistory(msg.clone()));
-                        list = list.push(info_tooltip(btn, msg.as_str()));
+                        list = list.push(crate::views::info_tooltip(btn, msg.as_str()));
                     }
                 }
                 column![
@@ -3884,26 +3884,6 @@ fn status_code_color(code: &str) -> Color {
     }
 }
 
-
-/// セクションヘッダー右端に配置する一括操作ボタン（Stage/Unstage）のボタンスタイルを返します。
-/// 標準 `iced::widget::tooltip` を用いて、軽量・遅延付きの固定アンカーツールチップを構築します。
-fn info_tooltip<'a>(
-    target: impl Into<Element<'a, Message>>,
-    tip: impl Into<String>,
-) -> Element<'a, Message> {
-    tooltip(
-        target,
-        container(text(tip.into()).size(12))
-            .padding([5, 8])
-            .max_width(480)
-            .style(crate::views::tooltip_container_style),
-        tooltip::Position::Bottom,
-    )
-    .gap(4)
-    .delay(std::time::Duration::from_millis(300))
-    .snap_within_viewport(true)
-    .into()
-}
 
 /// 通常時（スプリッター非ドラッグ中）のイベントフィルタ。
 /// `CursorMoved` は座標保存のみに留めて `None` を返し、画面全体の再構築を抑止します。

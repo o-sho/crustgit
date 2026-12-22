@@ -293,6 +293,28 @@ pub fn copy_icon_button<'a, Message: Clone + 'a>(
     .into()
 }
 
+/// 標準 `iced::widget::tooltip` を用いて、軽量・遅延付きの固定アンカーツールチップを構築します。
+///
+/// `CursorMoved` のグローバル購読や `view()` 全体再構築を起こさずウィジェット内部で完結し、
+/// 実測レイアウトサイズに基づいてビューポート内に収まる位置へ自動調整されます。
+pub fn info_tooltip<'a, Message: 'a>(
+    target: impl Into<Element<'a, Message>>,
+    tip: impl Into<String>,
+) -> Element<'a, Message> {
+    tooltip(
+        target,
+        container(text(tip.into()).size(12))
+            .padding([5, 8])
+            .max_width(480)
+            .style(tooltip_container_style),
+        tooltip::Position::Bottom,
+    )
+    .gap(4)
+    .delay(std::time::Duration::from_millis(300))
+    .snap_within_viewport(true)
+    .into()
+}
+
 /// メッセージモーダルの重要度レベル。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModalSeverity {

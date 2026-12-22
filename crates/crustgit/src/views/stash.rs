@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use iced::widget::{
     button, checkbox, column, container, mouse_area, row, rule, scrollable, space, stack, text,
-    text_input, tooltip, Space,
+    text_input, Column, Space,
 };
 use iced::{Alignment, Background, Border, Element, Length, Point, Size, Task};
 
@@ -36,6 +36,12 @@ const DEFAULT_WINDOW_HEIGHT: f32 = 520.0;
 const MIN_WINDOW_WIDTH: f32 = 520.0;
 /// Stash Manager 画面の最小ウィンドウ高さ。
 const MIN_WINDOW_HEIGHT: f32 = 360.0;
+/// 上ペイン（Stash 一覧）の固定行高（上下パディング込み）。
+const STASH_ROW_HEIGHT: f32 = 26.0;
+/// 下ペイン（変更ファイル一覧）の固定行高（上下パディング込み）。
+const FILE_ROW_HEIGHT: f32 = 24.0;
+/// 仮想スクロールの前後オーバースキャン行数。
+const VIRTUAL_OVERSCAN: usize = 3;
 
 /// Stash Manager 用詳細 Stash エントリ。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -358,6 +364,10 @@ pub enum StashManagerMsg {
     MutateListFinished(u64, Result<(), String>),
     /// コンテキストメニューから「Diff」が選択された。
     ContextDiff(usize),
+    /// 上ペイン（Stash 一覧）のスクロール位置変更。
+    StashListScrolled(scrollable::Viewport),
+    /// 下ペイン（変更ファイル一覧）のスクロール位置変更。
+    FilesListScrolled(scrollable::Viewport),
 }
 
 /// `Stash Manager` の更新結果。
@@ -377,6 +387,8 @@ pub enum StashManagerOutcome {
 pub struct StashManagerState {
     /// 対象 Git リポジトリの作業ディレクトリ。
     working_dir: PathBuf,
+    /// ヘッダー表示用の作業ディレクトリ文字列（UNC プレフィックス除去済みキャッシュ）。
+    working_dir_display: String,
     /// 読み込まれた Stash エントリ一覧。
     stashes: Vec<StashDetailEntry>,
     /// 上ペインで選択中の Stash インデックス。
@@ -403,10 +415,16 @@ pub struct StashManagerState {
     drop_confirm: Option<String>,
     /// 「Clear All Stashes」確認ダイアログの表示フラグ。
     clear_confirm: bool,
-    /// 最新のマウスカーソル位置（コンテキストメニュー表示位置の決定用）。
-    cursor_position: Point,
     /// 現在のウィンドウサイズ（コンテキストメニューが画面外にはみ出さないようクランプする用）。
     window_size: Size,
+    /// 上ペインのスクロール Y オフセット（仮想スクロール用）。
+    stash_scroll_offset: f32,
+    /// 上ペインのビューポート高さ（仮想スクロール用）。
+    stash_viewport_height: f32,
+    /// 下ペインのスクロール Y オフセット（仮想スクロール用）。
+    files_scroll_offset: f32,
+    /// 下ペインのビューポート高さ（仮想スクロール用）。
+    files_viewport_height: f32,
     /// 表示中の右クリックコンテキストメニュー。
     context_menu: Option<StashContextMenu>,
     /// ファイル行のダブルクリック判定用（最後にクリックしたインデックスと時刻）。
@@ -422,8 +440,12 @@ impl StashManagerState {
     pub fn new(working_dir: PathBuf) -> (Self, Task<StashManagerMsg>) {
         let settings = AppSettings::load();
         let detected_tools = detect_external_tools();
+        let working_dir_display = strip_unc_prefix(&working_dir)
+            .to_string_lossy()
+            .to_string();
         let mut state = Self {
             working_dir,
+            working_dir_display,
             stashes: Vec::new(),
             selected_stash_idx: None,
             files: Vec::new(),
@@ -437,8 +459,11 @@ impl StashManagerState {
             create_branch_dialog: None,
             drop_confirm: None,
             clear_confirm: false,
-            cursor_position: Point::ORIGIN,
             window_size: Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            stash_scroll_offset: 0.0,
+            stash_viewport_height: 200.0,
+            files_scroll_offset: 0.0,
+            files_viewport_height: 240.0,
             context_menu: None,
             last_file_click: None,
             tool_kind: settings.tool_kind,
@@ -446,11 +471,6 @@ impl StashManagerState {
         };
         let task = state.trigger_load_list();
         (state, task)
-    }
-
-    /// 親画面からカーソル位置を同期します（コンテキストメニューの表示座標用）。
-    pub fn set_cursor_position(&mut self, pos: Point) {
-        self.cursor_position = pos;
     }
 
     /// 親画面からウィンドウサイズを同期します（コンテキストメニューの端クランプ用）。
@@ -477,6 +497,7 @@ impl StashManagerState {
         self.loading_files = true;
         self.files.clear();
         self.selected_file_idx = None;
+        self.files_scroll_offset = 0.0;
         let dir = self.working_dir.clone();
         let sel = selector.to_string();
         Task::perform(
@@ -661,7 +682,7 @@ impl StashManagerState {
                 if idx < self.stashes.len() {
                     // 現在のカーソル位置に Stash 用コンテキストメニューを開く
                     self.context_menu = Some(StashContextMenu {
-                        position: self.cursor_position,
+                        position: crate::views::load_last_cursor().unwrap_or(Point::ORIGIN),
                         target: StashContextTarget::Stash(idx),
                     });
                     // 未選択の Stash を右クリックした場合は選択状態も切り替えてファイルを読み込む
@@ -680,7 +701,7 @@ impl StashManagerState {
                     self.selected_file_idx = Some(idx);
                     self.last_file_click = None;
                     self.context_menu = Some(StashContextMenu {
-                        position: self.cursor_position,
+                        position: crate::views::load_last_cursor().unwrap_or(Point::ORIGIN),
                         target: StashContextTarget::File(idx),
                     });
                 }
@@ -887,6 +908,40 @@ impl StashManagerState {
                     }
                 (Task::none(), StashManagerOutcome::Open)
             }
+            StashManagerMsg::StashListScrolled(vp) => {
+                let new_offset = vp.absolute_offset().y;
+                let new_height = vp.bounds().height;
+                let effective_height = if new_height > 0.0 {
+                    new_height
+                } else {
+                    self.stash_viewport_height
+                };
+                if (self.stash_scroll_offset - new_offset).abs() < 0.5
+                    && (self.stash_viewport_height - effective_height).abs() < 0.5
+                {
+                    return (Task::none(), StashManagerOutcome::Open);
+                }
+                self.stash_scroll_offset = new_offset;
+                self.stash_viewport_height = effective_height;
+                (Task::none(), StashManagerOutcome::Open)
+            }
+            StashManagerMsg::FilesListScrolled(vp) => {
+                let new_offset = vp.absolute_offset().y;
+                let new_height = vp.bounds().height;
+                let effective_height = if new_height > 0.0 {
+                    new_height
+                } else {
+                    self.files_viewport_height
+                };
+                if (self.files_scroll_offset - new_offset).abs() < 0.5
+                    && (self.files_viewport_height - effective_height).abs() < 0.5
+                {
+                    return (Task::none(), StashManagerOutcome::Open);
+                }
+                self.files_scroll_offset = new_offset;
+                self.files_viewport_height = effective_height;
+                (Task::none(), StashManagerOutcome::Open)
+            }
         }
     }
 
@@ -911,10 +966,9 @@ impl StashManagerState {
         if !busy {
             refresh_btn = refresh_btn.on_press(StashManagerMsg::Refresh);
         }
+        let refresh_btn =
+            crate::views::info_tooltip(refresh_btn, tr(lang, TextKey::RefreshButton));
 
-        let path_str = strip_unc_prefix(&self.working_dir)
-            .to_string_lossy()
-            .to_string();
         let resolved_theme = crate::theme::current_resolved_theme();
         let mut header = row![
             text(icons::STASH.to_string())
@@ -924,7 +978,7 @@ impl StashManagerState {
             text("Stash").size(16),
             text("|").size(14).color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderSeparator)),
             container(
-                text(path_str)
+                text(self.working_dir_display.as_str())
                     .size(14)
                     .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderPath))
                     .wrapping(text::Wrapping::None),
@@ -965,56 +1019,63 @@ impl StashManagerState {
             .height(Length::Fill)
             .into()
         } else {
-            let items: Vec<Element<'_, StashManagerMsg>> = self
-                .stashes
-                .iter()
-                .enumerate()
-                .map(|(idx, entry)| {
-                    let selected = self.selected_stash_idx == Some(idx);
-                    let row_content = row![
-                        badge_container(
-                            text(&entry.selector).size(11),
-                            crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeNeutralBg),
-                        ),
-                        container(
-                            text(&entry.message)
-                                .size(13)
-                                .wrapping(text::Wrapping::None),
-                        )
-                        .width(Length::Fill)
-                        .clip(true),
-                        text(&entry.date_formatted)
-                            .size(11)
-                            .wrapping(text::Wrapping::None)
-                            .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)),
-                    ]
-                    .spacing(6)
-                    .align_y(Alignment::Center);
+            let (start, end, top_spacer, bottom_spacer) = compute_fixed_virtual_window(
+                self.stashes.len(),
+                STASH_ROW_HEIGHT,
+                self.stash_scroll_offset,
+                self.stash_viewport_height.max(100.0),
+                VIRTUAL_OVERSCAN,
+            );
+            let mut content = Column::new().width(Length::Fill);
+            // スペーサーは高さ 0.0 でも常に配置し、先頭・末尾境界での子インデックスずれを防ぐ
+            content = content.push(Space::new().height(top_spacer));
 
-                    let row_box = container(row_content)
-                        .width(Length::Fill)
-                        .padding([4, 6])
-                        .style(move |_theme| list_row_container_style(selected));
+            for (idx, entry) in self.stashes.iter().enumerate().skip(start).take(end - start) {
+                let selected = self.selected_stash_idx == Some(idx);
+                let row_content = row![
+                    badge_container(
+                        text(&entry.selector).size(11),
+                        crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeNeutralBg),
+                    ),
+                    container(
+                        text(&entry.message)
+                            .size(13)
+                            .wrapping(text::Wrapping::None),
+                    )
+                    .width(Length::Fill)
+                    .clip(true),
+                    text(&entry.date_formatted)
+                        .size(11)
+                        .wrapping(text::Wrapping::None)
+                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center);
 
-                    // 各 Stash 行：左クリックで選択、右クリックでコンテキストメニュー表示
+                let row_box = container(row_content)
+                    .width(Length::Fill)
+                    .height(Length::Fixed(STASH_ROW_HEIGHT))
+                    .padding([2, 6])
+                    .center_y(Length::Fixed(STASH_ROW_HEIGHT))
+                    .style(move |_theme| list_row_container_style(selected, resolved_theme));
+
+                // 各 Stash 行：左クリックで選択、右クリックでコンテキストメニュー表示
+                content = content.push(
                     mouse_area(row_box)
                         .on_press(StashManagerMsg::SelectStash(idx))
-                        .on_right_press(StashManagerMsg::RightClickStash(idx))
-                        .into()
-                })
-                .collect();
+                        .on_right_press(StashManagerMsg::RightClickStash(idx)),
+                );
+            }
+            content = content.push(Space::new().height(bottom_spacer));
 
             // 余白クリックで Stash 選択を解除するための透明背景レイヤー
-            let bg_clear = mouse_area(
-                container(Space::new().width(Length::Fill).height(Length::Fill))
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-            )
-            .on_press(StashManagerMsg::ClearStashSelection);
+            let bg_clear = mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+                .on_press(StashManagerMsg::ClearStashSelection);
 
             stack![
                 bg_clear,
-                scrollable(column(items).spacing(2))
+                scrollable(content)
+                    .on_scroll(StashManagerMsg::StashListScrolled)
                     .width(Length::Fill)
                     .height(Length::Fill),
             ]
@@ -1054,65 +1115,80 @@ impl StashManagerState {
             .height(Length::Fill)
             .into()
         } else {
-            let items: Vec<Element<'_, StashManagerMsg>> = self
-                .files
-                .iter()
-                .enumerate()
-                .map(|(idx, file)| {
-                    let selected = self.selected_file_idx == Some(idx);
-                    let resolved_theme = crate::theme::current_resolved_theme();
-                    let status_color = match file.status_code.chars().next() {
-                        Some('A') | Some('?') => crate::theme::color(resolved_theme, crate::theme::ColorKey::GitAdded),
-                        Some('D') => crate::theme::color(resolved_theme, crate::theme::ColorKey::GitDeleted),
-                        Some('R') | Some('C') => crate::theme::color(resolved_theme, crate::theme::ColorKey::GitRenamed),
-                        _ => crate::theme::color(resolved_theme, crate::theme::ColorKey::GitModified),
-                    };
-                    let mut row_content = row![
-                        text(&file.status_code)
-                            .size(12)
-                            .color(status_color)
-                            .width(34),
-                        text(&file.path)
-                            .size(13)
-                            .wrapping(text::Wrapping::None),
-                    ]
-                    .spacing(6)
-                    .align_y(Alignment::Center);
+            let (start, end, top_spacer, bottom_spacer) = compute_fixed_virtual_window(
+                self.files.len(),
+                FILE_ROW_HEIGHT,
+                self.files_scroll_offset,
+                self.files_viewport_height.max(100.0),
+                VIRTUAL_OVERSCAN,
+            );
+            let mut content = Column::new().width(Length::Fill);
+            // スペーサーは高さ 0.0 でも常に配置し、先頭・末尾境界での子インデックスずれを防ぐ
+            content = content.push(Space::new().height(top_spacer));
 
-                    if let Some(orig) = &file.orig_path {
-                        row_content = row_content.push(
-                            text(format!("[← {orig}]"))
-                                .size(12)
-                                .wrapping(text::Wrapping::None)
-                                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)),
-                        );
+            for (idx, file) in self.files.iter().enumerate().skip(start).take(end - start) {
+                let selected = self.selected_file_idx == Some(idx);
+                let status_color = match file.status_code.chars().next() {
+                    Some('A') | Some('?') => {
+                        crate::theme::color(resolved_theme, crate::theme::ColorKey::GitAdded)
                     }
+                    Some('D') => {
+                        crate::theme::color(resolved_theme, crate::theme::ColorKey::GitDeleted)
+                    }
+                    Some('R') | Some('C') => {
+                        crate::theme::color(resolved_theme, crate::theme::ColorKey::GitRenamed)
+                    }
+                    _ => crate::theme::color(resolved_theme, crate::theme::ColorKey::GitModified),
+                };
+                let mut row_content = row![
+                    text(&file.status_code)
+                        .size(12)
+                        .color(status_color)
+                        .width(34),
+                    text(&file.path)
+                        .size(13)
+                        .wrapping(text::Wrapping::None),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center);
 
-                    let row_box = container(row_content)
-                        .width(Length::Fill)
-                        .padding([4, 6])
-                        .clip(true)
-                        .style(move |_theme| list_row_container_style(selected));
+                if let Some(orig) = &file.orig_path {
+                    row_content = row_content.push(
+                        text(format!("[← {orig}]"))
+                            .size(12)
+                            .wrapping(text::Wrapping::None)
+                            .color(crate::theme::color(
+                                resolved_theme,
+                                crate::theme::ColorKey::TextMuted,
+                            )),
+                    );
+                }
 
-                    // 各ファイル行：左クリックで選択（ダブルクリックで Diff 起動）、右クリックでメニュー表示
+                let row_box = container(row_content)
+                    .width(Length::Fill)
+                    .height(Length::Fixed(FILE_ROW_HEIGHT))
+                    .padding([2, 6])
+                    .center_y(Length::Fixed(FILE_ROW_HEIGHT))
+                    .clip(true)
+                    .style(move |_theme| list_row_container_style(selected, resolved_theme));
+
+                // 各ファイル行：左クリックで選択（ダブルクリックで Diff 起動）、右クリックでメニュー表示
+                content = content.push(
                     mouse_area(row_box)
                         .on_press(StashManagerMsg::SelectFile(idx))
-                        .on_right_press(StashManagerMsg::RightClickFile(idx))
-                        .into()
-                })
-                .collect();
+                        .on_right_press(StashManagerMsg::RightClickFile(idx)),
+                );
+            }
+            content = content.push(Space::new().height(bottom_spacer));
 
             // 余白クリックでファイル選択を解除するための透明背景レイヤー
-            let bg_clear = mouse_area(
-                container(Space::new().width(Length::Fill).height(Length::Fill))
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-            )
-            .on_press(StashManagerMsg::ClearFileSelection);
+            let bg_clear = mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+                .on_press(StashManagerMsg::ClearFileSelection);
 
             stack![
                 bg_clear,
-                scrollable(column(items).spacing(2))
+                scrollable(content)
+                    .on_scroll(StashManagerMsg::FilesListScrolled)
                     .width(Length::Fill)
                     .height(Length::Fill),
             ]
@@ -1126,12 +1202,12 @@ impl StashManagerState {
                 .width(Length::Fill)
                 .height(Length::FillPortion(45))
                 .padding(6)
-                .style(pane_box_style),
+                .style(crate::views::panel_container_style),
             container(bottom_pane)
                 .width(Length::Fill)
                 .height(Length::FillPortion(55))
                 .padding(6)
-                .style(pane_box_style),
+                .style(crate::views::panel_container_style),
         ]
         .spacing(8)
         .height(Length::Fill);
@@ -1160,22 +1236,23 @@ impl StashManagerState {
                 create_btn = create_btn.on_press(StashManagerMsg::SubmitCreateBranch);
             }
             let from_row: Element<'_, StashManagerMsg> = if let Some(tip) = &dlg.tooltip {
-                let info_row = row![
-                    text(format!("From: {}", dlg.selector)).size(12),
+                let info_icon = container(
                     text(icons::INFO.to_string())
                         .font(ICON_FONT)
                         .size(13)
-                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center);
-                tooltip(
-                    info_row,
-                    container(text(tip).size(12))
-                        .padding([6, 8])
-                        .style(tooltip_box_style),
-                    tooltip::Position::Bottom,
+                        .color(crate::theme::color(
+                            resolved_theme,
+                            crate::theme::ColorKey::TextMuted,
+                        )),
                 )
+                .center_x(20.0)
+                .center_y(20.0);
+                row![
+                    text(format!("From: {}", dlg.selector)).size(12),
+                    crate::views::info_tooltip(info_icon, tip.as_str()),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center)
                 .into()
             } else {
                 text(format!("From: {}", dlg.selector)).size(12).into()
@@ -1204,7 +1281,7 @@ impl StashManagerState {
             )
             .width(440)
             .padding(16)
-            .style(modal_card_style);
+            .style(crate::views::card_container_style);
 
             layers.push(crate::views::modal_backdrop(card, StashManagerMsg::NoOp));
         } else if let Some(sel) = &self.drop_confirm {
@@ -1321,15 +1398,9 @@ impl StashManagerState {
             }
         }
 
-        let card = container(items).padding(4).style(|theme| container::Style {
-            background: Some(Background::Color(crate::theme::ColorKey::MenuBg.from_iced(theme))),
-            border: Border {
-                color: crate::theme::ColorKey::MenuBorder.from_iced(theme),
-                width: 1.0,
-                radius: 4.0.into(),
-            },
-            ..Default::default()
-        });
+        let card = container(items)
+            .padding(4)
+            .style(crate::views::menu_container_style);
 
         let menu_w = 198.0_f32;
         let menu_h = match menu.target {
@@ -1368,8 +1439,6 @@ pub enum StashManagerAppMsg {
     Inner(StashManagerMsg),
     /// モーダル背景のイベント吸収用ダミーメッセージ。
     NoOp,
-    /// マウスカーソル移動イベント（コンテキストメニュー表示位置の同期用）。
-    CursorMoved(Point),
     /// ウィンドウリサイズイベント（メニュークランプ用）。
     WindowResized(Size),
     /// エラーダイアログの「Close」ボタン押下。
@@ -1409,17 +1478,12 @@ impl StashManagerApp {
         (app, task.map(StashManagerAppMsg::Inner))
     }
 
-    /// ウィンドウイベント（カーソル移動、ウィンドウリサイズ）を購読します。
+    /// ウィンドウイベント（カーソル位置記録・ウィンドウリサイズ）を購読します。
+    ///
+    /// `CursorMoved` は最新座標を `views::store_last_cursor` へ保存するだけに留めて
+    /// 不要な `update()` / `view()` 再構築を抑止します。
     fn subscription(&self) -> iced::Subscription<StashManagerAppMsg> {
-        iced::event::listen_with(|event, _status, _id| match event {
-            iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-                Some(StashManagerAppMsg::CursorMoved(position))
-            }
-            iced::Event::Window(iced::window::Event::Resized(size)) => {
-                Some(StashManagerAppMsg::WindowResized(size))
-            }
-            _ => None,
-        })
+        iced::event::listen_with(listen_events)
     }
 
     /// アプリケーションレベルのメッセージ（ウィンドウ操作・ダイアログ・内部状態委譲）を処理します。
@@ -1444,10 +1508,6 @@ impl StashManagerApp {
                 }
             }
             StashManagerAppMsg::NoOp => Task::none(),
-            StashManagerAppMsg::CursorMoved(pos) => {
-                self.state.set_cursor_position(pos);
-                Task::none()
-            }
             StashManagerAppMsg::WindowResized(size) => {
                 self.state.set_window_size(size);
                 Task::none()
@@ -1566,29 +1626,63 @@ fn build_stash_tooltip(entry: &StashDetailEntry) -> Option<String> {
     ))
 }
 
-fn tooltip_box_style(theme: &iced::Theme) -> container::Style {
-    crate::views::tooltip_container_style(theme)
+/// `CursorMoved` を座標保存のみに留めて再描画を抑止するイベントフィルタ。
+fn listen_events(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _id: iced::window::Id,
+) -> Option<StashManagerAppMsg> {
+    match event {
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+            crate::views::store_last_cursor(position);
+            None
+        }
+        iced::Event::Window(iced::window::Event::Resized(size)) => {
+            Some(StashManagerAppMsg::WindowResized(size))
+        }
+        _ => None,
+    }
 }
 
-fn modal_card_style(theme: &iced::Theme) -> container::Style {
-    crate::views::card_container_style(theme)
-}
-
-fn pane_box_style(theme: &iced::Theme) -> container::Style {
-    crate::views::panel_container_style(theme)
+/// 固定行高リスト向けの仮想スクロール描画範囲 `(start, end, top_spacer, bottom_spacer)` を算出します。
+fn compute_fixed_virtual_window(
+    total_items: usize,
+    row_height: f32,
+    scroll_offset: f32,
+    viewport_height: f32,
+    overscan: usize,
+) -> (usize, usize, f32, f32) {
+    if total_items == 0 || row_height <= 0.0 {
+        return (0, 0, 0.0, 0.0);
+    }
+    let first_visible = (scroll_offset.max(0.0) / row_height).floor() as usize;
+    let visible_count = (viewport_height.max(0.0) / row_height).ceil() as usize + 1;
+    let start = first_visible.saturating_sub(overscan).min(total_items);
+    let end = (first_visible + visible_count + overscan).min(total_items);
+    let top_spacer = start as f32 * row_height;
+    let bottom_spacer = (total_items - end) as f32 * row_height;
+    (start, end, top_spacer, bottom_spacer)
 }
 
 /// 選択状態に応じたリスト行コンテナのスタイルを返します。
-fn list_row_container_style(selected: bool) -> container::Style {
-    let resolved_theme = crate::theme::current_resolved_theme();
+fn list_row_container_style(
+    selected: bool,
+    resolved_theme: crate::theme::ResolvedTheme,
+) -> container::Style {
     let bg = if selected {
-        Some(Background::Color(crate::theme::color(resolved_theme, crate::theme::ColorKey::RowSelectedBg)))
+        Some(Background::Color(crate::theme::color(
+            resolved_theme,
+            crate::theme::ColorKey::RowSelectedBg,
+        )))
     } else {
         None
     };
     container::Style {
         background: bg,
-        text_color: Some(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextPrimary)),
+        text_color: Some(crate::theme::color(
+            resolved_theme,
+            crate::theme::ColorKey::TextPrimary,
+        )),
         border: Border {
             radius: 3.0.into(),
             ..Default::default()
