@@ -215,7 +215,7 @@ pub enum Message {
     /// ファイル行クリック（単一 / Ctrl / Shift）。
     RowClicked {
         section: ContextSection,
-        path: String,
+        index: usize,
     },
     /// ファイル行ダブルクリック（Diff / Merge 起動）。
     RowDoubleClicked {
@@ -225,7 +225,7 @@ pub enum Message {
     /// ファイル行右クリック（コンテキストメニュー表示）。
     RowRightClicked {
         section: ContextSection,
-        path: String,
+        index: usize,
     },
     /// 余白クリック（選択解除・メニュー閉じ）。
     ClearSelection,
@@ -352,6 +352,8 @@ pub enum ResolveMode {
 pub struct ChangesApp {
     /// リポジトリの作業ディレクトリ。
     working_dir: PathBuf,
+    /// ヘッダー表示用の作業ディレクトリ文字列（キャッシュ）。
+    working_dir_display: String,
     /// 現在のウィンドウサイズ（スプリッター高さ上限の計算用）。
     window_size: iced::Size,
     /// 最新の Git 変更スナップショット。
@@ -424,8 +426,10 @@ impl ChangesApp {
     /// 新規 `ChangesApp` を生成し、初回スナップショット読み込みタスクを返します。
     pub fn new(working_dir: PathBuf) -> (Self, Task<Message>) {
         let settings = AppSettings::load();
+        let working_dir_display = working_dir.to_string_lossy().to_string();
         let mut app = Self {
             working_dir,
+            working_dir_display,
             window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             snapshot: ChangesSnapshot::default(),
             loading: true,
@@ -768,7 +772,16 @@ impl ChangesApp {
                 }
                 self.rebuild_cached_rows();
             }
-            Message::RowClicked { section, path } => {
+            Message::RowClicked { section, index } => {
+                let Some(fc) = (match section {
+                    ContextSection::Unmerged => self.snapshot.unmerged.get(index),
+                    ContextSection::Staged => self.snapshot.staged.get(index),
+                    ContextSection::Unstaged => self.snapshot.unstaged.get(index),
+                    ContextSection::Ignored => self.snapshot.ignored.get(index),
+                }) else {
+                    return Task::none();
+                };
+                let path = fc.path.clone();
                 self.context_menu = None;
                 // 350ms 以内の同一行クリックかつ修飾キーなしならダブルクリックとして扱う
                 let now = std::time::Instant::now();
@@ -850,7 +863,16 @@ impl ChangesApp {
                     ContextSection::Ignored => {}
                 }
             }
-            Message::RowRightClicked { section, path } => {
+            Message::RowRightClicked { section, index } => {
+                let Some(fc) = (match section {
+                    ContextSection::Unmerged => self.snapshot.unmerged.get(index),
+                    ContextSection::Staged => self.snapshot.staged.get(index),
+                    ContextSection::Unstaged => self.snapshot.unstaged.get(index),
+                    ContextSection::Ignored => self.snapshot.ignored.get(index),
+                }) else {
+                    return Task::none();
+                };
+                let path = fc.path.clone();
                 if self.selected_section != Some(section) || !self.selected_paths.contains(&path) {
                     self.selected_section = Some(section);
                     self.selected_paths.clear();
@@ -1606,19 +1628,19 @@ impl ChangesApp {
     /// 画面上部のヘッダー領域（タイトル・ブランチ情報・特殊状態・フィルタ行）を描画します。
     fn view_header(&self) -> Element<'_, Message> {
         let lang = self.lang();
-        let path_str = self.working_dir.to_string_lossy().to_string();
+        let resolved_theme = crate::theme::current_resolved_theme();
 
         // 1行目: アイコン・画面タイトル・リポジトリパス・ローディング表示
         let mut row1 = row![
             text(icons::GIT_BRANCH_STAGED_CHANGES.to_string())
                 .font(ICON_FONT)
                 .size(16)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderIcon)),
+                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderIcon)),
             text("Changes").size(16),
-            text("|").size(14).color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderSeparator)),
-            text(path_str)
+            text("|").size(14).color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderSeparator)),
+            text(self.working_dir_display.as_str())
                 .size(14)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderPath)),
+                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderPath)),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -1627,7 +1649,7 @@ impl ChangesApp {
             row1 = row1.push(space::horizontal()).push(
                 text(crate::i18n::tr(lang, crate::i18n::TextKey::LoadingLabel))
                     .size(12)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary)),
+                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextSecondary)),
             );
         }
 
@@ -1849,112 +1871,108 @@ impl ChangesApp {
     /// 仮想スクロール用のフラット行キャッシュ（`cached_rows`）を現在のタブ・スナップショット・フィルタ・折りたたみ状態から再構築します。
     fn rebuild_cached_rows(&mut self) {
         self.cached_rows.clear();
-        self.filtered_unmerged_count = self
-            .snapshot
-            .unmerged
-            .iter()
-            .filter(|f| matches_filter(f, &self.filter_text))
-            .count();
-        self.filtered_staged_count = self
-            .snapshot
-            .staged
-            .iter()
-            .filter(|f| matches_filter(f, &self.filter_text))
-            .count();
-        self.filtered_unstaged_count = self
-            .snapshot
-            .unstaged
-            .iter()
-            .filter(|f| matches_filter(f, &self.filter_text))
-            .count();
-        self.filtered_ignored_count = self
-            .snapshot
-            .ignored
-            .iter()
-            .filter(|f| matches_filter(f, &self.filter_text))
-            .count();
-        self.has_stageable_unstaged = self
-            .snapshot
-            .unstaged
-            .iter()
-            .any(|f| !is_dirty_only_submodule(f));
+        let filter = self.filter_text.as_str();
+        let count_matching = |files: &[FileChange]| -> usize {
+            files.iter().filter(|f| matches_filter(f, filter)).count()
+        };
+        let push_flat = |out: &mut Vec<CachedRow>, section: ContextSection, files: &[FileChange]| {
+            let mut count = 0usize;
+            for (index, f) in files.iter().enumerate() {
+                if matches_filter(f, filter) {
+                    out.push(CachedRow::File {
+                        section,
+                        index,
+                        is_even: count % 2 == 0,
+                    });
+                    count += 1;
+                }
+            }
+            count
+        };
+        let push_section = |out: &mut Vec<CachedRow>,
+                            section: ContextSection,
+                            title: &'static str,
+                            files: &[FileChange],
+                            collapsed: bool| {
+            let header_idx = out.len();
+            out.push(CachedRow::Header {
+                section,
+                title,
+                count: 0,
+                total_count: files.len(),
+                collapsed,
+            });
+            let mut count = 0usize;
+            let mut has_stageable = false;
+            for (index, f) in files.iter().enumerate() {
+                if section == ContextSection::Unstaged
+                    && !has_stageable
+                    && !is_dirty_only_submodule(f)
+                {
+                    has_stageable = true;
+                }
+                if matches_filter(f, filter) {
+                    if !collapsed {
+                        out.push(CachedRow::File {
+                            section,
+                            index,
+                            is_even: count % 2 == 0,
+                        });
+                    }
+                    count += 1;
+                }
+            }
+            if let CachedRow::Header { count: c, .. } = &mut out[header_idx] {
+                *c = count;
+            }
+            (count, has_stageable)
+        };
 
         match self.active_tab {
             ActiveTab::Unmerged => {
-                let indices: Vec<usize> = self
+                self.filtered_unmerged_count =
+                    push_flat(&mut self.cached_rows, ContextSection::Unmerged, &self.snapshot.unmerged);
+                self.filtered_staged_count = count_matching(&self.snapshot.staged);
+                self.filtered_unstaged_count = count_matching(&self.snapshot.unstaged);
+                self.filtered_ignored_count = count_matching(&self.snapshot.ignored);
+                self.has_stageable_unstaged = self
                     .snapshot
-                    .unmerged
+                    .unstaged
                     .iter()
-                    .enumerate()
-                    .filter(|(_, f)| matches_filter(f, &self.filter_text))
-                    .map(|(i, _)| i)
-                    .collect();
-                for (vis_idx, index) in indices.into_iter().enumerate() {
-                    self.cached_rows.push(CachedRow::File {
-                        section: ContextSection::Unmerged,
-                        index,
-                        is_even: vis_idx % 2 == 0,
-                    });
-                }
+                    .any(|f| !is_dirty_only_submodule(f));
             }
             ActiveTab::StagedUnstaged => {
-                let mut push_sec = |section: ContextSection,
-                                    title: &'static str,
-                                    files: &[FileChange],
-                                    collapsed: bool| {
-                    let indices: Vec<usize> = files
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, f)| matches_filter(f, &self.filter_text))
-                        .map(|(i, _)| i)
-                        .collect();
-                    self.cached_rows.push(CachedRow::Header {
-                        section,
-                        title,
-                        count: indices.len(),
-                        total_count: files.len(),
-                        collapsed,
-                    });
-                    if !collapsed {
-                        for (vis_idx, index) in indices.into_iter().enumerate() {
-                            self.cached_rows.push(CachedRow::File {
-                                section,
-                                index,
-                                is_even: vis_idx % 2 == 0,
-                            });
-                        }
-                    }
-                };
-
-                push_sec(
+                self.filtered_unmerged_count = count_matching(&self.snapshot.unmerged);
+                self.filtered_ignored_count = count_matching(&self.snapshot.ignored);
+                let (staged_count, _) = push_section(
+                    &mut self.cached_rows,
                     ContextSection::Staged,
                     "Staged Changes",
                     &self.snapshot.staged,
                     self.collapsed_staged,
                 );
-                push_sec(
+                let (unstaged_count, has_stageable) = push_section(
+                    &mut self.cached_rows,
                     ContextSection::Unstaged,
                     "Unstaged Changes",
                     &self.snapshot.unstaged,
                     self.collapsed_unstaged,
                 );
+                self.filtered_staged_count = staged_count;
+                self.filtered_unstaged_count = unstaged_count;
+                self.has_stageable_unstaged = has_stageable;
             }
             ActiveTab::Ignored => {
-                let indices: Vec<usize> = self
+                self.filtered_unmerged_count = count_matching(&self.snapshot.unmerged);
+                self.filtered_staged_count = count_matching(&self.snapshot.staged);
+                self.filtered_unstaged_count = count_matching(&self.snapshot.unstaged);
+                self.filtered_ignored_count =
+                    push_flat(&mut self.cached_rows, ContextSection::Ignored, &self.snapshot.ignored);
+                self.has_stageable_unstaged = self
                     .snapshot
-                    .ignored
+                    .unstaged
                     .iter()
-                    .enumerate()
-                    .filter(|(_, f)| matches_filter(f, &self.filter_text))
-                    .map(|(i, _)| i)
-                    .collect();
-                for (vis_idx, index) in indices.into_iter().enumerate() {
-                    self.cached_rows.push(CachedRow::File {
-                        section: ContextSection::Ignored,
-                        index,
-                        is_even: vis_idx % 2 == 0,
-                    });
-                }
+                    .any(|f| !is_dirty_only_submodule(f));
             }
         }
         self.row_offsets.clear();
@@ -2115,7 +2133,7 @@ impl ChangesApp {
                         ContextSection::Unstaged => &self.snapshot.unstaged[*index],
                         ContextSection::Ignored => &self.snapshot.ignored[*index],
                     };
-                    content = content.push(self.view_file_row(*section, fc, *is_even));
+                    content = content.push(self.view_file_row(*section, *index, fc, *is_even));
                 }
             }
         }
@@ -2201,18 +2219,38 @@ fn tab_button<'a>(
 
 /// 長いファイルパスの中央を `...` で省略します。
 fn truncate_path_middle(path: &str, max_chars: usize) -> String {
-    if path.is_ascii() && path.len() <= max_chars {
+    if max_chars < 10 {
         return path.to_string();
     }
-    let chars: Vec<char> = path.chars().collect();
-    if chars.len() <= max_chars || max_chars < 10 {
+    if path.is_ascii() {
+        if path.len() <= max_chars {
+            return path.to_string();
+        }
+        let keep_head = (max_chars - 3) / 2;
+        let keep_tail = max_chars - 3 - keep_head;
+        let head = &path[..keep_head];
+        let tail = &path[path.len() - keep_tail..];
+        return format!("{head}...{tail}");
+    }
+    let total_chars = path.chars().count();
+    if total_chars <= max_chars {
         return path.to_string();
     }
     let keep_head = (max_chars - 3) / 2;
     let keep_tail = max_chars - 3 - keep_head;
-    let head: String = chars[..keep_head].iter().collect();
-    let tail: String = chars[chars.len() - keep_tail..].iter().collect();
-    format!("{head}...{tail}")
+    let tail_start_char = total_chars - keep_tail;
+    let mut head_end = 0usize;
+    let mut tail_start = path.len();
+    for (ci, (bi, _)) in path.char_indices().enumerate() {
+        if ci == keep_head {
+            head_end = bi;
+        }
+        if ci == tail_start_char {
+            tail_start = bi;
+            break;
+        }
+    }
+    format!("{}...{}", &path[..head_end], &path[tail_start..])
 }
 
 /// ファイルパスを `(親ディレクトリパス, ファイル名)` に分割します（ゼロアロケーション）。
@@ -2286,6 +2324,7 @@ impl ChangesApp {
     fn view_file_row<'a>(
         &'a self,
         section: ContextSection,
+        index: usize,
         fc: &'a FileChange,
         is_even: bool,
     ) -> Element<'a, Message> {
@@ -2376,16 +2415,10 @@ impl ChangesApp {
             .style(move |theme, status| {
                 crate::views::table_row_button_style(theme, status, selected, is_even)
             })
-            .on_press(Message::RowClicked {
-                section,
-                path: fc.path.clone(),
-            });
+            .on_press(Message::RowClicked { section, index });
 
         mouse_area(row_btn)
-            .on_right_press(Message::RowRightClicked {
-                section,
-                path: fc.path.clone(),
-            })
+            .on_right_press(Message::RowRightClicked { section, index })
             .into()
     }
 }
@@ -3897,9 +3930,6 @@ fn listen_events_idle(
             store_last_cursor(position);
             None
         }
-        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
-            Some(Message::MouseReleased)
-        }
         iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
             Some(Message::ModifiersChanged(m))
         }
@@ -4567,6 +4597,7 @@ mod tests {
         };
         let mut app = ChangesApp {
             working_dir: PathBuf::from("."),
+            working_dir_display: ".".to_string(),
             window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             snapshot: ChangesSnapshot {
                 staged: vec![make_fc("a.rs"), make_fc("b.rs")],
@@ -4622,7 +4653,7 @@ mod tests {
         // 1. Staged で a.rs を選択
         let _ = app.update(Message::RowClicked {
             section: ContextSection::Staged,
-            path: "a.rs".to_string(),
+            index: 0,
         });
         assert_eq!(app.selected_section, Some(ContextSection::Staged));
         assert_eq!(app.selected_paths.len(), 1);
@@ -4632,7 +4663,7 @@ mod tests {
         app.modifiers = Modifiers::CTRL;
         let _ = app.update(Message::RowClicked {
             section: ContextSection::Unstaged,
-            path: "c.rs".to_string(),
+            index: 0,
         });
         assert_eq!(app.selected_section, Some(ContextSection::Unstaged));
         assert_eq!(app.selected_paths.len(), 1);
@@ -4646,7 +4677,7 @@ mod tests {
         app.modifiers = Modifiers::CTRL | Modifiers::SHIFT;
         let _ = app.update(Message::RowClicked {
             section: ContextSection::Staged,
-            path: "b.rs".to_string(),
+            index: 1,
         });
         assert_eq!(app.selected_section, Some(ContextSection::Staged));
         assert_eq!(app.selected_paths.len(), 1);
@@ -4660,7 +4691,7 @@ mod tests {
         app.modifiers = Modifiers::SHIFT;
         let _ = app.update(Message::RowClicked {
             section: ContextSection::Staged,
-            path: "a.rs".to_string(),
+            index: 0,
         });
         assert_eq!(app.selected_section, Some(ContextSection::Staged));
         assert_eq!(app.selected_paths.len(), 2);
@@ -4671,7 +4702,7 @@ mod tests {
         app.modifiers = Modifiers::empty();
         let _ = app.update(Message::RowRightClicked {
             section: ContextSection::Unstaged,
-            path: "d.rs".to_string(),
+            index: 1,
         });
         assert_eq!(app.selected_section, Some(ContextSection::Unstaged));
         assert_eq!(app.selected_paths.len(), 1);
@@ -4682,6 +4713,7 @@ mod tests {
     fn test_special_status_guards_amend_and_rebasing_commit() {
         let mut app = ChangesApp {
             working_dir: PathBuf::from("."),
+            working_dir_display: ".".to_string(),
             window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             snapshot: ChangesSnapshot::default(),
             loading: false,
@@ -4800,6 +4832,7 @@ mod tests {
     fn test_amend_overwrite_confirm_modal_flow() {
         let mut app = ChangesApp {
             working_dir: PathBuf::from("."),
+            working_dir_display: ".".to_string(),
             window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             snapshot: ChangesSnapshot::default(),
             loading: false,
@@ -4871,6 +4904,7 @@ mod tests {
     fn test_commit_title_sanitizes_newlines_and_window_resize_clamps_footer_height() {
         let mut app = ChangesApp {
             working_dir: PathBuf::from("."),
+            working_dir_display: ".".to_string(),
             window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             snapshot: ChangesSnapshot::default(),
             loading: false,
@@ -4939,6 +4973,7 @@ mod tests {
     fn test_merging_allows_commit_with_empty_staged() {
         let mut app = ChangesApp {
             working_dir: PathBuf::from("."),
+            working_dir_display: ".".to_string(),
             window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             snapshot: ChangesSnapshot {
                 special_status: Some(SpecialStatus::Merging),
@@ -5003,6 +5038,7 @@ mod tests {
     fn test_git_op_finished_error_triggers_refresh_and_sets_modal() {
         let mut app = ChangesApp {
             working_dir: PathBuf::from("."),
+            working_dir_display: ".".to_string(),
             window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             snapshot: ChangesSnapshot::default(),
             loading: false,
@@ -5093,6 +5129,7 @@ mod tests {
 
         let mut app = ChangesApp {
             working_dir: dir.clone(),
+            working_dir_display: dir.to_string_lossy().to_string(),
             window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             snapshot: ChangesSnapshot {
                 unmerged: vec![
@@ -5181,6 +5218,7 @@ mod tests {
     fn test_continue_special_state_rejects_empty_title_for_merging() {
         let mut app = ChangesApp {
             working_dir: PathBuf::from("."),
+            working_dir_display: ".".to_string(),
             window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             snapshot: ChangesSnapshot {
                 special_status: Some(SpecialStatus::Merging),
@@ -5270,6 +5308,7 @@ mod tests {
 
         let mut app = ChangesApp {
             working_dir: PathBuf::from("."),
+            working_dir_display: ".".to_string(),
             window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             snapshot: ChangesSnapshot::default(),
             loading: false,
@@ -5340,6 +5379,7 @@ mod tests {
     fn make_test_app_for_tabs() -> ChangesApp {
         ChangesApp {
             working_dir: PathBuf::from("."),
+            working_dir_display: ".".to_string(),
             window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             snapshot: ChangesSnapshot::default(),
             loading: false,

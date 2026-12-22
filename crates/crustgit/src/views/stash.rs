@@ -421,10 +421,14 @@ pub struct StashManagerState {
     stash_scroll_offset: f32,
     /// 上ペインのビューポート高さ（仮想スクロール用）。
     stash_viewport_height: f32,
+    /// 上ペインのスクロールコンテナ ID。
+    stash_scroll_id: iced::widget::Id,
     /// 下ペインのスクロール Y オフセット（仮想スクロール用）。
     files_scroll_offset: f32,
     /// 下ペインのビューポート高さ（仮想スクロール用）。
     files_viewport_height: f32,
+    /// 下ペインのスクロールコンテナ ID。
+    files_scroll_id: iced::widget::Id,
     /// 表示中の右クリックコンテキストメニュー。
     context_menu: Option<StashContextMenu>,
     /// ファイル行のダブルクリック判定用（最後にクリックしたインデックスと時刻）。
@@ -462,8 +466,10 @@ impl StashManagerState {
             window_size: Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             stash_scroll_offset: 0.0,
             stash_viewport_height: 200.0,
+            stash_scroll_id: iced::widget::Id::unique(),
             files_scroll_offset: 0.0,
             files_viewport_height: 240.0,
+            files_scroll_id: iced::widget::Id::unique(),
             context_menu: None,
             last_file_click: None,
             tool_kind: settings.tool_kind,
@@ -1019,7 +1025,7 @@ impl StashManagerState {
             .height(Length::Fill)
             .into()
         } else {
-            let (start, end, top_spacer, bottom_spacer) = compute_fixed_virtual_window(
+            let (start, end, top_spacer, bottom_spacer) = crate::views::compute_fixed_virtual_window(
                 self.stashes.len(),
                 STASH_ROW_HEIGHT,
                 self.stash_scroll_offset,
@@ -1075,6 +1081,7 @@ impl StashManagerState {
             stack![
                 bg_clear,
                 scrollable(content)
+                    .id(self.stash_scroll_id.clone())
                     .on_scroll(StashManagerMsg::StashListScrolled)
                     .width(Length::Fill)
                     .height(Length::Fill),
@@ -1115,7 +1122,7 @@ impl StashManagerState {
             .height(Length::Fill)
             .into()
         } else {
-            let (start, end, top_spacer, bottom_spacer) = compute_fixed_virtual_window(
+            let (start, end, top_spacer, bottom_spacer) = crate::views::compute_fixed_virtual_window(
                 self.files.len(),
                 FILE_ROW_HEIGHT,
                 self.files_scroll_offset,
@@ -1188,6 +1195,7 @@ impl StashManagerState {
             stack![
                 bg_clear,
                 scrollable(content)
+                    .id(self.files_scroll_id.clone())
                     .on_scroll(StashManagerMsg::FilesListScrolled)
                     .width(Length::Fill)
                     .height(Length::Fill),
@@ -1642,26 +1650,6 @@ fn listen_events(
         }
         _ => None,
     }
-}
-
-/// 固定行高リスト向けの仮想スクロール描画範囲 `(start, end, top_spacer, bottom_spacer)` を算出します。
-fn compute_fixed_virtual_window(
-    total_items: usize,
-    row_height: f32,
-    scroll_offset: f32,
-    viewport_height: f32,
-    overscan: usize,
-) -> (usize, usize, f32, f32) {
-    if total_items == 0 || row_height <= 0.0 {
-        return (0, 0, 0.0, 0.0);
-    }
-    let first_visible = (scroll_offset.max(0.0) / row_height).floor() as usize;
-    let visible_count = (viewport_height.max(0.0) / row_height).ceil() as usize + 1;
-    let start = first_visible.saturating_sub(overscan).min(total_items);
-    let end = (first_visible + visible_count + overscan).min(total_items);
-    let top_spacer = start as f32 * row_height;
-    let bottom_spacer = (total_items - end) as f32 * row_height;
-    (start, end, top_spacer, bottom_spacer)
 }
 
 /// 選択状態に応じたリスト行コンテナのスタイルを返します。

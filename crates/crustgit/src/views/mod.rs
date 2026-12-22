@@ -173,14 +173,15 @@ pub fn ahead_behind_badge<'a, Message: 'a>(
         return None;
     }
     let mut s = String::new();
+    use std::fmt::Write;
     if ahead > 0 {
-        s.push_str(&format!("↑ {ahead}"));
+        let _ = write!(s, "↑ {ahead}");
     }
     if behind > 0 {
         if !s.is_empty() {
             s.push(' ');
         }
-        s.push_str(&format!("↓ {behind}"));
+        let _ = write!(s, "↓ {behind}");
     }
     Some(
         badge_container(
@@ -633,6 +634,27 @@ pub fn table_row_button_style(
     }
 }
 
+/// 固定行高リスト向けの仮想スクロール描画範囲 `(start, end, top_spacer, bottom_spacer)` を算出します。
+#[allow(dead_code)]
+pub fn compute_fixed_virtual_window(
+    total_items: usize,
+    row_height: f32,
+    scroll_offset: f32,
+    viewport_height: f32,
+    overscan: usize,
+) -> (usize, usize, f32, f32) {
+    if total_items == 0 || row_height <= 0.0 {
+        return (0, 0, 0.0, 0.0);
+    }
+    let first_visible = (scroll_offset.max(0.0) / row_height).floor() as usize;
+    let visible_count = (viewport_height.max(0.0) / row_height).ceil() as usize + 1;
+    let start = first_visible.saturating_sub(overscan).min(total_items);
+    let end = (first_visible + visible_count + overscan).min(total_items);
+    let top_spacer = start as f32 * row_height;
+    let bottom_spacer = (total_items - end) as f32 * row_height;
+    (start, end, top_spacer, bottom_spacer)
+}
+
 /// 可変行高さに対応した仮想スクロールの描画範囲 `(start, end, top_spacer, bottom_spacer)` を算出します。
 #[allow(dead_code)]
 pub fn compute_virtual_window_variable<F>(
@@ -717,6 +739,24 @@ pub fn compute_virtual_window_from_offsets(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_compute_fixed_virtual_window_basic_and_edges() {
+        assert_eq!(compute_fixed_virtual_window(0, 26.0, 0.0, 200.0, 3), (0, 0, 0.0, 0.0));
+        assert_eq!(compute_fixed_virtual_window(10, 0.0, 0.0, 200.0, 3), (0, 0, 0.0, 0.0));
+
+        // 100 items, row_height = 20, scroll = 0, vp = 100 (visible=6), overscan = 2 -> (0, 8)
+        let (s0, e0, top0, bot0) = compute_fixed_virtual_window(100, 20.0, 0.0, 100.0, 2);
+        assert_eq!((s0, e0), (0, 8));
+        assert!((top0 - 0.0).abs() < 1e-4);
+        assert!((bot0 - 92.0 * 20.0).abs() < 1e-4);
+
+        // scroll = 200 (first_visible = 10), vp = 100 (visible=6), overscan = 2 -> (8, 18)
+        let (s1, e1, top1, bot1) = compute_fixed_virtual_window(100, 20.0, 200.0, 100.0, 2);
+        assert_eq!((s1, e1), (8, 18));
+        assert!((top1 - 8.0 * 20.0).abs() < 1e-4);
+        assert!((bot1 - 82.0 * 20.0).abs() < 1e-4);
+    }
 
     #[test]
     fn test_compute_virtual_window_variable_mixed_heights() {

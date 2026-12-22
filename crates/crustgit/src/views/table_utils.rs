@@ -314,6 +314,23 @@ fn fit_overflowing_text_with_ellipsis(
         return ellipsis.to_string();
     }
     let budget = max_width - ellipsis_w;
+    if s.is_ascii() {
+        let mut lo = 0usize;
+        let mut hi = s.len();
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if make_single_line_paragraph(&s[..mid], f32::INFINITY, font, size, shaping)
+                .min_bounds()
+                .width
+                <= budget
+            {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return format!("{}...", &s[..lo]);
+    }
     let boundaries: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
     let mut lo = 0usize;
     let mut hi = boundaries.len();

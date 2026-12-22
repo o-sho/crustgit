@@ -13,7 +13,7 @@ use std::thread;
 use iced::futures::channel::oneshot;
 use iced::widget::{
     button, checkbox, column, container, mouse_area, row, rule, scrollable, space, stack, text,
-    text_input, tooltip, Column, Space,
+    text_input, Column, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Size, Task};
 
@@ -1542,7 +1542,7 @@ impl BranchTagView {
 
         if let Some(remote) = &self.snapshot.single_branch_remote {
             let resolved_theme = crate::theme::current_resolved_theme();
-            let badge = tooltip(
+            let badge = crate::views::info_tooltip(
                 badge_container(
                     row![
                         text(ICON_INFO).font(ICON_FONT).size(12),
@@ -1552,10 +1552,7 @@ impl BranchTagView {
                     .align_y(Alignment::Center),
                     crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg),
                 ),
-                container(text(tr(self.lang, TextKey::SingleBranchTooltip)).size(12))
-                    .padding([4, 8])
-                    .style(crate::views::tooltip_container_style),
-                tooltip::Position::Bottom,
+                tr(self.lang, TextKey::SingleBranchTooltip),
             );
             let fetch_all_btn = {
                 let b = button(text("Fetch all branches").size(12)).padding([3, 8]);
