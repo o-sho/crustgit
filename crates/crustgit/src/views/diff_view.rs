@@ -12,7 +12,7 @@ use iced::futures::channel::oneshot;
 use iced::widget::{
     button, column, container, operation, row, scrollable, space, text, Id, Space,
 };
-use iced::{Alignment, Background, Border, Element, Length, Subscription, Task};
+use iced::{Alignment, Background, Border, Color, Element, Length, Subscription, Task};
 use similar::{DiffOp, TextDiff};
 
 use crate::encoding::{detect_and_decode, FileFormat, LineEnding};
@@ -20,6 +20,7 @@ use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
 use crate::git_runner::{decode_git_output, new_git_command, strip_unc_prefix};
 use crate::i18n::{tr, Lang, TextKey};
 use crate::settings::{detect_external_tools, AppSettings, DetectedTools, DiffMergeToolKind};
+use crate::views::table_utils::cached_text;
 
 /// 空ツリーオブジェクトハッシュ（新規ファイルや Unborn HEAD 時の比較元）。
 pub const EMPTY_TREE_HASH: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -131,6 +132,79 @@ pub enum DiffLoadResult {
     Error(String),
 }
 
+/// Diff 行表示専用のテーマカラーキャッシュ（`render_diff_table()` ごとに 1 回解決）。
+#[derive(Debug, Clone, Copy)]
+struct DiffViewColors {
+    equal_fg: Color,
+    del_bg: Color,
+    del_fg: Color,
+    add_bg: Color,
+    add_fg: Color,
+    line_number: Color,
+}
+
+impl DiffViewColors {
+    fn from_theme(resolved_theme: crate::theme::ResolvedTheme) -> Self {
+        Self {
+            equal_fg: crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffEqualText),
+            del_bg: crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffDelBg),
+            del_fg: crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffDelText),
+            add_bg: crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffAddBg),
+            add_fg: crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffAddText),
+            line_number: crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffLineNumber),
+        }
+    }
+}
+
+/// 5 桁右寄せ行番号の固定幅単一バッファキャッシュ（1..=99,999 をアロケーションゼロで借用）。
+///
+/// `100,000` 行以上の行番号は `format_line_no()` にフォールバックします。
+struct LineNumberCache {
+    max_cached: usize,
+    buf: String,
+}
+
+impl LineNumberCache {
+    const MAX_CACHED_LINE_NO: usize = 99_999;
+    const WIDTH: usize = 5;
+
+    fn from_rows(rows: &[DiffRow]) -> Self {
+        let max_line_no = rows
+            .iter()
+            .filter_map(|r| match (r.left_line_no, r.right_line_no) {
+                (Some(l), Some(ri)) => Some(l.max(ri)),
+                (Some(l), None) => Some(l),
+                (None, Some(ri)) => Some(ri),
+                (None, None) => None,
+            })
+            .max()
+            .unwrap_or(0);
+        Self::from_max(max_line_no)
+    }
+
+    fn from_max(max_line_no: usize) -> Self {
+        use std::fmt::Write as _;
+
+        let max_cached = max_line_no.min(Self::MAX_CACHED_LINE_NO);
+        let mut buf = String::with_capacity(max_cached * Self::WIDTH);
+        for n in 1..=max_cached {
+            let _ = write!(&mut buf, "{n:>5}");
+        }
+        Self { max_cached, buf }
+    }
+
+    #[inline]
+    fn get<'a>(&'a self, line_no: Option<usize>, show_dash_when_none: bool) -> std::borrow::Cow<'a, str> {
+        match line_no {
+            Some(n) if n >= 1 && n <= self.max_cached => {
+                let start = (n - 1) * Self::WIDTH;
+                std::borrow::Cow::Borrowed(&self.buf[start..start + Self::WIDTH])
+            }
+            _ => format_line_no(line_no, show_dash_when_none),
+        }
+    }
+}
+
 /// ビューアの現在の表示状態。
 enum ViewState {
     /// バックグラウンドで取得・差分計算中。
@@ -138,6 +212,7 @@ enum ViewState {
     /// 差分計算完了・表示可能。
     Ready {
         rows: Vec<DiffRow>,
+        line_no_cache: LineNumberCache,
         badges: PaneFormatBadges,
         max_chars: usize,
         left_empty: bool,
@@ -277,8 +352,10 @@ impl DiffViewApp {
                         // Prev / Next ジャンプ用のハンク先頭行インデックスを抽出
                         self.hunk_indices = compute_hunk_indices(&rows);
                         self.active_hunk_cursor = 0;
+                        let line_no_cache = LineNumberCache::from_rows(&rows);
                         self.state = ViewState::Ready {
                             rows,
+                            line_no_cache,
                             badges,
                             max_chars,
                             left_empty,
@@ -478,18 +555,21 @@ impl DiffViewApp {
             .into(),
             ViewState::Ready {
                 rows,
+                line_no_cache,
                 max_chars,
                 left_empty,
                 right_empty,
                 ..
             } => render_diff_table(
                 rows,
+                line_no_cache,
                 *max_chars,
                 *left_empty,
                 *right_empty,
                 self.scroll_offset_y,
                 self.viewport_height,
                 self.scroll_id.clone(),
+                resolved_theme,
             ),
         };
 
@@ -580,14 +660,17 @@ pub fn run_diff_view(req: DiffRequest) {
 
 /// 単一の双方向仮想スクロール（`scrollable::Direction::Both`）で Unified Diff を描画します。
 /// 子要素の幅には `Length::Shrink` を指定し、水平方向の `Fill` 伝播を回避します。
+#[allow(clippy::too_many_arguments)]
 fn render_diff_table<'a>(
     rows: &'a [DiffRow],
+    line_no_cache: &'a LineNumberCache,
     max_chars: usize,
     left_empty: bool,
     right_empty: bool,
     scroll_offset_y: f32,
     viewport_height: f32,
     scroll_id: Id,
+    resolved_theme: crate::theme::ResolvedTheme,
 ) -> Element<'a, Message> {
     const ROW_HEIGHT: f32 = 22.0;
     let total_rows = rows.len();
@@ -606,6 +689,9 @@ fn render_diff_table<'a>(
     // 最長行の文字数から横幅を概算（最低 900px を確保）
     let row_width = (140.0 + max_chars as f32 * 8.0).max(900.0);
 
+    let mono = crate::fonts::mono_font();
+    let colors = DiffViewColors::from_theme(resolved_theme);
+
     let mut row_elements: Vec<Element<'a, Message>> = Vec::with_capacity(visible_count_actual + 2);
     if top_spacer > 0.0 {
         row_elements.push(Space::new().height(top_spacer).into());
@@ -613,10 +699,13 @@ fn render_diff_table<'a>(
     for r in &rows[start..end] {
         row_elements.push(render_unified_diff_row(
             r,
+            line_no_cache,
             ROW_HEIGHT,
             row_width,
             left_empty,
             right_empty,
+            mono,
+            colors,
         ));
     }
     if bottom_spacer > 0.0 {
@@ -642,48 +731,38 @@ fn render_diff_table<'a>(
 }
 
 /// Unified Diff の 1 行分 `[旧行番号(5桁) | 新行番号(5桁) | +/- マーカー | コード本文]` を描画します。
+#[allow(clippy::too_many_arguments)]
 fn render_unified_diff_row<'a>(
     row_data: &'a DiffRow,
+    line_no_cache: &'a LineNumberCache,
     row_height: f32,
     row_width: f32,
     left_empty: bool,
     right_empty: bool,
+    mono: iced::Font,
+    colors: DiffViewColors,
 ) -> Element<'a, Message> {
-    let resolved_theme = crate::theme::current_resolved_theme();
     let (bg, fg, marker) = match row_data.kind {
-        DiffLineKind::Equal => (None, crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffEqualText), " "),
-        DiffLineKind::Delete => (
-            Some(Background::Color(crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffDelBg))),
-            crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffDelText),
-            "-",
-        ),
-        DiffLineKind::Insert => (
-            Some(Background::Color(crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffAddBg))),
-            crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffAddText),
-            "+",
-        ),
+        DiffLineKind::Equal => (None, colors.equal_fg, " "),
+        DiffLineKind::Delete => (Some(Background::Color(colors.del_bg)), colors.del_fg, "-"),
+        DiffLineKind::Insert => (Some(Background::Color(colors.add_bg)), colors.add_fg, "+"),
     };
 
     let ln_color = match row_data.kind {
-        DiffLineKind::Equal => crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffLineNumber),
+        DiffLineKind::Equal => colors.line_number,
         DiffLineKind::Delete | DiffLineKind::Insert => fg,
     };
 
-    let left_ln = format_line_no(row_data.left_line_no, left_empty);
-    let right_ln = format_line_no(row_data.right_line_no, right_empty);
+    let left_ln = line_no_cache.get(row_data.left_line_no, left_empty);
+    let right_ln = line_no_cache.get(row_data.right_line_no, right_empty);
 
-    let mono = crate::fonts::mono_font();
-    let left_ln_widget = text(left_ln).font(mono).size(13.0).color(ln_color);
-    let right_ln_widget = text(right_ln).font(mono).size(13.0).color(ln_color);
-    let marker_widget = text(marker)
+    let left_ln_widget = cached_text(left_ln).font(mono).size(13.0).color(ln_color);
+    let right_ln_widget = cached_text(right_ln).font(mono).size(13.0).color(ln_color);
+    let marker_widget = cached_text(marker).font(mono).size(13.0).color(fg);
+    let code_widget = cached_text(row_data.text.as_str())
         .font(mono)
         .size(13.0)
         .color(fg);
-    let code_widget = text(row_data.text.as_str())
-        .font(mono)
-        .size(13.0)
-        .color(fg)
-        .wrapping(iced::widget::text::Wrapping::None);
 
     container(
         row![left_ln_widget, right_ln_widget, marker_widget, code_widget]
@@ -1692,6 +1771,63 @@ mod tests {
 
         // 通常の Diff では何も表示しない（5桁分の空白）
         assert_eq!(format_line_no(None, false), "     ");
+    }
+
+    #[test]
+    fn test_line_number_cache_borrows_and_falls_back() {
+        let rows = vec![
+            DiffRow {
+                left_line_no: Some(1),
+                right_line_no: Some(1),
+                kind: DiffLineKind::Equal,
+                text: "a".to_string(),
+            },
+            DiffRow {
+                left_line_no: Some(42),
+                right_line_no: None,
+                kind: DiffLineKind::Delete,
+                text: "b".to_string(),
+            },
+            DiffRow {
+                left_line_no: Some(100_005),
+                right_line_no: Some(100_006),
+                kind: DiffLineKind::Equal,
+                text: "c".to_string(),
+            },
+        ];
+
+        let cache = LineNumberCache::from_rows(&rows);
+        assert_eq!(cache.max_cached, LineNumberCache::MAX_CACHED_LINE_NO);
+        assert_eq!(cache.buf.len(), LineNumberCache::MAX_CACHED_LINE_NO * 5);
+
+        // キャッシュ範囲内は借用（アロケーションなし）
+        let ln1 = cache.get(Some(1), false);
+        assert!(matches!(ln1, std::borrow::Cow::Borrowed("    1")));
+        let ln42 = cache.get(Some(42), true);
+        assert!(matches!(ln42, std::borrow::Cow::Borrowed("   42")));
+        let ln_max = cache.get(Some(99_999), false);
+        assert!(matches!(ln_max, std::borrow::Cow::Borrowed("99999")));
+
+        // None は従来通り
+        assert!(matches!(
+            cache.get(None, true),
+            std::borrow::Cow::Borrowed("    -")
+        ));
+        assert!(matches!(
+            cache.get(None, false),
+            std::borrow::Cow::Borrowed("     ")
+        ));
+
+        // 100,000 以上は format_line_no にフォールバック
+        let ln_over = cache.get(Some(100_005), false);
+        assert!(matches!(ln_over, std::borrow::Cow::Owned(_)));
+        assert_eq!(ln_over, "100005");
+
+        // 空の rows の場合はバッファも空
+        let empty_cache = LineNumberCache::from_rows(&[]);
+        assert_eq!(empty_cache.max_cached, 0);
+        assert!(empty_cache.buf.is_empty());
+        assert_eq!(empty_cache.get(Some(1), false), "    1");
     }
 
     #[test]
