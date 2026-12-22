@@ -23,6 +23,7 @@ use crate::i18n::{tr, Lang, TextKey};
 use crate::logger;
 use crate::settings::AppSettings;
 use crate::views::badge_container;
+use crate::views::table_utils::cached_text;
 
 /// Merge 画面のデフォルトウィンドウ幅。
 const DEFAULT_WINDOW_WIDTH: f32 = 900.0;
@@ -185,6 +186,84 @@ fn compute_conflict_card_height(
     base_h + sections_h
 }
 
+/// 競合カード表示専用のテーマカラーキャッシュ（`render_body()` ごとに 1 回解決）。
+#[derive(Debug, Clone, Copy)]
+struct MergeViewColors {
+    line_number: Color,
+    resolved_border: Color,
+    unresolved_border: Color,
+    ours_bg: Color,
+    ours_fg: Color,
+    base_bg: Color,
+    base_fg: Color,
+    theirs_bg: Color,
+    theirs_fg: Color,
+}
+
+impl MergeViewColors {
+    fn from_theme(resolved_theme: crate::theme::ResolvedTheme) -> Self {
+        Self {
+            line_number: crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted),
+            resolved_border: crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::MergeResolvedBorder,
+            ),
+            unresolved_border: crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::MergeUnresolvedBorder,
+            ),
+            ours_bg: crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeOursBg),
+            ours_fg: crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeOursText),
+            base_bg: crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeBaseBg),
+            base_fg: crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeBaseText),
+            theirs_bg: crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeTheirsBg),
+            theirs_fg: crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeTheirsText),
+        }
+    }
+}
+
+/// 表示用サニタイズ済み行の差分キャッシュ。
+///
+/// タブや制御文字を含む行のみ変換後文字列を保持し、変換不要な行は元文字列を借用します。
+#[derive(Debug, Default)]
+struct SanitizedLineOverrides {
+    overrides: Vec<Option<String>>,
+}
+
+impl SanitizedLineOverrides {
+    fn from_lines(lines: &[String]) -> Self {
+        let mut overrides = Vec::new();
+        for (idx, line) in lines.iter().enumerate() {
+            if let std::borrow::Cow::Owned(clean) = sanitize_display_line(line) {
+                if overrides.is_empty() {
+                    overrides.resize(lines.len(), None);
+                }
+                overrides[idx] = Some(clean);
+            }
+        }
+        Self { overrides }
+    }
+
+    #[inline]
+    fn get<'a>(&'a self, idx: usize, raw: &'a str) -> &'a str {
+        self.overrides
+            .get(idx)
+            .and_then(|opt| opt.as_deref())
+            .unwrap_or(raw)
+    }
+}
+
+/// 競合カードごとの表示専用キャッシュ（元の `MergeChunk` 文字列は変更しない）。
+#[derive(Debug, Default)]
+struct ConflictDisplayCache {
+    title: String,
+    ours_title: String,
+    theirs_title: String,
+    ours: SanitizedLineOverrides,
+    base: Option<SanitizedLineOverrides>,
+    theirs: SanitizedLineOverrides,
+}
+
 /// 内蔵簡易 Merge ビューアアプリケーション（独立ウィンドウ）。
 pub struct MergeViewApp {
     working_dir: PathBuf,
@@ -193,6 +272,7 @@ pub struct MergeViewApp {
     format: Option<FileFormat>,
     encoding_badge: String,
     chunks: Vec<MergeChunk>,
+    conflict_display_cache: HashMap<usize, ConflictDisplayCache>,
     manual_editors: HashMap<usize, text_editor::Content>,
     load_error: Option<String>,
     action_error: Option<String>,
@@ -222,6 +302,7 @@ impl MergeViewApp {
             format: None,
             encoding_badge: String::new(),
             chunks: Vec::new(),
+            conflict_display_cache: HashMap::new(),
             manual_editors: HashMap::new(),
             load_error: None,
             action_error: None,
@@ -242,6 +323,35 @@ impl MergeViewApp {
         };
         app.reload_file();
         (app, Task::none())
+    }
+
+    /// 競合カード表示用のラベルおよびサニタイズ済み行キャッシュを再構築します。
+    fn rebuild_conflict_display_cache(&mut self) {
+        self.conflict_display_cache.clear();
+        for chunk in &self.chunks {
+            if let MergeChunk::Conflict {
+                index,
+                ours_label,
+                theirs_label,
+                ours,
+                base,
+                theirs,
+                ..
+            } = chunk
+            {
+                self.conflict_display_cache.insert(
+                    *index,
+                    ConflictDisplayCache {
+                        title: format!("Conflict #{index}"),
+                        ours_title: format!("Ours ({ours_label})"),
+                        theirs_title: format!("Theirs ({theirs_label})"),
+                        ours: SanitizedLineOverrides::from_lines(ours),
+                        base: base.as_deref().map(SanitizedLineOverrides::from_lines),
+                        theirs: SanitizedLineOverrides::from_lines(theirs),
+                    },
+                );
+            }
+        }
     }
 
     /// 仮想スクロール用のアイテム座標・高さおよび未解決コンフリクト統計を再計算します。
@@ -320,6 +430,7 @@ impl MergeViewApp {
                     self.is_large_file = true;
                     self.has_malformed_conflict = false;
                     self.chunks.clear();
+                    self.conflict_display_cache.clear();
                     self.manual_editors.clear();
                     self.format = None;
                     self.encoding_badge.clear();
@@ -338,6 +449,7 @@ impl MergeViewApp {
                 self.load_error = None;
                 self.active_conflict_cursor = 0;
                 self.scroll_offset_y = 0.0;
+                self.rebuild_conflict_display_cache();
                 self.rebuild_layout_cache();
             }
             Err(e) => {
@@ -540,7 +652,9 @@ impl MergeViewApp {
                 Task::none()
             }
             Message::WindowResized(size) => {
-                self.window_width = size.width;
+                if (self.window_width - size.width).abs() > 0.5 {
+                    self.window_width = size.width;
+                }
                 Task::none()
             }
             Message::NoOp => Task::none(),
@@ -792,6 +906,8 @@ impl MergeViewApp {
                 .into();
         }
 
+        let mono = crate::fonts::mono_font();
+        let colors = MergeViewColors::from_theme(crate::theme::current_resolved_theme());
         let content_width = (self.window_width - 32.0).max(300.0);
         let overscan = 180.0_f32;
         let visible_top = (self.scroll_offset_y - overscan).max(0.0);
@@ -836,29 +952,41 @@ impl MergeViewApp {
                 } => {
                     if let Some(MergeChunk::Normal { lines, .. }) = self.chunks.get(chunk_idx)
                         && let Some(line_text) = lines.get(line_idx) {
-                            elements.push(render_normal_line(line_no, line_text));
+                            elements.push(render_normal_line(
+                                line_no,
+                                line_text,
+                                mono,
+                                colors.line_number,
+                            ));
                         }
                 }
-                MergeVisualItem::Conflict { chunk_idx, .. } => {
+                MergeVisualItem::Conflict {
+                    chunk_idx,
+                    y: card_y,
+                    height: card_height,
+                } => {
                     if let Some(MergeChunk::Conflict {
                         index,
-                        ours_label,
-                        theirs_label,
                         ours,
                         base,
                         theirs,
                         resolution,
+                        ..
                     }) = self.chunks.get(chunk_idx)
                     {
                         elements.push(self.render_conflict_chunk(
                             *index,
-                            ours_label,
-                            theirs_label,
                             ours,
                             base.as_deref(),
                             theirs,
                             resolution.as_ref(),
                             content_width,
+                            card_y,
+                            card_height,
+                            visible_top,
+                            visible_bottom,
+                            mono,
+                            colors,
                         ));
                     }
                 }
@@ -944,20 +1072,23 @@ impl MergeViewApp {
     fn render_conflict_chunk<'a>(
         &'a self,
         index: usize,
-        ours_label: &str,
-        theirs_label: &str,
-        ours: &[String],
-        base: Option<&[String]>,
-        theirs: &[String],
+        ours: &'a [String],
+        base: Option<&'a [String]>,
+        theirs: &'a [String],
         resolution: Option<&ConflictResolution>,
         content_width: f32,
+        card_y: f32,
+        card_height: f32,
+        visible_top: f32,
+        visible_bottom: f32,
+        mono: iced::Font,
+        colors: MergeViewColors,
     ) -> Element<'a, Message> {
-        let resolved_theme = crate::theme::current_resolved_theme();
         let is_resolved = resolution.is_some();
         let border_color = if is_resolved {
-            crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeResolvedBorder)
+            colors.resolved_border
         } else {
-            crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeUnresolvedBorder)
+            colors.unresolved_border
         };
 
         let is_ours = matches!(resolution, Some(ConflictResolution::Ours));
@@ -965,9 +1096,14 @@ impl MergeViewApp {
         let is_both = matches!(resolution, Some(ConflictResolution::Both));
         let is_manual = matches!(resolution, Some(ConflictResolution::Manual(_)));
 
+        let display_cache = self.conflict_display_cache.get(&index);
+        let card_title: std::borrow::Cow<'a, str> = display_cache
+            .map(|c| std::borrow::Cow::Borrowed(c.title.as_str()))
+            .unwrap_or_else(|| std::borrow::Cow::Owned(format!("Conflict #{index}")));
+
         let header_row = container(
             row![
-                text(format!("Conflict #{index}")).size(13),
+                cached_text(card_title).size(13),
                 resolution_toggle_btn(
                     "Ours",
                     is_ours,
@@ -995,12 +1131,6 @@ impl MergeViewApp {
         .height(Length::Fixed(CONFLICT_HEADER_HEIGHT))
         .center_y(CONFLICT_HEADER_HEIGHT);
 
-        let card_height = compute_conflict_card_height(
-            ours.len(),
-            base.map(|b| b.len()),
-            theirs.len(),
-            is_manual,
-        );
         let inner_width = (content_width - 16.0).max(260.0);
         let mut card_col = column![header_row].spacing(6).width(Length::Shrink);
 
@@ -1009,7 +1139,7 @@ impl MergeViewApp {
                 card_col = card_col.push(
                     container(
                         crate::views::multiline_editor::scrollable_text_editor(editor_content)
-                            .font(crate::fonts::mono_font())
+                            .font(mono)
                             .on_action(move |action| Message::ManualEditorAction(index, action))
                             .style(|theme: &iced::Theme, status| {
                                 let mut s = text_editor::default(theme, status);
@@ -1035,29 +1165,60 @@ impl MergeViewApp {
                 );
             }
         } else {
-            card_col = card_col.push(render_labeled_section(
-                format!("Ours ({ours_label})"),
+            // outer container top padding(8) + header_row(24) + spacing(6)
+            let mut section_y = card_y + 8.0 + CONFLICT_HEADER_HEIGHT + 6.0;
+            let ours_title = display_cache.map(|c| c.ours_title.as_str()).unwrap_or("Ours");
+            let ours_sanitized = display_cache.map(|c| &c.ours);
+            let (ours_el, ours_h) = render_labeled_section(
+                ours_title,
                 ours,
-                crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeOursBg),
-                crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeOursText),
+                ours_sanitized,
+                colors.ours_bg,
+                colors.ours_fg,
+                mono,
+                section_y,
                 inner_width,
-            ));
+                visible_top,
+                visible_bottom,
+            );
+            card_col = card_col.push(ours_el);
+            section_y += ours_h + 6.0;
+
             if let Some(b) = base {
-                card_col = card_col.push(render_labeled_section(
-                    "Base".to_string(),
+                let base_sanitized = display_cache.and_then(|c| c.base.as_ref());
+                let (base_el, base_h) = render_labeled_section(
+                    "Base",
                     b,
-                    crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeBaseBg),
-                    crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeBaseText),
+                    base_sanitized,
+                    colors.base_bg,
+                    colors.base_fg,
+                    mono,
+                    section_y,
                     inner_width,
-                ));
+                    visible_top,
+                    visible_bottom,
+                );
+                card_col = card_col.push(base_el);
+                section_y += base_h + 6.0;
             }
-            card_col = card_col.push(render_labeled_section(
-                format!("Theirs ({theirs_label})"),
+
+            let theirs_title = display_cache
+                .map(|c| c.theirs_title.as_str())
+                .unwrap_or("Theirs");
+            let theirs_sanitized = display_cache.map(|c| &c.theirs);
+            let (theirs_el, _theirs_h) = render_labeled_section(
+                theirs_title,
                 theirs,
-                crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeTheirsBg),
-                crate::theme::color(resolved_theme, crate::theme::ColorKey::MergeTheirsText),
+                theirs_sanitized,
+                colors.theirs_bg,
+                colors.theirs_fg,
+                mono,
+                section_y,
                 inner_width,
-            ));
+                visible_top,
+                visible_bottom,
+            );
+            card_col = card_col.push(theirs_el);
         }
 
         container(card_col)
@@ -1096,25 +1257,22 @@ fn sanitize_display_line(line: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
-/// 競合していない通常行（1行分）を行番号付きで描画します（仮想スクロール用）。
-fn render_normal_line<'a>(line_no: usize, line_text: &'a str) -> Element<'a, Message> {
-    let mono = crate::fonts::mono_font();
+/// 競合していない通常行（1行分）を行番号付きで描画します（仮想スクロール + 共有 `ParagraphCache` 利用）。
+fn render_normal_line<'a>(
+    line_no: usize,
+    line_text: &'a str,
+    mono: iced::Font,
+    line_no_color: Color,
+) -> Element<'a, Message> {
     container(
         row![
-            text(format!("{line_no:>4}"))
+            cached_text(format!("{line_no:>4}"))
                 .font(mono)
                 .size(12.5)
-                .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
-                    NORMAL_LINE_HEIGHT
-                )))
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
-            text(sanitize_display_line(line_text))
+                .color(line_no_color),
+            cached_text(sanitize_display_line(line_text))
                 .font(mono)
-                .size(12.5)
-                .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
-                    NORMAL_LINE_HEIGHT
-                )))
-                .wrapping(iced::widget::text::Wrapping::None),
+                .size(12.5),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -1153,58 +1311,103 @@ fn resolution_toggle_btn<'a>(
         .into()
 }
 
-/// 競合ブロック内の各セクション（Ours / Base / Theirs）を色付きフレームで描画します。
+/// 競合セクション本文のうち、ビューポート `[visible_top, visible_bottom]` にかかる行範囲 `[start, end)` を算出します。
+fn compute_visible_line_range(
+    total_lines: usize,
+    body_y: f32,
+    visible_top: f32,
+    visible_bottom: f32,
+) -> (usize, usize) {
+    if total_lines == 0 {
+        return (0, 0);
+    }
+    let body_bottom = body_y + (total_lines as f32) * NORMAL_LINE_HEIGHT;
+    if visible_bottom <= body_y || visible_top >= body_bottom {
+        return (0, 0);
+    }
+    let start = ((visible_top - body_y) / NORMAL_LINE_HEIGHT)
+        .floor()
+        .max(0.0) as usize;
+    let end = ((visible_bottom - body_y) / NORMAL_LINE_HEIGHT)
+        .ceil()
+        .max(0.0) as usize;
+    let start = start.min(total_lines);
+    let end = end.clamp(start, total_lines);
+    (start, end)
+}
+
+/// 競合ブロック内の各セクション（Ours / Base / Theirs）を色付きフレームで描画します（可視行のみ仮想描画）。
+#[allow(clippy::too_many_arguments)]
 fn render_labeled_section<'a>(
-    title: String,
-    lines: &[String],
+    title: &'a str,
+    lines: &'a [String],
+    sanitized: Option<&'a SanitizedLineOverrides>,
     bg: Color,
     fg: Color,
+    mono: iced::Font,
+    section_y: f32,
     section_width: f32,
-) -> Element<'a, Message> {
+    visible_top: f32,
+    visible_bottom: f32,
+) -> (Element<'a, Message>, f32) {
     let section_height = 8.0
         + CONFLICT_SECTION_TITLE_HEIGHT
         + 2.0
         + (lines.len().max(1) as f32) * NORMAL_LINE_HEIGHT;
-    let body = if lines.is_empty() {
-        "(empty)".to_string()
+    let body_y = section_y + 4.0 + CONFLICT_SECTION_TITLE_HEIGHT + 2.0;
+
+    let title_el = container(cached_text(title).size(11.5).color(fg))
+        .height(Length::Fixed(CONFLICT_SECTION_TITLE_HEIGHT))
+        .center_y(CONFLICT_SECTION_TITLE_HEIGHT);
+
+    let body_el: Element<'a, Message> = if lines.is_empty() {
+        container(cached_text("(empty)").font(mono).size(12.5).color(fg))
+            .height(Length::Fixed(NORMAL_LINE_HEIGHT))
+            .center_y(NORMAL_LINE_HEIGHT)
+            .into()
     } else {
-        lines
-            .iter()
-            .map(|l| sanitize_display_line(l))
-            .collect::<Vec<_>>()
-            .join("\n")
+        let (start, end) =
+            compute_visible_line_range(lines.len(), body_y, visible_top, visible_bottom);
+        let top_spacer = (start as f32) * NORMAL_LINE_HEIGHT;
+        let bottom_spacer = (lines.len().saturating_sub(end) as f32) * NORMAL_LINE_HEIGHT;
+
+        let mut row_elems: Vec<Element<'a, Message>> =
+            Vec::with_capacity(end.saturating_sub(start) + 2);
+        if top_spacer > 0.0 {
+            row_elems.push(Space::new().height(top_spacer).into());
+        }
+        for (idx, raw) in lines.iter().enumerate().take(end).skip(start) {
+            let line_content: std::borrow::Cow<'a, str> = match sanitized {
+                Some(cache) => std::borrow::Cow::Borrowed(cache.get(idx, raw)),
+                None => sanitize_display_line(raw),
+            };
+            row_elems.push(
+                container(cached_text(line_content).font(mono).size(12.5).color(fg))
+                    .height(Length::Fixed(NORMAL_LINE_HEIGHT))
+                    .center_y(NORMAL_LINE_HEIGHT)
+                    .into(),
+            );
+        }
+        if bottom_spacer > 0.0 {
+            row_elems.push(Space::new().height(bottom_spacer).into());
+        }
+        Column::with_children(row_elems).spacing(0).into()
     };
-    container(
-        column![
-            text(title)
-                .size(11.5)
-                .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
-                    CONFLICT_SECTION_TITLE_HEIGHT
-                )))
-                .color(fg),
-            text(body)
-                .font(crate::fonts::mono_font())
-                .size(12.5)
-                .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
-                    NORMAL_LINE_HEIGHT
-                )))
-                .color(fg)
-                .wrapping(iced::widget::text::Wrapping::None),
-        ]
-        .spacing(2),
-    )
-    .padding([4, 6])
-    .width(Length::Fixed(section_width))
-    .height(Length::Fixed(section_height))
-    .style(move |_theme| container::Style {
-        background: Some(Background::Color(bg)),
-        border: Border {
-            radius: 3.0.into(),
+
+    let el = container(column![title_el, body_el].spacing(2))
+        .padding([4, 6])
+        .width(Length::Fixed(section_width))
+        .height(Length::Fixed(section_height))
+        .style(move |_theme| container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border {
+                radius: 3.0.into(),
+                ..Default::default()
+            },
             ..Default::default()
-        },
-        ..Default::default()
-    })
-    .into()
+        })
+        .into();
+    (el, section_height)
 }
 
 
@@ -1699,6 +1902,7 @@ mod tests {
             format: None,
             encoding_badge: String::new(),
             chunks,
+            conflict_display_cache: HashMap::new(),
             manual_editors: HashMap::new(),
             load_error: None,
             action_error: None,
@@ -1757,5 +1961,88 @@ mod tests {
 
         let assembled = assemble_merged_text(&chunks, &format);
         assert_eq!(assembled, "\tbefore\n\tours_tab\n\tafter");
+    }
+
+    #[test]
+    fn test_sanitized_line_overrides_borrows_clean_and_caches_dirty() {
+        let clean_lines = vec!["alpha".to_string(), "beta".to_string()];
+        let clean_cache = SanitizedLineOverrides::from_lines(&clean_lines);
+        assert!(clean_cache.overrides.is_empty());
+        assert_eq!(clean_cache.get(0, &clean_lines[0]), "alpha");
+        assert_eq!(clean_cache.get(1, &clean_lines[1]), "beta");
+
+        let mixed_lines = vec![
+            "plain".to_string(),
+            "\tindented\x07".to_string(),
+            "last".to_string(),
+        ];
+        let mixed_cache = SanitizedLineOverrides::from_lines(&mixed_lines);
+        assert_eq!(mixed_cache.overrides.len(), 3);
+        assert_eq!(mixed_cache.get(0, &mixed_lines[0]), "plain");
+        assert_eq!(mixed_cache.get(1, &mixed_lines[1]), "    indented");
+        assert_eq!(mixed_cache.get(2, &mixed_lines[2]), "last");
+        // 元データ自体は変更されない
+        assert_eq!(mixed_lines[1], "\tindented\x07");
+    }
+
+    #[test]
+    fn test_compute_visible_line_range() {
+        // 空セクション
+        assert_eq!(compute_visible_line_range(0, 100.0, 0.0, 600.0), (0, 0));
+
+        // 100 行 (body_y=100.0, body_bottom=1900.0)
+        // 完全に上方で範囲外
+        assert_eq!(compute_visible_line_range(100, 100.0, 0.0, 100.0), (0, 0));
+        // 完全に下方で範囲外
+        assert_eq!(compute_visible_line_range(100, 100.0, 1900.0, 2400.0), (0, 0));
+        // 先頭 5 行だけ重複 (100.0..190.0)
+        assert_eq!(compute_visible_line_range(100, 100.0, 0.0, 190.0), (0, 5));
+        // 中間 (100 + 10*18 = 280.0 〜 100 + 20*18 = 460.0)
+        assert_eq!(compute_visible_line_range(100, 100.0, 280.0, 460.0), (10, 20));
+        // 末尾を超過してクランプ
+        assert_eq!(compute_visible_line_range(100, 100.0, 1810.0, 2500.0), (95, 100));
+    }
+
+    #[test]
+    fn test_rebuild_conflict_display_cache() {
+        let input = "<<<<<<< HEAD\n\tours_tab\n||||||| base_sha\nbase_line\n=======\ntheirs_line\n>>>>>>> feat\n";
+        let (chunks, malformed) = parse_conflict_chunks(input);
+        assert!(!malformed);
+
+        let mut app = MergeViewApp {
+            working_dir: PathBuf::new(),
+            rel_path: "test.txt".to_string(),
+            lang: Lang::En,
+            format: None,
+            encoding_badge: String::new(),
+            chunks,
+            conflict_display_cache: HashMap::new(),
+            manual_editors: HashMap::new(),
+            load_error: None,
+            action_error: None,
+            has_malformed_conflict: false,
+            is_large_file: false,
+            confirm_zdiff3: false,
+            active_conflict_cursor: 0,
+            scroll_id: Id::new("test_cache_scroll"),
+            scroll_offset_y: 0.0,
+            viewport_height: 600.0,
+            window_width: 900.0,
+            visual_items: Vec::new(),
+            conflict_y_map: HashMap::new(),
+            total_content_height: 0.0,
+            total_conflicts: 0,
+            unresolved_indices: Vec::new(),
+            has_missing_base: false,
+        };
+        app.rebuild_conflict_display_cache();
+
+        let cached = app.conflict_display_cache.get(&1).expect("cache for conflict #1");
+        assert_eq!(cached.title, "Conflict #1");
+        assert_eq!(cached.ours_title, "Ours (HEAD)");
+        assert_eq!(cached.theirs_title, "Theirs (feat)");
+        assert_eq!(cached.ours.get(0, "\tours_tab"), "    ours_tab");
+        assert!(cached.base.as_ref().unwrap().overrides.is_empty());
+        assert!(cached.theirs.overrides.is_empty());
     }
 }
