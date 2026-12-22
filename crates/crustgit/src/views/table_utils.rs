@@ -4,6 +4,9 @@
 //! カラム幅状態・境界ドラッグ／ダブルクリック自動フィット・ヘッダー横スクロール同期・
 //! 実フォント計測による 1 行省略表示をこのモジュールへ分離しています。
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
 use iced::advanced::layout::{self, Layout};
@@ -397,10 +400,97 @@ impl EllipsizedText {
     }
 }
 
+const MAX_PARAGRAPH_CACHE_ENTRIES: usize = 1024;
+
+type CachedParagraph = <iced::Renderer as adv_text::Renderer>::Paragraph;
+
+struct ParagraphCacheEntry {
+    content: String,
+    quantized_w: i32,
+    size_bits: u32,
+    font: Font,
+    paragraph: CachedParagraph,
+}
+
+#[derive(Default)]
+struct ParagraphCache {
+    buckets: HashMap<u64, Vec<ParagraphCacheEntry>>,
+    len: usize,
+}
+
+impl ParagraphCache {
+    fn hash_key(content: &str, quantized_w: i32, size_bits: u32, font: &Font) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        content.hash(&mut hasher);
+        quantized_w.hash(&mut hasher);
+        size_bits.hash(&mut hasher);
+        font.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn get(
+        &self,
+        content: &str,
+        quantized_w: i32,
+        size_bits: u32,
+        font: &Font,
+    ) -> Option<CachedParagraph> {
+        let hash = Self::hash_key(content, quantized_w, size_bits, font);
+        let bucket = self.buckets.get(&hash)?;
+        bucket
+            .iter()
+            .find(|e| {
+                e.quantized_w == quantized_w
+                    && e.size_bits == size_bits
+                    && &e.font == font
+                    && e.content.as_str() == content
+            })
+            .map(|e| e.paragraph.clone())
+    }
+
+    fn insert(
+        &mut self,
+        content: &str,
+        quantized_w: i32,
+        size_bits: u32,
+        font: Font,
+        paragraph: CachedParagraph,
+    ) {
+        if self.len >= MAX_PARAGRAPH_CACHE_ENTRIES {
+            self.buckets.clear();
+            self.len = 0;
+        }
+        let hash = Self::hash_key(content, quantized_w, size_bits, &font);
+        let bucket = self.buckets.entry(hash).or_default();
+        if let Some(existing) = bucket.iter_mut().find(|e| {
+            e.quantized_w == quantized_w
+                && e.size_bits == size_bits
+                && e.font == font
+                && e.content.as_str() == content
+        }) {
+            existing.paragraph = paragraph;
+            return;
+        }
+        bucket.push(ParagraphCacheEntry {
+            content: content.to_string(),
+            quantized_w,
+            size_bits,
+            font,
+            paragraph,
+        });
+        self.len += 1;
+    }
+}
+
+thread_local! {
+    static ELLIPSIZED_PARAGRAPH_CACHE: RefCell<ParagraphCache> =
+        RefCell::new(ParagraphCache::default());
+}
+
 #[derive(Default)]
 struct EllipsizedTextState {
-    last_key: Option<(String, i32, u32)>,
-    paragraph: <iced::Renderer as adv_text::Renderer>::Paragraph,
+    last_key: Option<(String, i32, u32, Font)>,
+    paragraph: CachedParagraph,
 }
 
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for EllipsizedText {
@@ -434,27 +524,49 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for EllipsizedText {
             -1
         };
         let size_bits = self.size.0.to_bits();
-        let cache_hit = state.last_key.as_ref().is_some_and(|(s, w, sz)| {
-            s.as_str() == self.content.as_str() && *w == quantized_w && *sz == size_bits
+        let l1_hit = state.last_key.as_ref().is_some_and(|(s, w, sz, f)| {
+            s.as_str() == self.content.as_str()
+                && *w == quantized_w
+                && *sz == size_bits
+                && *f == font
         });
 
-        if !cache_hit {
-            let shaping = select_shaping(&self.content);
-            let full_paragraph =
-                make_single_line_paragraph(&self.content, max_w, font, self.size, shaping);
-            state.paragraph = if max_w.is_finite() && full_paragraph.min_bounds().width > max_w {
-                let fitted = fit_overflowing_text_with_ellipsis(
-                    &self.content,
-                    max_w,
-                    font,
-                    self.size,
-                    shaping,
-                );
-                make_single_line_paragraph(&fitted, max_w, font, self.size, shaping)
+        if !l1_hit {
+            // スクロールで Column の子インデックスがズレても L2 共有キャッシュから
+            // Arc<Paragraph> を O(1) で再利用し、再シェイピング・幅計測を回避する。
+            let cached = ELLIPSIZED_PARAGRAPH_CACHE
+                .with(|cache| cache.borrow().get(&self.content, quantized_w, size_bits, &font));
+
+            state.paragraph = if let Some(paragraph) = cached {
+                paragraph
             } else {
-                full_paragraph
+                let shaping = select_shaping(&self.content);
+                let full_paragraph =
+                    make_single_line_paragraph(&self.content, max_w, font, self.size, shaping);
+                let built = if max_w.is_finite() && full_paragraph.min_bounds().width > max_w {
+                    let fitted = fit_overflowing_text_with_ellipsis(
+                        &self.content,
+                        max_w,
+                        font,
+                        self.size,
+                        shaping,
+                    );
+                    make_single_line_paragraph(&fitted, max_w, font, self.size, shaping)
+                } else {
+                    full_paragraph
+                };
+                ELLIPSIZED_PARAGRAPH_CACHE.with(|cache| {
+                    cache.borrow_mut().insert(
+                        &self.content,
+                        quantized_w,
+                        size_bits,
+                        font,
+                        built.clone(),
+                    );
+                });
+                built
             };
-            state.last_key = Some((self.content.clone(), quantized_w, size_bits));
+            state.last_key = Some((self.content.clone(), quantized_w, size_bits, font));
         }
 
         let resolved = limits.resolve(self.width, Length::Shrink, state.paragraph.min_bounds());
@@ -482,5 +594,42 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for EllipsizedText {
 impl<'a, Message: 'a> From<EllipsizedText> for Element<'a, Message, iced::Theme, iced::Renderer> {
     fn from(w: EllipsizedText) -> Self {
         Self::new(w)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_paragraph_cache_hit_miss_and_eviction() {
+        let mut cache = ParagraphCache::default();
+        let font = Font::DEFAULT;
+        let size = Pixels(13.0);
+        let size_bits = size.0.to_bits();
+        let p = make_single_line_paragraph("v1.0.0", 200.0, font, size, adv_text::Shaping::Basic);
+
+        // Miss before insert
+        assert!(cache.get("v1.0.0", 800, size_bits, &font).is_none());
+
+        // Hit after insert
+        cache.insert("v1.0.0", 800, size_bits, font, p.clone());
+        assert!(cache.get("v1.0.0", 800, size_bits, &font).is_some());
+        assert_eq!(cache.len, 1);
+
+        // Duplicate insert updates in place without growing len
+        cache.insert("v1.0.0", 800, size_bits, font, p.clone());
+        assert_eq!(cache.len, 1);
+
+        // Different key misses
+        assert!(cache.get("v1.0.0", 801, size_bits, &font).is_none());
+        assert!(cache.get("v1.0.1", 800, size_bits, &font).is_none());
+
+        // Exceeding MAX_PARAGRAPH_CACHE_ENTRIES resets cache cleanly
+        for i in 0..MAX_PARAGRAPH_CACHE_ENTRIES {
+            let name = format!("tag-{i}");
+            cache.insert(&name, 800, size_bits, font, p.clone());
+        }
+        assert!(cache.len <= MAX_PARAGRAPH_CACHE_ENTRIES);
     }
 }

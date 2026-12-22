@@ -904,7 +904,7 @@ impl BranchTagView {
             Message::ListScrolled(vp) => {
                 let new_offset = vp.absolute_offset().y;
                 let new_height = vp.bounds().height;
-                if (self.current_scroll_offset() - new_offset).abs() < 0.5
+                if (self.current_scroll_offset() - new_offset).abs() < 1.0
                     && (self.list_viewport_height - new_height).abs() < 0.5
                 {
                     return Task::none();
@@ -1615,13 +1615,26 @@ impl BranchTagView {
 
         let vp_h = self.list_viewport_height.max(100.0);
         let scroll_offset = self.current_scroll_offset();
-        let (first_idx, last_idx, top_spacer, bottom_spacer) =
-            crate::views::compute_virtual_window_from_offsets(
-                &self.row_offsets,
-                (scroll_offset - LIST_VERTICAL_PADDING).max(0.0),
+        let effective_scroll = (scroll_offset - LIST_VERTICAL_PADDING).max(0.0);
+        let (first_idx, last_idx, top_spacer, bottom_spacer) = match self.active_tab {
+            // タグタブは全行が固定高さ（ROW_HEIGHT）なので O(1) の固定高さ算出を使う
+            ActiveTab::Tags => crate::views::compute_fixed_virtual_window(
+                total,
+                ROW_HEIGHT,
+                effective_scroll,
                 vp_h,
-                3,
-            );
+                2,
+            ),
+            ActiveTab::Branches => crate::views::compute_virtual_window_from_offsets(
+                &self.row_offsets,
+                effective_scroll,
+                vp_h,
+                2,
+            ),
+        };
+
+        let resolved_theme = crate::theme::current_resolved_theme();
+        let colors = ListRowColors::from_theme(resolved_theme);
 
         let mut content = Column::new().width(Length::Fill);
         // スペーサーは高さ 0.0 でも常に配置し、先頭・末尾をまたいだ際に
@@ -1648,19 +1661,28 @@ impl BranchTagView {
                 }
                 FlatRow::Item(section, idx, is_even) => match section {
                     RefSection::Local => {
-                        content = content.push(
-                            self.view_local_row(*idx, &self.snapshot.local[*idx], *is_even),
-                        );
+                        content = content.push(self.view_local_row(
+                            *idx,
+                            &self.snapshot.local[*idx],
+                            *is_even,
+                            &colors,
+                        ));
                     }
                     RefSection::Remote => {
-                        content = content.push(
-                            self.view_remote_row(*idx, &self.snapshot.remote[*idx], *is_even),
-                        );
+                        content = content.push(self.view_remote_row(
+                            *idx,
+                            &self.snapshot.remote[*idx],
+                            *is_even,
+                            &colors,
+                        ));
                     }
                     RefSection::Tag => {
-                        content = content.push(
-                            self.view_tag_row(*idx, &self.snapshot.tags[*idx], *is_even),
-                        );
+                        content = content.push(self.view_tag_row(
+                            *idx,
+                            &self.snapshot.tags[*idx],
+                            *is_even,
+                            &colors,
+                        ));
                     }
                 },
             }
@@ -1704,6 +1726,7 @@ impl BranchTagView {
         idx: usize,
         item: &'a RefItem,
         is_even: bool,
+        colors: &ListRowColors,
     ) -> Element<'a, Message> {
         let is_selected =
             matches!(&self.selected_ref, Some((RefSection::Local, name)) if name == &item.name);
@@ -1713,7 +1736,7 @@ impl BranchTagView {
                 text(ICON_CHECK)
                     .font(ICON_FONT)
                     .size(13)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BranchCurrent)),
+                    .color(colors.branch_current),
             )
             .width(18.0)
             .center_x(18.0)
@@ -1726,9 +1749,9 @@ impl BranchTagView {
             .size(13.0)
             .width(Length::Fill)
             .color(if item.is_current {
-                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BranchCurrent)
+                colors.branch_current
             } else {
-                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextPrimary)
+                colors.text_primary
             });
 
         let mut left = row![icon_el, name_text]
@@ -1739,23 +1762,23 @@ impl BranchTagView {
         if item.is_gone {
             left = left.push(badge_container(
                 text("remote deleted").size(11),
-                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+                colors.badge_warning_bg,
             ));
         } else if let Some(upstream) = &item.upstream {
             let globe_icon = container(
                 text(ICON_GLOBE)
                     .font(ICON_FONT)
                     .size(12)
-                    .color(crate::theme::color(
-                        crate::theme::current_resolved_theme(),
-                        crate::theme::ColorKey::GitRenamed,
-                    )),
+                    .color(colors.git_renamed),
             )
             .width(20.0)
             .height(ROW_HEIGHT)
             .center_x(20.0)
             .center_y(ROW_HEIGHT);
-            left = left.push(crate::views::info_tooltip(globe_icon, format!("Upstream: {upstream}")));
+            left = left.push(crate::views::lazy_info_tooltip(
+                globe_icon,
+                format!("Upstream: {upstream}"),
+            ));
             if let Some(badge) = crate::views::ahead_behind_badge(
                 item.ahead as usize,
                 item.behind as usize,
@@ -1765,7 +1788,7 @@ impl BranchTagView {
         }
 
         ref_row_container(
-            row![left, row_meta(item)]
+            row![left, row_meta(item, colors)]
                 .spacing(8)
                 .align_y(Alignment::Center)
                 .width(Length::Fill),
@@ -1785,6 +1808,7 @@ impl BranchTagView {
         idx: usize,
         item: &'a RefItem,
         is_even: bool,
+        colors: &ListRowColors,
     ) -> Element<'a, Message> {
         let is_selected =
             matches!(&self.selected_ref, Some((RefSection::Remote, name)) if name == &item.name);
@@ -1794,21 +1818,21 @@ impl BranchTagView {
                 text(ICON_GLOBE)
                     .font(ICON_FONT)
                     .size(13)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitRenamed)),
+                    .color(colors.git_renamed),
             )
             .width(18.0)
             .center_x(18.0),
             ellipsized_text(&item.name)
                 .size(13.0)
                 .width(Length::Fill)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextPrimary)),
+                .color(colors.text_primary),
         ]
         .spacing(6)
         .width(Length::Fill)
         .align_y(Alignment::Center);
 
         ref_row_container(
-            row![left, row_meta(item)]
+            row![left, row_meta(item, colors)]
                 .spacing(8)
                 .align_y(Alignment::Center)
                 .width(Length::Fill),
@@ -1828,6 +1852,7 @@ impl BranchTagView {
         idx: usize,
         item: &'a RefItem,
         is_even: bool,
+        colors: &ListRowColors,
     ) -> Element<'a, Message> {
         let is_selected =
             matches!(&self.selected_ref, Some((RefSection::Tag, name)) if name == &item.name);
@@ -1837,14 +1862,14 @@ impl BranchTagView {
                 text(ICON_TAG)
                     .font(ICON_FONT)
                     .size(13)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
+                    .color(colors.text_warning),
             )
             .width(18.0)
             .center_x(18.0),
             ellipsized_text(&item.name)
                 .size(13.0)
                 .width(Length::Fill)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextPrimary)),
+                .color(colors.text_primary),
         ]
         .spacing(6)
         .width(Length::Fill)
@@ -1855,26 +1880,26 @@ impl BranchTagView {
                 text(ICON_INFO)
                     .font(ICON_FONT)
                     .size(13)
-                    .color(crate::theme::color(
-                        crate::theme::current_resolved_theme(),
-                        crate::theme::ColorKey::TextMuted,
-                    )),
+                    .color(colors.text_muted),
             )
             .width(22.0)
             .height(ROW_HEIGHT)
             .center_x(22.0)
             .center_y(ROW_HEIGHT);
-            left = left.push(crate::views::info_tooltip(info_icon, annotation));
+            left = left.push(crate::views::lazy_info_tooltip(
+                info_icon,
+                annotation.as_str(),
+            ));
         }
 
         if item.is_unpushed_tag {
             left = left.push(badge_container(
                 text("local only").size(11),
-                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeNeutralBg),
+                colors.badge_neutral_bg,
             ));
         }
 
-        let row_content: Element<'a, Message> = row![left, row_meta(item)]
+        let row_content: Element<'a, Message> = row![left, row_meta(item, colors)]
             .spacing(8)
             .align_y(Alignment::Center)
             .width(Length::Fill)
@@ -2539,25 +2564,58 @@ fn section_header<'a>(title: String, open: bool, on_toggle: Message) -> Element<
     .into()
 }
 
+/// リスト行描画で共通利用する解決済みテーマカラー群（`view_list()` ごとに1回だけ算出）。
+struct ListRowColors {
+    text_primary: Color,
+    text_secondary: Color,
+    text_muted: Color,
+    text_warning: Color,
+    branch_current: Color,
+    git_renamed: Color,
+    badge_warning_bg: Color,
+    badge_neutral_bg: Color,
+}
+
+impl ListRowColors {
+    fn from_theme(resolved_theme: crate::theme::ResolvedTheme) -> Self {
+        Self {
+            text_primary: crate::theme::color(resolved_theme, crate::theme::ColorKey::TextPrimary),
+            text_secondary: crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::TextSecondary,
+            ),
+            text_muted: crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted),
+            text_warning: crate::theme::color(resolved_theme, crate::theme::ColorKey::TextWarning),
+            branch_current: crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::BranchCurrent,
+            ),
+            git_renamed: crate::theme::color(resolved_theme, crate::theme::ColorKey::GitRenamed),
+            badge_warning_bg: crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::BadgeWarningBg,
+            ),
+            badge_neutral_bg: crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::BadgeNeutralBg,
+            ),
+        }
+    }
+}
+
 /// 各行の右端に配置するメタ情報（短縮コミットハッシュ + コミット日時）を構築します。
-fn row_meta<'a>(item: &'a RefItem) -> Element<'a, Message> {
+fn row_meta<'a>(item: &'a RefItem, colors: &ListRowColors) -> Element<'a, Message> {
     row![
         text(&item.short_hash)
             .font(crate::fonts::mono_font())
             .size(13)
             .wrapping(text::Wrapping::None)
-            .color(crate::theme::color(
-                crate::theme::current_resolved_theme(),
-                crate::theme::ColorKey::TextSecondary,
-            )),
+            .color(colors.text_secondary),
         container(
             text(&item.date)
                 .size(13)
                 .wrapping(text::Wrapping::None)
-                .color(crate::theme::color(
-                    crate::theme::current_resolved_theme(),
-                    crate::theme::ColorKey::TextMuted,
-                )),
+                .color(colors.text_muted),
         )
         .width(155.0)
         .align_x(Alignment::End),
