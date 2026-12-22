@@ -5,18 +5,20 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use iced::widget::{
-    button, checkbox, column, container, radio, row, rule, scrollable, space, text, text_input,
-    Space,
+    button, checkbox, column, container, operation, radio, row, rule, scrollable, space, text,
+    text_input, Id, Space,
 };
-use iced::{Alignment, Background, Border, Element, Length, Task};
+use iced::{Alignment, Background, Border, Color, Element, Length, Task};
 
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
 use crate::git_runner::new_git_command;
 use crate::i18n::{tr, Lang, TextKey};
 use crate::settings::AppSettings;
-use crate::views::badge_container;
+use crate::theme::{color as theme_color, current_resolved_theme, ColorKey};
+use crate::views::{badge_container, compute_fixed_virtual_window};
 
 /// Sparse Checkout 画面のデフォルトウィンドウ幅。
 const DEFAULT_WINDOW_WIDTH: f32 = 760.0;
@@ -24,6 +26,40 @@ const DEFAULT_WINDOW_WIDTH: f32 = 760.0;
 const DEFAULT_WINDOW_HEIGHT: f32 = 560.0;
 /// リスト行の固定高さ。
 const ROW_HEIGHT: f32 = 22.0;
+/// 仮想スクロールでビューポート上下に余分に描画する行数。
+const VIRTUAL_SCROLL_OVERSCAN: usize = 3;
+/// インデント 1 階層あたりの幅。
+const INDENT_WIDTH: f32 = 18.0;
+
+/// アイコン文字を一度だけ `&'static str` 化して再利用する（毎フレームの `to_string()` を回避）。
+fn cached_icon_str(slot: &'static OnceLock<String>, ch: char) -> &'static str {
+    slot.get_or_init(|| ch.to_string()).as_str()
+}
+
+fn icon_caret_down() -> &'static str {
+    static S: OnceLock<String> = OnceLock::new();
+    cached_icon_str(&S, icons::CARET_DOWN)
+}
+
+fn icon_caret_right() -> &'static str {
+    static S: OnceLock<String> = OnceLock::new();
+    cached_icon_str(&S, icons::CARET_RIGHT)
+}
+
+fn icon_folder_open() -> &'static str {
+    static S: OnceLock<String> = OnceLock::new();
+    cached_icon_str(&S, icons::FOLDER_OPEN)
+}
+
+fn icon_folder() -> &'static str {
+    static S: OnceLock<String> = OnceLock::new();
+    cached_icon_str(&S, icons::FOLDER)
+}
+
+fn icon_file() -> &'static str {
+    static S: OnceLock<String> = OnceLock::new();
+    cached_icon_str(&S, icons::FILE)
+}
 
 /// 指定された作業ディレクトリで実行する `git` コマンドを構築する。
 fn git_command(working_dir: &Path, args: &[&str]) -> std::process::Command {
@@ -37,10 +73,44 @@ fn git_command(working_dir: &Path, args: &[&str]) -> std::process::Command {
 pub struct SparseTreeNode {
     pub name: String,
     pub full_path: String,
+    /// フィルタ判定用の小文字化済みフルパス（バックグラウンド構築時に1回だけ算出）。
+    pub full_path_lower: String,
     pub is_dir: bool,
     pub checked: bool,
     pub expanded: bool,
     pub children: Vec<SparseTreeNode>,
+}
+
+/// 仮想スクロール表示用のフラット化された1行分のキャッシュ。
+#[derive(Debug, Clone)]
+struct FlatTreeRow {
+    full_path: String,
+    display_name: String,
+    is_dir: bool,
+    depth: usize,
+    is_expanded: bool,
+    check_state: CheckState,
+    parent_checked: bool,
+}
+
+/// 行描画で使用する解決済みテーマカラー一式。
+#[derive(Debug, Clone, Copy)]
+struct RowColors {
+    folder_icon: Color,
+    text_primary: Color,
+    text_muted: Color,
+    text_renamed: Color,
+}
+
+impl RowColors {
+    fn from_theme(resolved: crate::theme::ResolvedTheme) -> Self {
+        Self {
+            folder_icon: theme_color(resolved, ColorKey::TextWarning),
+            text_primary: theme_color(resolved, ColorKey::TextPrimary),
+            text_muted: theme_color(resolved, ColorKey::TextMuted),
+            text_renamed: theme_color(resolved, ColorKey::GitRenamed),
+        }
+    }
 }
 
 /// 非同期ロード結果。
@@ -69,6 +139,7 @@ pub enum Message {
     FilterChanged(String),
     ToggleExpand(String),
     ToggleCheck(String, bool),
+    ListScrolled(scrollable::Viewport),
     Apply,
     Disable,
     Close,
@@ -84,6 +155,11 @@ pub struct SparseCheckoutView {
     has_custom_patterns: bool,
     nodes: Vec<SparseTreeNode>,
     filter_text: String,
+    cached_rows: Vec<FlatTreeRow>,
+    selected_count: usize,
+    scroll_id: Id,
+    scroll_offset_y: f32,
+    viewport_height: f32,
     is_loading: bool,
     is_dispatching: bool,
     error_message: Option<String>,
@@ -102,6 +178,11 @@ impl SparseCheckoutView {
             has_custom_patterns: false,
             nodes: Vec::new(),
             filter_text: String::new(),
+            cached_rows: Vec::new(),
+            selected_count: 0,
+            scroll_id: Id::new("sparse_checkout_tree_scroll"),
+            scroll_offset_y: 0.0,
+            viewport_height: 400.0,
             is_loading: false,
             is_dispatching: false,
             error_message: None,
@@ -308,11 +389,181 @@ impl SparseCheckoutView {
         }
     }
 
-    /// ツリー内のチェック済みパス数を再帰的にカウントする。
-    fn count_checked(nodes: &[SparseTreeNode], is_cone: bool) -> usize {
-        let mut out = Vec::new();
-        Self::collect_checked_paths(nodes, is_cone, &mut out);
-        out.len()
+    /// ツリー全体から表示用のフラット行キャッシュ (`cached_rows`) と選択パス数 (`selected_count`) を
+    /// 1 パス（ボトムアップ）で再構築する。
+    fn rebuild_cached_rows(&mut self) {
+        let filter_lower = self.filter_text.trim().to_lowercase();
+        let mut rows = Vec::new();
+        let mut total_selected = 0;
+
+        for node in &self.nodes {
+            let (_matched, _state, count) = Self::build_flat_rows_node(
+                node,
+                self.is_cone,
+                false,
+                &filter_lower,
+                0,
+                true,
+                &mut rows,
+            );
+            total_selected += count;
+        }
+
+        self.cached_rows = rows;
+        self.selected_count = total_selected;
+    }
+
+    /// 1 ノード分を処理し、`(自身または子孫がフィルタ一致, CheckState, チェック済みパス数)` を返す。
+    fn build_flat_rows_node(
+        node: &SparseTreeNode,
+        is_cone: bool,
+        parent_checked: bool,
+        filter_lower: &str,
+        depth: usize,
+        emit_rows: bool,
+        out: &mut Vec<FlatTreeRow>,
+    ) -> (bool, CheckState, usize) {
+        let self_match = filter_lower.is_empty() || node.full_path_lower.contains(filter_lower);
+        let is_expanded = node.expanded || !filter_lower.is_empty();
+
+        // ファイルまたは空ディレクトリ（葉ノード）
+        if !node.is_dir || node.children.is_empty() {
+            let state = if node.checked {
+                CheckState::Checked
+            } else {
+                CheckState::Unchecked
+            };
+            let count = if is_cone && !node.is_dir {
+                0
+            } else if state == CheckState::Checked {
+                1
+            } else {
+                0
+            };
+
+            if emit_rows && self_match {
+                let display_name = if node.is_dir {
+                    format!("{}/", node.name)
+                } else {
+                    node.name.clone()
+                };
+                out.push(FlatTreeRow {
+                    full_path: node.full_path.clone(),
+                    display_name,
+                    is_dir: node.is_dir,
+                    depth,
+                    is_expanded,
+                    check_state: state,
+                    parent_checked,
+                });
+            }
+            return (self_match, state, count);
+        }
+
+        // 子を持つディレクトリノード
+        let row_idx = out.len();
+        if emit_rows {
+            out.push(FlatTreeRow {
+                full_path: node.full_path.clone(),
+                display_name: format!("{}/", node.name),
+                is_dir: true,
+                depth,
+                is_expanded,
+                check_state: CheckState::Unchecked,
+                parent_checked,
+            });
+        }
+
+        let emit_children = emit_rows && is_expanded;
+        let mut any_child_match = false;
+        let mut has_checked = false;
+        let mut has_unchecked = false;
+        let mut relevant_children = 0;
+        let mut children_checked_count = 0;
+
+        for child in &node.children {
+            let (child_match, child_state, child_count) = Self::build_flat_rows_node(
+                child,
+                is_cone,
+                parent_checked,
+                filter_lower,
+                depth + 1,
+                emit_children,
+                out,
+            );
+            if child_match {
+                any_child_match = true;
+            }
+            if is_cone && !child.is_dir {
+                continue;
+            }
+            relevant_children += 1;
+            children_checked_count += child_count;
+            match child_state {
+                CheckState::Checked => has_checked = true,
+                CheckState::Unchecked => has_unchecked = true,
+                CheckState::Indeterminate => {
+                    has_checked = true;
+                    has_unchecked = true;
+                }
+            }
+        }
+
+        let state = if relevant_children == 0 {
+            if node.checked {
+                CheckState::Checked
+            } else {
+                CheckState::Unchecked
+            }
+        } else if has_checked && has_unchecked {
+            CheckState::Indeterminate
+        } else if has_checked {
+            CheckState::Checked
+        } else {
+            CheckState::Unchecked
+        };
+
+        let count = match state {
+            CheckState::Checked => 1,
+            CheckState::Indeterminate => children_checked_count,
+            CheckState::Unchecked => 0,
+        };
+
+        let matched = self_match || any_child_match;
+        if emit_rows {
+            if matched {
+                out[row_idx].check_state = state;
+                // 親ディレクトリが Checked と確定した場合、Cone モードの直下ファイル行の文字色を更新する。
+                if is_cone && is_expanded && state == CheckState::Checked && !parent_checked {
+                    for row in &mut out[row_idx + 1..] {
+                        if row.depth == depth + 1 && !row.is_dir {
+                            row.parent_checked = true;
+                        }
+                    }
+                }
+            } else {
+                out.truncate(row_idx);
+            }
+        }
+
+        (matched, state, count)
+    }
+
+    /// 現在の行数・ビューポート高さからスクロール位置をクランプし、`scroll_to` タスクを返す。
+    fn clamp_scroll_offset(&mut self) -> Task<Message> {
+        let total_height = self.cached_rows.len() as f32 * ROW_HEIGHT;
+        let max_y = (total_height - self.viewport_height.max(100.0)).max(0.0);
+        let clamped = self.scroll_offset_y.clamp(0.0, max_y);
+        if (self.scroll_offset_y - clamped).abs() >= 0.5 {
+            self.scroll_offset_y = clamped;
+            operation::scroll_to(
+                self.scroll_id.clone(),
+                operation::AbsoluteOffset { x: 0.0, y: clamped },
+            )
+        } else {
+            self.scroll_offset_y = clamped;
+            Task::none()
+        }
     }
 
     /// Non-cone モード時、リポジトリルートおよび選択パスの各親ディレクトリ直下にある
@@ -364,176 +615,135 @@ impl SparseCheckoutView {
         }
     }
 
-    /// ノード自身またはその子孫がフィルタ文字列（小文字）に一致するかを判定する。
-    fn node_matches_filter(node: &SparseTreeNode, filter_lower: &str) -> bool {
-        if filter_lower.is_empty() {
-            return true;
-        }
-        if node.full_path.to_lowercase().contains(filter_lower) {
-            return true;
-        }
-        node.children
-            .iter()
-            .any(|c| Self::node_matches_filter(c, filter_lower))
-    }
-
-    /// ツリーノードを再帰的に UI 要素へ変換する。
-    fn render_tree_nodes<'a>(
-        nodes: &'a [SparseTreeNode],
+    /// フラットキャッシュ 1 行分を UI 要素へ変換する。
+    fn render_flat_row<'a>(
+        row_data: &'a FlatTreeRow,
         is_cone: bool,
-        parent_checked: bool,
-        filter_lower: &str,
-        depth: usize,
-        out: &mut Vec<Element<'a, Message>>,
-    ) {
-        let indent_width = 18.0_f32;
+        colors: &RowColors,
+    ) -> Element<'a, Message> {
+        let mut row_items: Vec<Element<'a, Message>> = Vec::with_capacity(5);
+        if row_data.depth > 0 {
+            row_items.push(Space::new().width((row_data.depth as f32) * INDENT_WIDTH).into());
+        }
 
-        for node in nodes {
-            if !Self::node_matches_filter(node, filter_lower) {
-                continue;
-            }
-
-            let state = Self::node_check_state(node, is_cone);
-            let is_expanded = node.expanded || !filter_lower.is_empty();
-            let path_for_expand = node.full_path.clone();
-            let path_for_check = node.full_path.clone();
-
-            let mut row_items: Vec<Element<'a, Message>> = Vec::new();
-            if depth > 0 {
-                row_items.push(Space::new().width((depth as f32) * indent_width).into());
-            }
-
-            if node.is_dir {
-                let arrow = if is_expanded {
-                    icons::CARET_DOWN
-                } else {
-                    icons::CARET_RIGHT
-                };
-                row_items.push(
-                    button(
-                        container(text(arrow.to_string()).font(ICON_FONT).size(11))
-                            .width(Length::Fill)
-                            .center_x(Length::Fill),
-                    )
-                    .width(Length::Fixed(22.0))
-                    .padding([2, 0])
-                        .style(|theme, status| button::Style {
-                            background: if matches!(status, button::Status::Hovered) {
-                                Some(Background::Color(crate::theme::ColorKey::FlatButtonHoverBg.from_iced(theme)))
-                            } else {
-                                None
-                            },
-                            text_color: crate::theme::ColorKey::TextSecondary.from_iced(theme),
-                            border: Border {
-                                radius: 3.0.into(),
-                                ..Default::default()
-                            },
-                            ..Default::default()
-                        })
-                        .on_press(Message::ToggleExpand(path_for_expand))
-                        .into(),
-                );
-
-                let is_indeterminate = state == CheckState::Indeterminate;
-                let checked_bool = state == CheckState::Checked || is_indeterminate;
-                let next_checked = if is_indeterminate {
-                    true
-                } else {
-                    !checked_bool
-                };
-                let mut chk = checkbox(checked_bool)
-                    .size(15)
-                    .on_toggle(move |_| Message::ToggleCheck(path_for_check.clone(), next_checked));
-                if is_indeterminate {
-                    chk = chk.icon(iced::widget::checkbox::Icon {
-                        font: ICON_FONT,
-                        code_point: icons::MINUS,
-                        size: Some(iced::Pixels(12.0)),
-                        line_height: iced::widget::text::LineHeight::Relative(1.0),
-                        shaping: iced::widget::text::Shaping::Basic,
-                    });
-                }
-                row_items.push(chk.into());
-
-                let folder_icon = if is_expanded {
-                    icons::FOLDER_OPEN
-                } else {
-                    icons::FOLDER
-                };
-                let resolved_theme = crate::theme::current_resolved_theme();
-                row_items.push(
-                    text(folder_icon.to_string())
-                        .font(ICON_FONT)
-                        .size(14)
-                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextWarning))
-                        .into(),
-                );
-                let name_color = if state == CheckState::Indeterminate {
-                    crate::theme::color(resolved_theme, crate::theme::ColorKey::GitRenamed)
-                } else {
-                    crate::theme::color(resolved_theme, crate::theme::ColorKey::TextPrimary)
-                };
-                row_items.push(text(format!("{}/", node.name)).size(13).color(name_color).into());
+        if row_data.is_dir {
+            let arrow = if row_data.is_expanded {
+                icon_caret_down()
             } else {
-                let resolved_theme = crate::theme::current_resolved_theme();
-                row_items.push(Space::new().width(22.0).into());
-                if is_cone {
-                    row_items.push(
-                        text(icons::FILE.to_string())
-                            .font(ICON_FONT)
-                            .size(13)
-                            .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted))
-                            .into(),
-                    );
-                    let color = if parent_checked {
-                        crate::theme::color(resolved_theme, crate::theme::ColorKey::TextPrimary)
+                icon_caret_right()
+            };
+            let path_for_expand = row_data.full_path.clone();
+            row_items.push(
+                button(
+                    container(text(arrow).font(ICON_FONT).size(11))
+                        .width(Length::Fill)
+                        .center_x(Length::Fill),
+                )
+                .width(Length::Fixed(22.0))
+                .padding([2, 0])
+                .style(|theme, status| button::Style {
+                    background: if matches!(status, button::Status::Hovered) {
+                        Some(Background::Color(ColorKey::FlatButtonHoverBg.from_iced(theme)))
                     } else {
-                        crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)
-                    };
-                    row_items.push(text(&node.name).size(13).color(color).into());
-                } else {
-                    row_items.push(
-                        checkbox(node.checked)
-                            .size(15)
-                            .on_toggle(move |v| Message::ToggleCheck(path_for_check.clone(), v))
-                            .into(),
-                    );
-                    row_items.push(
-                        text(icons::FILE.to_string())
-                            .font(ICON_FONT)
-                            .size(13)
-                            .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted))
-                            .into(),
-                    );
-                    row_items.push(text(&node.name).size(13).into());
-                }
+                        None
+                    },
+                    text_color: ColorKey::TextSecondary.from_iced(theme),
+                    border: Border {
+                        radius: 3.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .on_press(Message::ToggleExpand(path_for_expand))
+                .into(),
+            );
+
+            let is_indeterminate = row_data.check_state == CheckState::Indeterminate;
+            let checked_bool = row_data.check_state == CheckState::Checked || is_indeterminate;
+            let next_checked = if is_indeterminate {
+                true
+            } else {
+                !checked_bool
+            };
+            let path_for_check = row_data.full_path.clone();
+            let mut chk = checkbox(checked_bool)
+                .size(15)
+                .on_toggle(move |_| Message::ToggleCheck(path_for_check.clone(), next_checked));
+            if is_indeterminate {
+                chk = chk.icon(iced::widget::checkbox::Icon {
+                    font: ICON_FONT,
+                    code_point: icons::MINUS,
+                    size: Some(iced::Pixels(12.0)),
+                    line_height: iced::widget::text::LineHeight::Relative(1.0),
+                    shaping: iced::widget::text::Shaping::Basic,
+                });
             }
+            row_items.push(chk.into());
 
-            let row_elem = container(
-                row(row_items)
-                    .spacing(4)
-                    .align_y(Alignment::Center)
-                    .width(Length::Fill),
-            )
-            .padding([0, 4])
-            .width(Length::Fill)
-            .height(Length::Fixed(ROW_HEIGHT))
-            .center_y(Length::Fixed(ROW_HEIGHT));
-
-            out.push(row_elem.into());
-
-            if node.is_dir && is_expanded {
-                let child_parent_checked = state == CheckState::Checked || parent_checked;
-                Self::render_tree_nodes(
-                    &node.children,
-                    is_cone,
-                    child_parent_checked,
-                    filter_lower,
-                    depth + 1,
-                    out,
+            let folder_icon = if row_data.is_expanded {
+                icon_folder_open()
+            } else {
+                icon_folder()
+            };
+            row_items.push(
+                text(folder_icon)
+                    .font(ICON_FONT)
+                    .size(14)
+                    .color(colors.folder_icon)
+                    .into(),
+            );
+            let name_color = if is_indeterminate {
+                colors.text_renamed
+            } else {
+                colors.text_primary
+            };
+            row_items.push(text(&row_data.display_name).size(13).color(name_color).into());
+        } else {
+            row_items.push(Space::new().width(22.0).into());
+            if is_cone {
+                row_items.push(
+                    text(icon_file())
+                        .font(ICON_FONT)
+                        .size(13)
+                        .color(colors.text_muted)
+                        .into(),
                 );
+                let color = if row_data.parent_checked {
+                    colors.text_primary
+                } else {
+                    colors.text_muted
+                };
+                row_items.push(text(&row_data.display_name).size(13).color(color).into());
+            } else {
+                let path_for_check = row_data.full_path.clone();
+                row_items.push(
+                    checkbox(row_data.check_state == CheckState::Checked)
+                        .size(15)
+                        .on_toggle(move |v| Message::ToggleCheck(path_for_check.clone(), v))
+                        .into(),
+                );
+                row_items.push(
+                    text(icon_file())
+                        .font(ICON_FONT)
+                        .size(13)
+                        .color(colors.text_muted)
+                        .into(),
+                );
+                row_items.push(text(&row_data.display_name).size(13).into());
             }
         }
+
+        container(
+            row(row_items)
+                .spacing(4)
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
+        )
+        .padding([0, 4])
+        .width(Length::Fill)
+        .height(Length::Fixed(ROW_HEIGHT))
+        .center_y(Length::Fixed(ROW_HEIGHT))
+        .into()
     }
 }
 
@@ -549,7 +759,8 @@ impl SparseCheckoutView {
                 self.has_custom_patterns = res.has_custom_patterns;
                 self.nodes = res.nodes;
                 self.error_message = res.error;
-                Task::none()
+                self.rebuild_cached_rows();
+                self.clamp_scroll_offset()
             }
             Message::DispatchFinished(res) => {
                 self.is_dispatching = false;
@@ -562,18 +773,39 @@ impl SparseCheckoutView {
             }
             Message::ModeChanged(is_cone) => {
                 self.is_cone = is_cone;
+                self.rebuild_cached_rows();
                 Task::none()
             }
             Message::FilterChanged(val) => {
                 self.filter_text = val;
-                Task::none()
+                self.rebuild_cached_rows();
+                self.clamp_scroll_offset()
             }
             Message::ToggleExpand(path) => {
-                Self::toggle_expand_node(&mut self.nodes, &path);
+                if Self::toggle_expand_node(&mut self.nodes, &path) {
+                    self.rebuild_cached_rows();
+                    return self.clamp_scroll_offset();
+                }
                 Task::none()
             }
             Message::ToggleCheck(path, checked) => {
-                Self::toggle_check_node(&mut self.nodes, &path, checked);
+                if Self::toggle_check_node(&mut self.nodes, &path, checked) {
+                    self.rebuild_cached_rows();
+                }
+                Task::none()
+            }
+            Message::ListScrolled(vp) => {
+                let new_offset = vp.absolute_offset().y.max(0.0);
+                let new_height = vp.bounds().height;
+                if (self.scroll_offset_y - new_offset).abs() < 1.0
+                    && (self.viewport_height - new_height).abs() < 0.5
+                {
+                    return Task::none();
+                }
+                self.scroll_offset_y = new_offset;
+                if new_height > 0.0 {
+                    self.viewport_height = new_height;
+                }
                 Task::none()
             }
             Message::Apply => {
@@ -590,7 +822,8 @@ impl SparseCheckoutView {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let resolved_theme = crate::theme::current_resolved_theme();
+        let resolved_theme = current_resolved_theme();
+        let row_colors = RowColors::from_theme(resolved_theme);
         let is_busy = self.is_loading || self.is_dispatching;
 
         let (status_text, status_bg) = if !self.enabled {
@@ -717,17 +950,44 @@ impl SparseCheckoutView {
             .center_x(Length::Fill)
             .center_y(Length::Fill)
             .into()
+        } else if self.cached_rows.is_empty() {
+            container(
+                text(tr(self.lang, TextKey::SparseEmptyTree))
+                    .size(13)
+                    .color(row_colors.text_muted),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into()
         } else {
-            let filter_lower = self.filter_text.trim().to_lowercase();
-            let mut items = Vec::new();
-            Self::render_tree_nodes(&self.nodes, self.is_cone, false, &filter_lower, 0, &mut items);
-            scrollable(column(items).spacing(1).width(Length::Fill))
+            let vp_h = self.viewport_height.max(100.0);
+            let (start, end, top_spacer, bottom_spacer) = compute_fixed_virtual_window(
+                self.cached_rows.len(),
+                ROW_HEIGHT,
+                self.scroll_offset_y,
+                vp_h,
+                VIRTUAL_SCROLL_OVERSCAN,
+            );
+
+            let mut items: Vec<Element<'_, Message>> = Vec::with_capacity((end - start) + 2);
+            // スペーサーは高さ 0.0 でも常に配置し、先頭・末尾をまたいだ際の子インデックスズレを防ぐ。
+            items.push(Space::new().height(top_spacer).into());
+            for row_data in &self.cached_rows[start..end] {
+                items.push(Self::render_flat_row(row_data, self.is_cone, &row_colors));
+            }
+            items.push(Space::new().height(bottom_spacer).into());
+
+            scrollable(column(items).spacing(0).width(Length::Fill))
+                .id(self.scroll_id.clone())
+                .on_scroll(Message::ListScrolled)
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into()
         };
 
-        let selected_count = Self::count_checked(&self.nodes, self.is_cone);
+        let selected_count = self.selected_count;
         let mut disable_btn = button(text(tr(self.lang, TextKey::DisableButton)).size(13)).padding([6, 14]);
         if !is_busy && self.enabled {
             disable_btn = disable_btn.on_press(Message::Disable);
@@ -944,9 +1204,11 @@ fn convert_temp_children(
         };
         let checked = parent_checked || active_paths.contains(&full_path);
         let children = convert_temp_children(temp.children, &full_path, active_paths, checked);
+        let full_path_lower = full_path.to_lowercase();
         let node = SparseTreeNode {
             name,
             full_path,
+            full_path_lower,
             is_dir: temp.is_dir,
             checked,
             expanded: false,
@@ -960,4 +1222,131 @@ fn convert_temp_children(
     }
     dirs.extend(files);
     dirs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_view(nodes: Vec<SparseTreeNode>, is_cone: bool) -> SparseCheckoutView {
+        let mut view = SparseCheckoutView {
+            working_dir: PathBuf::from("/tmp/repo"),
+            lang: Lang::En,
+            enabled: true,
+            repo_is_cone: is_cone,
+            is_cone,
+            has_custom_patterns: false,
+            nodes,
+            filter_text: String::new(),
+            cached_rows: Vec::new(),
+            selected_count: 0,
+            scroll_id: Id::new("test_sparse_checkout_scroll"),
+            scroll_offset_y: 0.0,
+            viewport_height: 220.0,
+            is_loading: false,
+            is_dispatching: false,
+            error_message: None,
+        };
+        view.rebuild_cached_rows();
+        view
+    }
+
+    fn sample_entries() -> Vec<(String, bool)> {
+        vec![
+            ("src".into(), true),
+            ("src/App".into(), true),
+            ("src/App/Main.rs".into(), false),
+            ("src/lib".into(), true),
+            ("src/lib/util.rs".into(), false),
+            ("README.md".into(), false),
+        ]
+    }
+
+    #[test]
+    fn test_build_tree_populates_full_path_lower() {
+        let active = HashSet::new();
+        let nodes = build_tree(sample_entries(), &active);
+        let src = nodes.iter().find(|n| n.name == "src").unwrap();
+        assert_eq!(src.full_path_lower, "src");
+        let app = src.children.iter().find(|n| n.name == "App").unwrap();
+        assert_eq!(app.full_path, "src/App");
+        assert_eq!(app.full_path_lower, "src/app");
+        let main_rs = app.children.iter().find(|n| n.name == "Main.rs").unwrap();
+        assert_eq!(main_rs.full_path_lower, "src/app/main.rs");
+    }
+
+    #[test]
+    fn test_rebuild_cached_rows_expand_and_filter() {
+        let active = HashSet::new();
+        let nodes = build_tree(sample_entries(), &active);
+        let mut view = make_view(nodes, true);
+
+        // 初期状態は折りたたまれているのでトップレベルの 2 行のみ
+        let paths: Vec<&str> = view.cached_rows.iter().map(|r| r.full_path.as_str()).collect();
+        assert_eq!(paths, vec!["src", "README.md"]);
+
+        // src を展開すると直下の子が並ぶ
+        let _ = view.update(Message::ToggleExpand("src".into()));
+        let paths: Vec<&str> = view.cached_rows.iter().map(|r| r.full_path.as_str()).collect();
+        assert_eq!(paths, vec!["src", "src/App", "src/lib", "README.md"]);
+
+        // 大文字小文字を区別しないフィルタで自動展開される
+        let _ = view.update(Message::FilterChanged("MAIN".into()));
+        let paths: Vec<&str> = view.cached_rows.iter().map(|r| r.full_path.as_str()).collect();
+        assert_eq!(paths, vec!["src", "src/App", "src/App/Main.rs"]);
+        assert!(view.cached_rows[0].is_expanded);
+        assert_eq!(view.cached_rows[0].display_name, "src/");
+        assert_eq!(view.cached_rows[2].display_name, "Main.rs");
+    }
+
+    #[test]
+    fn test_cached_selected_count_matches_collect_checked_paths() {
+        let mut active = HashSet::new();
+        active.insert("src/App".to_string());
+        let nodes = build_tree(sample_entries(), &active);
+        let mut view = make_view(nodes, true);
+
+        let mut collected = Vec::new();
+        SparseCheckoutView::collect_checked_paths(&view.nodes, true, &mut collected);
+        assert_eq!(view.selected_count, collected.len());
+        assert_eq!(view.selected_count, 1);
+
+        let src_row = view.cached_rows.iter().find(|r| r.full_path == "src").unwrap();
+        assert_eq!(src_row.check_state, CheckState::Indeterminate);
+
+        // フィルタ中も selected_count はツリー全体の件数を保持する
+        let _ = view.update(Message::FilterChanged("readme".into()));
+        assert_eq!(view.selected_count, 1);
+
+        // Non-cone モードでも collect_checked_paths と一致する
+        let _ = view.update(Message::ModeChanged(false));
+        let mut collected_non_cone = Vec::new();
+        SparseCheckoutView::collect_checked_paths(&view.nodes, false, &mut collected_non_cone);
+        assert_eq!(view.selected_count, collected_non_cone.len());
+    }
+
+    #[test]
+    fn test_clamp_scroll_offset_on_filter_shrink() {
+        let entries: Vec<(String, bool)> = (0..50)
+            .map(|i| (format!("dir_{i:02}"), true))
+            .collect();
+        let nodes = build_tree(entries, &HashSet::new());
+        let mut view = make_view(nodes, true);
+        view.viewport_height = 220.0;
+        view.scroll_offset_y = 600.0;
+
+        // 1 件だけ一致するフィルタへ変更すると最大オフセット 0.0 にクランプされる
+        let _ = view.update(Message::FilterChanged("dir_49".into()));
+        assert_eq!(view.cached_rows.len(), 1);
+        assert_eq!(view.scroll_offset_y, 0.0);
+    }
+
+    #[test]
+    fn test_cached_icon_helpers_match_constants() {
+        assert_eq!(icon_caret_down(), icons::CARET_DOWN.to_string());
+        assert_eq!(icon_caret_right(), icons::CARET_RIGHT.to_string());
+        assert_eq!(icon_folder_open(), icons::FOLDER_OPEN.to_string());
+        assert_eq!(icon_folder(), icons::FOLDER.to_string());
+        assert_eq!(icon_file(), icons::FILE.to_string());
+    }
 }
