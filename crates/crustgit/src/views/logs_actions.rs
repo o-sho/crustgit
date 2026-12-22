@@ -670,8 +670,7 @@ impl LogsActionController {
                                 full_hash,
                                 name,
                                 annotation.trim().to_string(),
-                                push_to_remote,
-                                remote_name,
+                                push_to_remote.then_some(remote_name).flatten(),
                                 lang,
                             ),
                             None,
@@ -967,8 +966,7 @@ impl LogsActionController {
         full_hash: String,
         tag_name: String,
         annotation: String,
-        push_to_remote: bool,
-        remote_name: Option<String>,
+        push_remote: Option<String>,
         lang: Lang,
     ) -> Task<LogsActionMessage> {
         self.is_busy = true;
@@ -992,25 +990,21 @@ impl LogsActionController {
                 }
                 match cmd.output() {
                     Ok(o) if o.status.success() => {
-                        if push_to_remote {
-                            if let Some(remote) = remote_name {
-                                if let Err(e) = crate::git_runner::validate_remote_name(&remote) {
-                                    return LogsActionOutcome::RefreshWithError(e.to_string());
+                        if let Some(remote) = push_remote {
+                            if let Err(e) = crate::git_runner::validate_remote_name(&remote) {
+                                return LogsActionOutcome::RefreshWithError(e.to_string());
+                            }
+                            let push_out = new_git_command_with_askpass(&wd, false)
+                                .args(["push", "--", &remote, &format!("refs/tags/{tag_name}")])
+                                .output();
+                            match push_out {
+                                Ok(po) if po.status.success() => {
+                                    LogsActionOutcome::RefreshNeeded
                                 }
-                                let push_out = new_git_command_with_askpass(&wd, false)
-                                    .args(["push", "--", &remote, &format!("refs/tags/{tag_name}")])
-                                    .output();
-                                match push_out {
-                                    Ok(po) if po.status.success() => {
-                                        LogsActionOutcome::RefreshNeeded
-                                    }
-                                    Ok(po) => LogsActionOutcome::RefreshWithError(
-                                        format_git_command_error(&po, "git push"),
-                                    ),
-                                    Err(e) => LogsActionOutcome::RefreshWithError(e.to_string()),
-                                }
-                            } else {
-                                LogsActionOutcome::RefreshNeeded
+                                Ok(po) => LogsActionOutcome::RefreshWithError(
+                                    format_git_command_error(&po, "git push"),
+                                ),
+                                Err(e) => LogsActionOutcome::RefreshWithError(e.to_string()),
                             }
                         } else {
                             LogsActionOutcome::RefreshNeeded

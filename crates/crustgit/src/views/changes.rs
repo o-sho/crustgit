@@ -1882,7 +1882,7 @@ impl ChangesApp {
                     out.push(CachedRow::File {
                         section,
                         index,
-                        is_even: count % 2 == 0,
+                        is_even: count.is_multiple_of(2),
                     });
                     count += 1;
                 }
@@ -1916,7 +1916,7 @@ impl ChangesApp {
                         out.push(CachedRow::File {
                             section,
                             index,
-                            is_even: count % 2 == 0,
+                            is_even: count.is_multiple_of(2),
                         });
                     }
                     count += 1;

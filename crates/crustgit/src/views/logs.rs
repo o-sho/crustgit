@@ -3,6 +3,7 @@
 //! `docs/ui.md` 3節準拠の 3 ペイン構成（コミット一覧 / 詳細プレビュー / 変更ファイル一覧）と
 //! 上部固定ヘッダー・検索・日付フィルタ・各種履歴改変アクションを提供します。
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -11,7 +12,7 @@ use iced::keyboard::{self, Modifiers};
 use iced::mouse;
 use iced::widget::{
     button, checkbox, column, container, mouse_area, pick_list, row, rule, scrollable, space,
-    stack, text, text_input, tooltip, Column, Row, Space,
+    stack, text, text_input, Column, Row, Space,
 };
 use iced::{Alignment, Background, Border, Element, Length, Pixels, Point, Subscription, Task};
 
@@ -32,7 +33,10 @@ use crate::views::table_utils::{
     app_default_font, col_resize_handle, ellipsized_text, fit_text_with_ellipsis,
     measure_text_width, FilesColTarget, FilesTableColumns,
 };
-use crate::views::{badge_container, icon_menu_button};
+use crate::views::{
+    badge_container, compute_fixed_virtual_window, icon_menu_button, info_tooltip,
+    load_last_cursor, store_last_cursor,
+};
 
 /// 1回のログ取得で読み込むデフォルトのコミット件数。
 const DEFAULT_LIMIT: usize = 1000;
@@ -419,8 +423,8 @@ fn compute_target_dropdown_width(
 pub struct LogsViewApp {
     /// Git リポジトリのルート作業ディレクトリ。
     working_dir: PathBuf,
-    /// 起動時に指定された対象パス（ヘッダー表示およびパスフィルタの基準）。
-    anchor_path: PathBuf,
+    /// ヘッダー表示用にキャッシュした対象パス文字列。
+    anchor_path_display: String,
     /// `working_dir` からの相対パス（リポジトリルートの場合は空文字）。
     rel_anchor: String,
     /// UI 表示言語。
@@ -487,8 +491,6 @@ pub struct LogsViewApp {
     notice_dialog: Option<String>,
     /// 現在のキーボード修飾キー状態。
     modifiers: Modifiers,
-    /// 現在のマウスカーソル座標。
-    cursor_pos: Point,
     /// ドラッグ中のスプリッター種別。
     dragging: Option<DragTarget>,
     /// 上段（コミット一覧）ペインの高さ（px）。
@@ -541,9 +543,10 @@ impl LogsViewApp {
             .replace('\\', "/");
         let target_ref = initial_target.unwrap_or_else(|| "HEAD".to_string());
 
+        let anchor_path_display = anchor_path.to_string_lossy().into_owned();
         let mut app = Self {
             working_dir,
-            anchor_path,
+            anchor_path_display,
             rel_anchor,
             lang,
             settings,
@@ -577,7 +580,6 @@ impl LogsViewApp {
             date_dialog: None,
             notice_dialog: None,
             modifiers: Modifiers::default(),
-            cursor_pos: Point::ORIGIN,
             dragging: None,
             top_pane_height: 190.0,
             mid_pane_height: 145.0,
@@ -634,22 +636,14 @@ impl LogsViewApp {
             }
             _ => None,
         });
-        // マウス・ウィンドウイベント購読: カーソル位置追跡, 左ボタン解放(ドラッグ終了), 修飾キー変化, リサイズ
-        let ms = iced::event::listen_with(|event, _status, _id| match event {
-            iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                Some(Message::CursorMoved(position))
-            }
-            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                Some(Message::MouseReleased)
-            }
-            iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
-                Some(Message::ModifiersChanged(m))
-            }
-            iced::Event::Window(iced::window::Event::Resized(size)) => {
-                Some(Message::WindowResized(size))
-            }
-            _ => None,
-        });
+        // マウス・ウィンドウイベント購読: 通常時は CursorMoved を座標保存のみに留めて再構築を抑止し、
+        // スプリッター / カラム境界のドラッグ中のみ CursorMoved・ButtonReleased(Left) を流す。
+        let is_dragging = self.dragging.is_some() || self.files_table_cols.dragging.is_some();
+        let ms = if is_dragging {
+            iced::event::listen_with(listen_events_dragging)
+        } else {
+            iced::event::listen_with(listen_events_idle)
+        };
         Subscription::batch([kb, ms])
     }
 
@@ -1367,7 +1361,7 @@ impl LogsViewApp {
             Message::CommitRightClicked(idx) => {
                 self.commit_selection.handle_right_click(idx);
                 self.context_menu = Some(ContextMenuState::Commit {
-                    pos: self.cursor_pos,
+                    pos: load_last_cursor().unwrap_or(Point::ORIGIN),
                 });
                 return Task::batch([
                     self.trigger_fetch_selected_files(),
@@ -1731,7 +1725,7 @@ impl LogsViewApp {
                 }
                 self.file_selection.handle_right_click(idx);
                 self.context_menu = Some(ContextMenuState::File {
-                    pos: self.cursor_pos,
+                    pos: load_last_cursor().unwrap_or(Point::ORIGIN),
                 });
             }
             Message::FileFilterChanged(s) => {
@@ -1964,14 +1958,9 @@ impl LogsViewApp {
                 self.modifiers = m;
             }
             Message::CursorMoved(p) => {
-                if self.dragging.is_none()
-                    && self.files_table_cols.dragging.is_none()
-                    && (self.cursor_pos.x - p.x).abs() < 0.5
-                    && (self.cursor_pos.y - p.y).abs() < 0.5
-                {
+                if self.dragging.is_none() && self.files_table_cols.dragging.is_none() {
                     return Task::none();
                 }
-                self.cursor_pos = p;
                 // スプリッタードラッグ中であれば、カーソル座標から各ペイン高さを計算してクランプ
                 if let Some(drag) = self.dragging {
                     match drag {
@@ -1990,6 +1979,9 @@ impl LogsViewApp {
                 self.dragging = Some(target);
             }
             Message::MouseReleased => {
+                if self.dragging.is_none() && self.files_table_cols.dragging.is_none() {
+                    return Task::none();
+                }
                 self.dragging = None;
                 self.files_table_cols.on_mouse_released();
             }
@@ -2000,18 +1992,44 @@ impl LogsViewApp {
                 self.rebuild_target_options_cache();
             }
             Message::CommitsScrolled(vp) => {
-                self.commits_scroll_offset_y = vp.absolute_offset().y;
-                self.commits_viewport_height = vp.bounds().height;
+                let new_offset = vp.absolute_offset().y;
+                let new_height = vp.bounds().height;
+                let effective_height = if new_height > 0.0 {
+                    new_height
+                } else {
+                    self.commits_viewport_height
+                };
+                if (self.commits_scroll_offset_y - new_offset).abs() < 0.5
+                    && (self.commits_viewport_height - effective_height).abs() < 0.5
+                {
+                    return Task::none();
+                }
+                self.commits_scroll_offset_y = new_offset;
+                self.commits_viewport_height = effective_height;
             }
             Message::FilesScrolled(vp) => {
-                self.files_scroll_offset_y = vp.absolute_offset().y;
-                self.files_viewport_height = vp.bounds().height;
-                if let Some(task) = self.files_table_cols.on_body_scrolled(&vp) {
+                let new_offset = vp.absolute_offset().y;
+                let new_height = vp.bounds().height;
+                let effective_height = if new_height > 0.0 {
+                    new_height
+                } else {
+                    self.files_viewport_height
+                };
+                let sync_task = self.files_table_cols.on_body_scrolled(&vp);
+                if (self.files_scroll_offset_y - new_offset).abs() < 0.5
+                    && (self.files_viewport_height - effective_height).abs() < 0.5
+                    && sync_task.is_none()
+                {
+                    return Task::none();
+                }
+                self.files_scroll_offset_y = new_offset;
+                self.files_viewport_height = effective_height;
+                if let Some(task) = sync_task {
                     return task;
                 }
             }
             Message::FilesColHandlePressed(target) => {
-                let cursor_x = self.cursor_pos.x;
+                let cursor_x = load_last_cursor().unwrap_or(Point::ORIGIN).x;
                 let window_width = self.window_width;
                 let max_w = self.measure_files_col_max_width(target);
                 self.files_table_cols.on_handle_pressed(
@@ -2145,18 +2163,18 @@ impl LogsViewApp {
 
     /// 上部固定ヘッダー（タイトル・パス・現在ブランチ・Target 選択・検索・日付フィルタ）を構築します。
     fn view_header(&self) -> Element<'_, Message> {
-        let path_str = self.anchor_path.to_string_lossy().to_string();
+        let resolved_theme = crate::theme::current_resolved_theme();
 
         let title_row = row![
             text(icons::LOG.to_string())
                 .font(ICON_FONT)
                 .size(16)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderIcon)),
+                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderIcon)),
             text("Logs").size(16),
-            text("|").size(14).color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderSeparator)),
-            text(path_str)
+            text("|").size(14).color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderSeparator)),
+            text(self.anchor_path_display.as_str())
                 .size(14)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderPath)),
+                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderPath)),
             space::horizontal(),
             button(text(icons::REFRESH.to_string()).font(ICON_FONT).size(14))
                 .padding([3, 8])
@@ -2169,8 +2187,8 @@ impl LogsViewApp {
         branch_row = branch_row.push(text("Branch:").size(13));
         if self.header.is_detached {
             branch_row = branch_row.push(badge_container(
-                text("Detached HEAD").size(12).color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextOnBadge)),
-                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+                text("Detached HEAD").size(12).color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
+                crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg),
             ));
         } else {
             let br_name = if self.header.current_branch.is_empty() {
@@ -2181,23 +2199,17 @@ impl LogsViewApp {
             branch_row = branch_row.push(
                 text(br_name)
                     .size(13)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BranchCurrent)),
+                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::BranchCurrent)),
             );
             if let Some(upstream) = &self.header.upstream_branch {
                 let icon = text(icons::GLOBE.to_string())
                     .font(ICON_FONT)
                     .size(13)
                     .color(crate::theme::color(
-                        crate::theme::current_resolved_theme(),
+                        resolved_theme,
                         crate::theme::ColorKey::GitRenamed,
                     ));
-                branch_row = branch_row.push(tooltip(
-                    icon,
-                    container(text(format!("Upstream: {upstream}")).size(12))
-                        .padding([4, 8])
-                        .style(crate::views::tooltip_container_style),
-                    tooltip::Position::Bottom,
-                ));
+                branch_row = branch_row.push(info_tooltip(icon, format!("Upstream: {upstream}")));
                 if let Some(badge) =
                     crate::views::ahead_behind_badge(self.header.ahead, self.header.behind)
                 {
@@ -2210,8 +2222,8 @@ impl LogsViewApp {
             branch_row = branch_row.push(badge_container(
                 text(format!("! {:?}", special))
                     .size(12)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextOnBadge)),
-                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeErrorBg),
+                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
+                crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeErrorBg),
             ));
         }
 
@@ -2245,14 +2257,7 @@ impl LogsViewApp {
             .into()
         };
         let target_control = if is_target_truncated {
-            tooltip(
-                target_control,
-                container(text(&self.target_ref).size(12))
-                    .padding([4, 8])
-                    .style(crate::views::tooltip_container_style),
-                tooltip::Position::Top,
-            )
-            .into()
+            info_tooltip(target_control, self.target_ref.as_str())
         } else {
             target_control
         };
@@ -2458,9 +2463,14 @@ impl LogsViewApp {
     /// 左クリックで選択、右クリックでコンテキストメニューを表示します。
     /// 仮想スクロールにより可視範囲（前後オーバースキャン付き）の行のみを生成し、上下を `Space` で埋めます。
     fn view_commits_list(&self) -> Element<'_, Message> {
+        let resolved_theme = crate::theme::current_resolved_theme();
+        let pin_color = crate::theme::color(resolved_theme, crate::theme::ColorKey::LogPinIcon);
+        let remote_color =
+            crate::theme::color(resolved_theme, crate::theme::ColorKey::LogRemoteIcon);
+        let tag_color = crate::theme::color(resolved_theme, crate::theme::ColorKey::LogTagIcon);
         let total = self.commits.len();
         let vp_h = self.commits_viewport_height.max(self.top_pane_height).max(100.0);
-        let (start, end, top_spacer, bottom_spacer) = compute_virtual_window(
+        let (start, end, top_spacer, bottom_spacer) = compute_fixed_virtual_window(
             total,
             COMMIT_ROW_HEIGHT,
             self.commits_scroll_offset_y,
@@ -2468,10 +2478,9 @@ impl LogsViewApp {
             VIRTUAL_OVERSCAN_ROWS,
         );
 
-        let mut list = Column::new().width(Length::Fill);
-        if top_spacer > 0.0 {
-            list = list.push(Space::new().height(Length::Fixed(top_spacer)));
-        }
+        let mut list = Column::new()
+            .width(Length::Fill)
+            .push(Space::new().height(Length::Fixed(top_spacer)));
 
         for idx in start..end {
             let c = &self.commits[idx];
@@ -2505,10 +2514,7 @@ impl LogsViewApp {
                     text(icons::PIN.to_string())
                         .font(ICON_FONT)
                         .size(12)
-                        .color(crate::theme::color(
-                            crate::theme::current_resolved_theme(),
-                            crate::theme::ColorKey::LogPinIcon,
-                        )),
+                        .color(pin_color),
                 );
             }
             if has_remote {
@@ -2516,10 +2522,7 @@ impl LogsViewApp {
                     text(icons::GLOBE.to_string())
                         .font(ICON_FONT)
                         .size(12)
-                        .color(crate::theme::color(
-                            crate::theme::current_resolved_theme(),
-                            crate::theme::ColorKey::LogRemoteIcon,
-                        )),
+                        .color(remote_color),
                 );
             }
             if has_tag {
@@ -2527,10 +2530,7 @@ impl LogsViewApp {
                     text(icons::TAG.to_string())
                         .font(ICON_FONT)
                         .size(12)
-                        .color(crate::theme::color(
-                            crate::theme::current_resolved_theme(),
-                            crate::theme::ColorKey::LogTagIcon,
-                        )),
+                        .color(tag_color),
                 );
             }
 
@@ -2597,9 +2597,7 @@ impl LogsViewApp {
             );
         }
 
-        if bottom_spacer > 0.0 {
-            list = list.push(Space::new().height(Length::Fixed(bottom_spacer)));
-        }
+        list = list.push(Space::new().height(Length::Fixed(bottom_spacer)));
 
         scrollable(list)
             .id(self.commits_scroll_id.clone())
@@ -2620,6 +2618,7 @@ impl LogsViewApp {
                 .padding(8)
                 .into()
         } else {
+            let resolved_theme = crate::theme::current_resolved_theme();
             let c = selected[0];
             let mut col = Column::new().spacing(4).padding(8).width(Length::Fill);
             col = col.push(
@@ -2650,7 +2649,7 @@ impl LogsViewApp {
                 col = col.push(
                     text(format!("Tags: {}", tags.join(", ")))
                         .size(13)
-                        .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitAdded)),
+                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::GitAdded)),
                 );
             }
 
@@ -2666,7 +2665,7 @@ impl LogsViewApp {
                 col = col.push(
                     text(format!("Remotes: {}", remotes.join(", ")))
                         .size(13)
-                        .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitRenamed)),
+                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::GitRenamed)),
                 );
             }
 
@@ -2679,16 +2678,14 @@ impl LogsViewApp {
             col = col.push(text(full_msg).size(13));
 
             if c.is_merge() && !self.merged_sub_commits.is_empty() {
+                let secondary =
+                    crate::theme::color(resolved_theme, crate::theme::ColorKey::TextSecondary);
                 col = col.push(
                     text(format!("Merged Commits ({}):", self.merged_sub_commits.len()))
                         .size(13)
-                        .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextPrimary)),
+                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextPrimary)),
                 );
                 for sub in &self.merged_sub_commits {
-                    let secondary = crate::theme::color(
-                        crate::theme::current_resolved_theme(),
-                        crate::theme::ColorKey::TextSecondary,
-                    );
                     col = col.push(
                         row![
                             text("  ").size(12),
@@ -2738,9 +2735,9 @@ impl LogsViewApp {
             if let Some(f) = self.commit_files.get(orig_idx) {
                 let (display_file, dir_name, changes_str) = format_file_row_fields(f);
                 let s = match target {
-                    FilesColTarget::File => display_file.as_str(),
-                    FilesColTarget::Directory => dir_name.as_str(),
-                    FilesColTarget::Changes => changes_str.as_str(),
+                    FilesColTarget::File => display_file.as_ref(),
+                    FilesColTarget::Directory => dir_name.as_ref(),
+                    FilesColTarget::Changes => changes_str.as_ref(),
                 };
                 let w = measure_text_width(s, font, size);
                 if w > max_w {
@@ -2784,8 +2781,8 @@ impl LogsViewApp {
         } else {
             ("- ~ -".to_string(), crate::theme::ColorKey::TextMuted)
         };
-        let range_color =
-            crate::theme::color(crate::theme::current_resolved_theme(), range_color_key);
+        let resolved_theme = crate::theme::current_resolved_theme();
+        let range_color = crate::theme::color(resolved_theme, range_color_key);
         filter_row = filter_row.push(
             container(
                 text(range_text)
@@ -2814,12 +2811,9 @@ impl LogsViewApp {
             if !self.is_loading_files {
                 cb = cb.on_toggle(Message::MultiIncludeParentToggled);
             }
-            filter_row = filter_row.push(tooltip(
+            filter_row = filter_row.push(info_tooltip(
                 cb,
-                container(text(tr(self.lang, TextKey::IncludeDiffFromPrevCommitTooltip)).size(12))
-                    .padding([4, 8])
-                    .style(crate::views::tooltip_container_style),
-                tooltip::Position::Top,
+                tr(self.lang, TextKey::IncludeDiffFromPrevCommitTooltip),
             ));
         }
 
@@ -2920,7 +2914,7 @@ impl LogsViewApp {
                 - 10.0)
                 .max(100.0);
             let vp_h = self.files_viewport_height.max(est_files_pane_h);
-            let (start, end, top_spacer, bottom_spacer) = compute_virtual_window(
+            let (start, end, top_spacer, bottom_spacer) = compute_fixed_virtual_window(
                 total,
                 FILE_ROW_HEIGHT,
                 self.files_scroll_offset_y,
@@ -2928,15 +2922,12 @@ impl LogsViewApp {
                 VIRTUAL_OVERSCAN_ROWS,
             );
 
-            let mut list = Column::new().width(row_width);
-            if top_spacer > 0.0 {
-                list = list.push(Space::new().height(Length::Fixed(top_spacer)));
-            }
+            let mut list = Column::new()
+                .width(row_width)
+                .push(Space::new().height(Length::Fixed(top_spacer)));
 
-            let secondary_color = crate::theme::color(
-                crate::theme::current_resolved_theme(),
-                crate::theme::ColorKey::TextSecondary,
-            );
+            let secondary_color =
+                crate::theme::color(resolved_theme, crate::theme::ColorKey::TextSecondary);
 
             for &orig_idx in &self.cached_filtered_files[start..end] {
                 let f = &self.commit_files[orig_idx];
@@ -2985,9 +2976,7 @@ impl LogsViewApp {
                 );
             }
 
-            if bottom_spacer > 0.0 {
-                list = list.push(Space::new().height(Length::Fixed(bottom_spacer)));
-            }
+            list = list.push(Space::new().height(Length::Fixed(bottom_spacer)));
 
             scrollable(list)
                 .id(self.files_scroll_id.clone())
@@ -3419,11 +3408,15 @@ impl LogsViewApp {
         .spacing(4)
         .align_y(Alignment::Center);
 
+        let muted_color = crate::theme::color(
+            crate::theme::current_resolved_theme(),
+            crate::theme::ColorKey::TextMuted,
+        );
         let weekdays = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
         let mut weekday_row = row![].spacing(2);
         for w in weekdays {
             weekday_row = weekday_row.push(
-                container(text(w).size(11).color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)))
+                container(text(w).size(11).color(muted_color))
                     .width(Length::Fixed(32.0))
                     .center_x(Length::Fixed(32.0)),
             );
@@ -3879,25 +3872,52 @@ fn open_in_explorer(path: &std::path::Path, select_file: bool) -> std::io::Resul
     Ok(())
 }
 
-/// 仮想スクロールの描画範囲 `[start..end)` と上下スペーサー高さ `(top_spacer, bottom_spacer)` を算出します。
-fn compute_virtual_window(
-    total_items: usize,
-    row_height: f32,
-    scroll_offset_y: f32,
-    viewport_height: f32,
-    overscan: usize,
-) -> (usize, usize, f32, f32) {
-    if total_items == 0 || row_height <= 0.0 {
-        return (0, 0, 0.0, 0.0);
+/// 非ドラッグ時のグローバルイベントフィルタ。
+///
+/// `CursorMoved` は `store_last_cursor` への保存のみに留め、`ButtonReleased(Left)` も破棄して
+/// 不要な `update()` / `view()` 再構築を抑止します。
+fn listen_events_idle(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _id: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+            store_last_cursor(position);
+            None
+        }
+        iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+            Some(Message::ModifiersChanged(m))
+        }
+        iced::Event::Window(iced::window::Event::Resized(size)) => {
+            Some(Message::WindowResized(size))
+        }
+        _ => None,
     }
-    let vp_h = viewport_height.max(row_height);
-    let first_visible = (scroll_offset_y.max(0.0) / row_height).floor() as usize;
-    let visible_count = (vp_h / row_height).ceil() as usize + 1;
-    let start = first_visible.saturating_sub(overscan).min(total_items);
-    let end = (first_visible + visible_count + overscan).min(total_items);
-    let top_spacer = start as f32 * row_height;
-    let bottom_spacer = (total_items - end) as f32 * row_height;
-    (start, end, top_spacer, bottom_spacer)
+}
+
+/// スプリッター / カラム境界ドラッグ中のグローバルイベントフィルタ。
+fn listen_events_dragging(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _id: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+            store_last_cursor(position);
+            Some(Message::CursorMoved(position))
+        }
+        iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            Some(Message::MouseReleased)
+        }
+        iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+            Some(Message::ModifiersChanged(m))
+        }
+        iced::Event::Window(iced::window::Event::Resized(size)) => {
+            Some(Message::WindowResized(size))
+        }
+        _ => None,
+    }
 }
 
 /// 指定インデックスの行がビューポート中央付近に表示される縦スクロール位置を算出します。
@@ -3933,22 +3953,27 @@ fn compare_ci(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 /// 変更ファイル一覧の1行分の表示文字列（表示ファイル名, ディレクトリ名, 変更数）を生成します。
-fn format_file_row_fields(f: &LogFileChange) -> (String, String, String) {
+///
+/// 不要な `String` 確保を避けるため、借用または静的文字列で済む項目は `Cow::Borrowed` を返します。
+fn format_file_row_fields(f: &LogFileChange) -> (Cow<'_, str>, Cow<'_, str>, Cow<'_, str>) {
     let (file_name, dir_name) = match f.path.rsplit_once('/') {
-        Some((d, n)) => (n.to_string(), format!("{d}/")),
-        None => (f.path.clone(), String::new()),
+        Some((d, _)) => {
+            let split_at = d.len() + 1;
+            (&f.path[split_at..], Cow::Borrowed(&f.path[..split_at]))
+        }
+        None => (f.path.as_str(), Cow::Borrowed("")),
     };
     let display_file = if let Some(old) = &f.old_path {
-        format!("{file_name} [<- {old}]")
+        Cow::Owned(format!("{file_name} [<- {old}]"))
     } else {
-        file_name
+        Cow::Borrowed(file_name)
     };
     let changes_str = if f.is_submodule {
-        "Submodule".to_string()
+        Cow::Borrowed("Submodule")
     } else if f.is_binary {
-        "Binary".to_string()
+        Cow::Borrowed("Binary")
     } else {
-        format!("+{} / -{}", f.added.unwrap_or(0), f.deleted.unwrap_or(0))
+        Cow::Owned(format!("+{} / -{}", f.added.unwrap_or(0), f.deleted.unwrap_or(0)))
     };
     (display_file, dir_name, changes_str)
 }
@@ -4361,24 +4386,24 @@ mod tests {
     fn test_compute_virtual_window_boundaries() {
         // 空リスト
         assert_eq!(
-            compute_virtual_window(0, 22.0, 0.0, 220.0, 3),
+            compute_fixed_virtual_window(0, 22.0, 0.0, 220.0, 3),
             (0, 0, 0.0, 0.0)
         );
 
         // 先頭付近（1000件, viewport=220px -> 10行+1, overscan=3 -> 0..14）
-        let (s, e, top, bot) = compute_virtual_window(1000, 22.0, 0.0, 220.0, 3);
+        let (s, e, top, bot) = compute_fixed_virtual_window(1000, 22.0, 0.0, 220.0, 3);
         assert_eq!((s, e), (0, 14));
         assert_eq!(top, 0.0);
         assert_eq!(bot, (1000 - 14) as f32 * 22.0);
 
         // 中間付近（offset=220.0 -> first_visible=10, start=7, end=10+11+3=24）
-        let (s, e, top, bot) = compute_virtual_window(1000, 22.0, 220.0, 220.0, 3);
+        let (s, e, top, bot) = compute_fixed_virtual_window(1000, 22.0, 220.0, 220.0, 3);
         assert_eq!((s, e), (7, 24));
         assert_eq!(top, 7.0 * 22.0);
         assert_eq!(bot, (1000 - 24) as f32 * 22.0);
 
         // 末尾付近（範囲外オフセットでもクランプされる）
-        let (s, e, top, bot) = compute_virtual_window(100, 22.0, 5000.0, 220.0, 3);
+        let (s, e, top, bot) = compute_fixed_virtual_window(100, 22.0, 5000.0, 220.0, 3);
         assert_eq!(e, 100);
         assert!(s <= e);
         assert_eq!(top, s as f32 * 22.0);
