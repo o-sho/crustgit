@@ -295,6 +295,7 @@ pub enum TextKey {
     RestoreOverwriteWarning,
     TagNamePlaceholder,
     TagAnnotationPlaceholder,
+    CreateTagPushNoRemote,
     CommitTitlePlaceholder,
     CommitMessagePlaceholder,
     BranchNamePlaceholder,
@@ -1089,6 +1090,8 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::TagNamePlaceholder) => "Tag name (ASCII)...",
         (Lang::Ja, TextKey::TagAnnotationPlaceholder) => "注釈メッセージ (任意)...",
         (Lang::En, TextKey::TagAnnotationPlaceholder) => "Annotation message (optional)...",
+        (Lang::Ja, TextKey::CreateTagPushNoRemote) => "作成後にリモートへ Push する (リモート未登録)",
+        (Lang::En, TextKey::CreateTagPushNoRemote) => "Create & Push to remote (no remote)",
         (Lang::Ja, TextKey::CommitTitlePlaceholder) => "コミットタイトル...",
         (Lang::En, TextKey::CommitTitlePlaceholder) => "Commit title...",
         (Lang::Ja, TextKey::CommitMessagePlaceholder) => "コミットメッセージ...",
@@ -1325,5 +1328,47 @@ pub fn tr_ref_conflict(lang: Lang, conflict: &crate::git_runner::RefConflictKind
         (Lang::En, RefConflictKind::ExistingTag(name)) => format!(
             "Name conflicts with existing tag '{name}' (including case-insensitive or hierarchical conflict)."
         ),
+    }
+}
+
+pub fn tr_revert_commits_desc(lang: Lang, branch: &str) -> String {
+    match lang {
+        Lang::Ja => format!("'{branch}' 上に次のコミットの Revert コミットを作成します: "),
+        Lang::En => format!("Create new revert commit(s) on '{branch}' for: "),
+    }
+}
+
+pub fn tr_reset_branch_title(lang: Lang, branch: &str) -> String {
+    match lang {
+        Lang::Ja => format!("'{branch}' のリセット先: "),
+        Lang::En => format!("Reset '{branch}' to "),
+    }
+}
+
+pub fn tr_cherry_pick_desc(lang: Lang, count: usize, branch: &str) -> String {
+    match lang {
+        Lang::Ja => format!("{count} 件のコミットを '{branch}' へチェリーピックしますか？"),
+        Lang::En => format!("Apply {count} commit(s) onto '{branch}'?"),
+    }
+}
+
+pub fn tr_delete_local_tag_confirm(lang: Lang, tag_name: &str) -> String {
+    match lang {
+        Lang::Ja => format!("ローカルタグ '{tag_name}' を削除しますか？"),
+        Lang::En => format!("Delete local tag '{tag_name}'?"),
+    }
+}
+
+pub fn tr_restore_files_desc(lang: Lang, count: usize) -> (&'static str, String) {
+    match lang {
+        Lang::Ja => ("コミット ", format!(" から {count} 件のファイルを作業ツリーへ復元しますか？")),
+        Lang::En => ("Restore from commit ", format!(" ({count} file(s)) into working tree?")),
+    }
+}
+
+pub fn tr_restore_more_files(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::Ja => format!("  ... 他 {count} 件"),
+        Lang::En => format!("  ... and {count} more"),
     }
 }

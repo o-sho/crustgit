@@ -12,15 +12,53 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Task};
 
+use crate::fonts::ICON_FONT;
 use crate::git_runner::{
     check_ref_name_conflict, format_git_command_error, new_git_command,
     new_git_command_with_askpass, resolve_default_remote, resolve_git_dir, RefTargetKind,
 };
-use crate::i18n::{tr, tr_ref_conflict, Lang, TextKey};
-use crate::views::filter_ascii_ref;
+use crate::i18n::{
+    tr, tr_cherry_pick_desc, tr_delete_local_tag_confirm, tr_ref_conflict, tr_reset_branch_title,
+    tr_restore_files_desc, tr_restore_more_files, tr_revert_commits_desc, Lang, TextKey,
+};
+use crate::theme::{color, current_resolved_theme, ColorKey};
+use crate::views::{badge_container, filter_ascii_ref, info_tooltip};
 use crate::views::logs_data::CommitEntry;
 
+const ICON_WARNING: &str = "\u{ea6c}";
+const ICON_INFO: &str = "\u{ea74}";
+
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// 警告／エラー文言用の角丸バッジコンテナを構築します（`docs/ui.md` 0.4節準拠）。
+fn modal_alert_badge<'a>(msg: &'a str, bg_key: ColorKey) -> Element<'a, LogsActionMessage> {
+    let resolved = current_resolved_theme();
+    badge_container(
+        row![
+            text(ICON_WARNING).font(ICON_FONT).size(12),
+            text(msg).size(12),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+        color(resolved, bg_key),
+    )
+    .into()
+}
+
+/// 派生元コミット情報のツールチップ文字列を 1 回だけ整形して返します。
+fn format_base_commit_tooltip(entry: &CommitEntry) -> String {
+    let subject: String = if entry.subject.chars().count() > 80 {
+        let mut s: String = entry.subject.chars().take(77).collect();
+        s.push_str("...");
+        s
+    } else {
+        entry.subject.clone()
+    };
+    format!(
+        "Author: {}\nHash: {}\nDate: {}\n{}",
+        entry.author_name, entry.full_hash, entry.date, subject
+    )
+}
 
 /// `git reset` のモード。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,12 +81,12 @@ impl ResetMode {
         }
     }
 
-    /// UI 上のボタン等に表示する短いラベル文字列を返します。
-    fn label(self) -> &'static str {
+    /// UI 上の確定ボタンに表示する静的ラベル文字列を返します（描画時のヒープ確保を回避）。
+    fn button_label(self) -> &'static str {
         match self {
-            ResetMode::Soft => "Soft",
-            ResetMode::Mixed => "Mixed",
-            ResetMode::Hard => "Hard",
+            ResetMode::Soft => "Reset (Soft)",
+            ResetMode::Mixed => "Reset (Mixed)",
+            ResetMode::Hard => "Reset (Hard)",
         }
     }
 }
@@ -122,8 +160,8 @@ enum LogsActionModal {
         has_merge: bool,
         /// 確認ダイアログ表示用の短縮ハッシュ一覧（カンマ区切り）。
         short_list: String,
-        /// 現在のブランチ名。
-        current_branch: String,
+        /// 事前整形済みの確認文プレフィックス。
+        description: String,
     },
     /// ブランチ先端移動（Reset）確認・モード選択モーダル。
     Reset {
@@ -131,8 +169,8 @@ enum LogsActionModal {
         full_hash: String,
         /// 移動先コミットの短縮ハッシュ。
         short_hash: String,
-        /// 現在のブランチ名。
-        current_branch: String,
+        /// 事前整形済みのタイトルプレフィックス。
+        title_prefix: String,
         /// 選択中のリセットモード（Soft / Mixed / Hard）。
         mode: ResetMode,
         /// 対象コミットがリモートへ Push 済みか（警告表示用）。
@@ -142,20 +180,24 @@ enum LogsActionModal {
     CreateTag {
         /// タグを付与する対象コミットのフルハッシュ。
         full_hash: String,
-        /// 表示用の短縮ハッシュ。
-        short_hash: String,
+        /// 事前整形済みのモーダルタイトル。
+        title: String,
         /// 入力中のタグ名。
         tag_name: String,
         /// 入力中の注釈メッセージ（空の場合は軽量タグ）。
         annotation: String,
         /// 作成後にリモートへ Push するか。
         push_to_remote: bool,
-        /// デフォルトのリモート名（存在する場合のみチェックボックスを表示）。
+        /// デフォルトのリモート名（`None` の場合はチェックボックスを非活性表示）。
         remote_name: Option<String>,
+        /// 事前整形済みの Push チェックボックスラベル。
+        push_label: String,
     },
     /// 単一タグ削除確認モーダル。
     DeleteTagSingle {
         tag_name: String,
+        /// 事前整形済みの確認メッセージ。
+        confirm_message: String,
     },
     /// 複数タグから削除対象を選択するモーダル。
     DeleteTagSelect {
@@ -166,21 +208,21 @@ enum LogsActionModal {
     EditMessage {
         /// 対象コミットのフルハッシュ。
         full_hash: String,
-        /// 表示用の短縮ハッシュ。
-        short_hash: String,
+        /// 事前整形済みのモーダルタイトル。
+        title: String,
         /// 複数行テキストエディタの状態。
         message: text_editor::Content,
         /// リモートへ Push 済みか（Force Push 警告表示用）。
         is_pushed: bool,
-        /// ローカルの `user.name` / `user.email` と異なる作成者名（警告表示用）。
-        other_author: Option<String>,
+        /// ローカルの `user.name` / `user.email` と異なる作成者警告文（事前整形済み）。
+        other_author_warning: Option<String>,
     },
     /// コミット取り込み（Cherry-pick）確認モーダル。
     CherryPick {
         /// 古い順（昇順・時系列順）に並べた対象コミットのフルハッシュ一覧。
         commits_oldest_first: Vec<String>,
-        /// 現在のブランチ名。
-        current_branch: String,
+        /// 事前整形済みの確認文。
+        description: String,
     },
     /// 指定コミット時点のファイル復元（Restore）確認モーダル。
     RestoreFiles {
@@ -188,6 +230,12 @@ enum LogsActionModal {
         newest_full_hash: String,
         /// 表示用の短縮ハッシュ。
         newest_short_hash: String,
+        /// 事前整形済みの説明文（前半）。
+        desc_prefix: &'static str,
+        /// 事前整形済みの説明文（後半）。
+        desc_suffix: String,
+        /// 10件超過時の「... 他 N 件」ラベル。
+        more_label: Option<String>,
         /// 復元対象のファイルパス一覧。
         paths: Vec<String>,
     },
@@ -195,8 +243,10 @@ enum LogsActionModal {
     CreateBranch {
         /// 分岐元となるリビジョン（フルハッシュ）。
         base_rev: String,
-        /// 表示用の短縮ハッシュ。
-        short_hash: String,
+        /// 事前整形済みの `Base: <short_hash>` ラベル。
+        base_label: String,
+        /// `Base:` 行ホバー時のツールチップ文字列（Author / ハッシュ / 日時 / 1行目）。
+        base_tooltip: String,
         /// 入力中の新規ブランチ名。
         branch_name: String,
         /// 作成後にそのブランチへチェックアウトするか。
@@ -425,8 +475,12 @@ impl LogsActionController {
         self.is_busy
     }
 
+    /// 現在開いているモーダルがあれば閉じます。
+    pub fn close_modal(&mut self) {
+        self.modal = None;
+    }
+
     /// 現在いずれかのモーダルダイアログが開いているかを返します。
-    #[allow(dead_code)]
     pub fn has_open_modal(&self) -> bool {
         self.modal.is_some()
     }
@@ -471,7 +525,7 @@ impl LogsActionController {
     }
 
     /// Revert 確認モーダルを開きます。
-    pub fn open_revert(&mut self, selected: &[&CommitEntry], current_branch: &str) {
+    pub fn open_revert(&mut self, selected: &[&CommitEntry], current_branch: &str, lang: Lang) {
         let commits_newest_first = order_commits_for_revert(selected);
         let has_merge = selected.iter().any(|c| c.is_merge());
         let short_list = selected
@@ -484,12 +538,18 @@ impl LogsActionController {
             commits_newest_first,
             has_merge,
             short_list,
-            current_branch: current_branch.to_string(),
+            description: tr_revert_commits_desc(lang, current_branch),
         });
     }
 
     /// Reset 確認・モード選択モーダルを開きます。
-    pub fn open_reset(&mut self, working_dir: &Path, entry: &CommitEntry, current_branch: &str) {
+    pub fn open_reset(
+        &mut self,
+        working_dir: &Path,
+        entry: &CommitEntry,
+        current_branch: &str,
+        lang: Lang,
+    ) {
         // 過去方向（HEAD の祖先）へ戻す場合のみ履歴改変となり得るため Push 済み警告を判定する。
         // 分岐していない前方（HEAD の子孫）への Reset は履歴を巻き戻さないため改変警告は不要。
         let is_pushed = is_ancestor_of_head(working_dir, &entry.full_hash)
@@ -497,33 +557,35 @@ impl LogsActionController {
         self.modal = Some(LogsActionModal::Reset {
             full_hash: entry.full_hash.clone(),
             short_hash: entry.short_hash.clone(),
-            current_branch: current_branch.to_string(),
+            title_prefix: tr_reset_branch_title(lang, current_branch),
             mode: ResetMode::Mixed,
             is_pushed,
         });
     }
 
     /// Cherry-pick 確認モーダルを開きます。
-    pub fn open_cherry_pick(&mut self, selected: &[&CommitEntry], current_branch: &str) {
+    pub fn open_cherry_pick(&mut self, selected: &[&CommitEntry], current_branch: &str, lang: Lang) {
         let commits_oldest_first = order_commits_for_cherry_pick(selected);
+        let description = tr_cherry_pick_desc(lang, commits_oldest_first.len(), current_branch);
         self.modal = Some(LogsActionModal::CherryPick {
             commits_oldest_first,
-            current_branch: current_branch.to_string(),
+            description,
         });
     }
 
     /// 新規ブランチ作成モーダルを開きます。
-    pub fn open_create_branch(&mut self, base_rev: &str, short_hash: &str) {
+    pub fn open_create_branch(&mut self, entry: &CommitEntry) {
         self.modal = Some(LogsActionModal::CreateBranch {
-            base_rev: base_rev.to_string(),
-            short_hash: short_hash.to_string(),
+            base_rev: entry.full_hash.clone(),
+            base_label: format!("Base: {}", entry.short_hash),
+            base_tooltip: format_base_commit_tooltip(entry),
             branch_name: String::new(),
             switch_after_create: true,
         });
     }
 
     /// コミットメッセージ編集モーダルを開きます。
-    pub fn open_edit_message(&mut self, working_dir: &Path, entry: &CommitEntry) {
+    pub fn open_edit_message(&mut self, working_dir: &Path, entry: &CommitEntry, lang: Lang) {
         let is_pushed = is_pushed_to_remote(working_dir, &entry.full_hash);
         // 件名と本文を空行で結合してエディタの初期テキストを構築する
         let full_msg = if entry.body.trim().is_empty() {
@@ -531,34 +593,43 @@ impl LogsActionController {
         } else {
             format!("{}\n\n{}", entry.subject, entry.body.trim_end())
         };
-        let other_author = check_other_author(working_dir, entry);
+        let other_author_warning = check_other_author(working_dir, entry).map(|author| {
+            tr(lang, TextKey::EditMessageOtherAuthorWarning).replace("{author}", &author)
+        });
         self.modal = Some(LogsActionModal::EditMessage {
             full_hash: entry.full_hash.clone(),
-            short_hash: entry.short_hash.clone(),
+            title: format!("Edit Message ({})", entry.short_hash),
             message: text_editor::Content::with_text(&full_msg),
             is_pushed,
-            other_author,
+            other_author_warning,
         });
     }
 
     /// タグ作成モーダルを開きます。
-    pub fn open_create_tag(&mut self, working_dir: &Path, entry: &CommitEntry) {
+    pub fn open_create_tag(&mut self, working_dir: &Path, entry: &CommitEntry, lang: Lang) {
         let remote_name = resolve_default_remote(working_dir);
+        let push_label = match &remote_name {
+            Some(remote) => crate::i18n::tr_push_tag_to_remote(lang, remote),
+            None => tr(lang, TextKey::CreateTagPushNoRemote).to_string(),
+        };
         self.modal = Some(LogsActionModal::CreateTag {
             full_hash: entry.full_hash.clone(),
-            short_hash: entry.short_hash.clone(),
+            title: format!("Create Tag ({})", entry.short_hash),
             tag_name: String::new(),
             annotation: String::new(),
             push_to_remote: false,
             remote_name,
+            push_label,
         });
     }
 
     /// タグ削除モーダルを開きます（1件なら直接確認、複数なら選択モーダル）。
-    pub fn open_delete_tag(&mut self, tags: Vec<String>) {
+    pub fn open_delete_tag(&mut self, tags: Vec<String>, lang: Lang) {
         if tags.len() == 1 {
+            let confirm_message = tr_delete_local_tag_confirm(lang, &tags[0]);
             self.modal = Some(LogsActionModal::DeleteTagSingle {
                 tag_name: tags[0].clone(),
+                confirm_message,
             });
         } else if tags.len() > 1 {
             self.modal = Some(LogsActionModal::DeleteTagSelect {
@@ -569,13 +640,18 @@ impl LogsActionController {
     }
 
     /// 指定コミットからのファイル復元確認モーダルを開きます。
-    pub fn open_restore_files(&mut self, newest: &CommitEntry, paths: Vec<String>) {
+    pub fn open_restore_files(&mut self, newest: &CommitEntry, paths: Vec<String>, lang: Lang) {
         if paths.is_empty() {
             return;
         }
+        let (desc_prefix, desc_suffix) = tr_restore_files_desc(lang, paths.len());
+        let more_label = (paths.len() > 10).then(|| tr_restore_more_files(lang, paths.len() - 10));
         self.modal = Some(LogsActionModal::RestoreFiles {
             newest_full_hash: newest.full_hash.clone(),
             newest_short_hash: newest.short_hash.clone(),
+            desc_prefix,
+            desc_suffix,
+            more_label,
             paths,
         });
     }
@@ -680,7 +756,7 @@ impl LogsActionController {
                 (Task::none(), None)
             }
             LogsActionMessage::ConfirmDeleteTagSingle => {
-                if let Some(LogsActionModal::DeleteTagSingle { tag_name }) = self.modal.take() {
+                if let Some(LogsActionModal::DeleteTagSingle { tag_name, .. }) = self.modal.take() {
                     return (self.spawn_delete_tag(working_dir, tag_name), None);
                 }
                 (Task::none(), None)
@@ -1106,40 +1182,36 @@ impl LogsActionController {
             LogsActionModal::Revert {
                 has_merge,
                 short_list,
-                current_branch,
+                description,
                 ..
             } => {
                 let mut col = Column::new().spacing(10).width(440);
                 // タイトル・対象コミット説明
-                col = col.push(text(crate::i18n::tr(lang, crate::i18n::TextKey::RevertCommitsTitle)).size(16));
+                col = col.push(text(tr(lang, TextKey::RevertCommitsTitle)).size(16));
                 col = col.push(
                     row![
-                        text(format!(
-                            "Create new revert commit(s) on '{current_branch}' for: "
-                        ))
-                        .size(13),
+                        text(description.as_str()).size(13),
                         text(short_list.as_str())
                             .font(crate::fonts::mono_font())
                             .size(13),
                     ]
                     .align_y(Alignment::Center),
                 );
-                // マージコミットを含む場合の `-m 1` 注記
+                // マージコミットを含む場合の `-m 1` 注記（アンバー背景＋白文字バッジ）
                 if *has_merge {
-                    col = col.push(
-                        text(crate::i18n::tr(lang, crate::i18n::TextKey::RevertMergeMainlineNote))
-                            .size(12)
-                            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
-                    );
+                    col = col.push(modal_alert_badge(
+                        tr(lang, TextKey::RevertMergeMainlineNote),
+                        ColorKey::BadgeWarningBg,
+                    ));
                 }
                 // フッターボタン群（右寄せ: Revert 確定 / キャンセル）
                 col = col.push(
                     row![
                         space::horizontal(),
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::RevertButton)).size(13))
+                        button(text(tr(lang, TextKey::RevertButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::ConfirmRevert),
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                        button(text(tr(lang, TextKey::CancelButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::CloseModal),
                     ]
@@ -1150,7 +1222,7 @@ impl LogsActionController {
             // --- 2. Reset 確認・モード選択モーダル ---
             LogsActionModal::Reset {
                 short_hash,
-                current_branch,
+                title_prefix,
                 mode,
                 is_pushed,
                 ..
@@ -1159,48 +1231,46 @@ impl LogsActionController {
                 // タイトル
                 col = col.push(
                     row![
-                        text(format!("Reset '{current_branch}' to ")).size(16),
+                        text(title_prefix.as_str()).size(16),
                         text(short_hash.as_str())
                             .font(crate::fonts::mono_font())
                             .size(16),
                     ]
                     .align_y(Alignment::Center),
                 );
-                // Push 済みコミットに対する警告
+                // Push 済みコミットに対する警告（アンバー背景＋白文字バッジ）
                 if *is_pushed {
-                    col = col.push(
-                        text(crate::i18n::tr(lang, crate::i18n::TextKey::RewriteHistoryWarning))
-                            .size(12)
-                            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
-                    );
+                    col = col.push(modal_alert_badge(
+                        tr(lang, TextKey::RewriteHistoryWarning),
+                        ColorKey::BadgeWarningBg,
+                    ));
                 }
-                // Hard モード選択時の破壊的変更警告
+                // Hard モード選択時の破壊的変更警告（クリムゾン背景＋白文字バッジ）
                 if *mode == ResetMode::Hard {
-                    col = col.push(
-                        text(crate::i18n::tr(lang, crate::i18n::TextKey::ResetHardWarning))
-                            .size(12)
-                            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextError)),
-                    );
+                    col = col.push(modal_alert_badge(
+                        tr(lang, TextKey::ResetHardWarning),
+                        ColorKey::BadgeErrorBg,
+                    ));
                 }
                 // リセットモード選択ラジオボタン群（Soft / Mixed / Hard）
                 col = col.push(
                     column![
                         radio(
-                            crate::i18n::tr(lang, crate::i18n::TextKey::ResetSoftOption),
+                            tr(lang, TextKey::ResetSoftOption),
                             ResetMode::Soft,
                             Some(*mode),
                             LogsActionMessage::ResetModeChanged,
                         )
                         .size(14),
                         radio(
-                            crate::i18n::tr(lang, crate::i18n::TextKey::ResetMixedOption),
+                            tr(lang, TextKey::ResetMixedOption),
                             ResetMode::Mixed,
                             Some(*mode),
                             LogsActionMessage::ResetModeChanged,
                         )
                         .size(14),
                         radio(
-                            crate::i18n::tr(lang, crate::i18n::TextKey::ResetHardOption),
+                            tr(lang, TextKey::ResetHardOption),
                             ResetMode::Hard,
                             Some(*mode),
                             LogsActionMessage::ResetModeChanged,
@@ -1213,10 +1283,10 @@ impl LogsActionController {
                 col = col.push(
                     row![
                         space::horizontal(),
-                        button(text(format!("Reset ({})", mode.label())).size(13))
+                        button(text(mode.button_label()).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::ConfirmReset),
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                        button(text(tr(lang, TextKey::CancelButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::CloseModal),
                     ]
@@ -1225,28 +1295,19 @@ impl LogsActionController {
                 col.into()
             }
             // --- 3. Cherry-pick 確認モーダル ---
-            LogsActionModal::CherryPick {
-                commits_oldest_first,
-                current_branch,
-            } => {
+            LogsActionModal::CherryPick { description, .. } => {
                 let mut col = Column::new().spacing(10).width(440);
                 // タイトル・適用件数説明
-                col = col.push(text(crate::i18n::tr(lang, crate::i18n::TextKey::CherryPickCommitsTitle)).size(16));
-                col = col.push(
-                    text(format!(
-                        "Apply {} commit(s) onto '{current_branch}'?",
-                        commits_oldest_first.len()
-                    ))
-                    .size(13),
-                );
+                col = col.push(text(tr(lang, TextKey::CherryPickCommitsTitle)).size(16));
+                col = col.push(text(description.as_str()).size(13));
                 // フッターボタン群（右寄せ: Cherry-pick 確定 / キャンセル）
                 col = col.push(
                     row![
                         space::horizontal(),
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CherryPickButton)).size(13))
+                        button(text(tr(lang, TextKey::CherryPickButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::ConfirmCherryPick),
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                        button(text(tr(lang, TextKey::CancelButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::CloseModal),
                     ]
@@ -1257,47 +1318,46 @@ impl LogsActionController {
             // --- 4. Restore Files 確認モーダル ---
             LogsActionModal::RestoreFiles {
                 newest_short_hash,
+                desc_prefix,
+                desc_suffix,
+                more_label,
                 paths,
                 ..
             } => {
                 let mut col = Column::new().spacing(10).width(460);
                 // タイトル・復元対象件数説明
-                col = col.push(text(crate::i18n::tr(lang, crate::i18n::TextKey::RestoreFilesTitle)).size(16));
+                col = col.push(text(tr(lang, TextKey::RestoreFilesTitle)).size(16));
                 col = col.push(
                     row![
-                        text(format!("Restore {} file(s) from commit ", paths.len())).size(13),
+                        text(*desc_prefix).size(13),
                         text(newest_short_hash.as_str())
                             .font(crate::fonts::mono_font())
                             .size(13),
-                        text(" into working tree?").size(13),
+                        text(desc_suffix.as_str()).size(13),
                     ]
                     .align_y(Alignment::Center),
                 );
                 // 復元対象ファイルパスのスクロール可能プレビュー（最大 10 件表示）
                 let mut list = Column::new().spacing(2);
                 for p in paths.iter().take(10) {
-                    list = list.push(text(format!("  {p}")).size(12));
+                    list = list.push(text(p.as_str()).size(12));
                 }
-                if paths.len() > 10 {
-                    list = list.push(text(format!("  ... and {} more", paths.len() - 10)).size(12));
+                if let Some(more) = more_label {
+                    list = list.push(text(more.as_str()).size(12));
                 }
                 col = col.push(scrollable(list).height(Length::Fixed(100.0)));
-                col = col.push(
-                    text(crate::i18n::tr(lang, crate::i18n::TextKey::RestoreOverwriteWarning))
-                        .size(12)
-                        .color(crate::theme::color(
-                            crate::theme::current_resolved_theme(),
-                            crate::theme::ColorKey::TextWarning,
-                        )),
-                );
+                col = col.push(modal_alert_badge(
+                    tr(lang, TextKey::RestoreOverwriteWarning),
+                    ColorKey::BadgeWarningBg,
+                ));
                 // フッターボタン群（右寄せ: Restore 確定 / キャンセル）
                 col = col.push(
                     row![
                         space::horizontal(),
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::RestoreButton)).size(13))
+                        button(text(tr(lang, TextKey::RestoreButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::ConfirmRestoreFiles),
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                        button(text(tr(lang, TextKey::CancelButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::CloseModal),
                     ]
@@ -1307,58 +1367,50 @@ impl LogsActionController {
             }
             // --- 5. Create Tag モーダル ---
             LogsActionModal::CreateTag {
-                short_hash,
+                title,
                 tag_name,
                 annotation,
                 push_to_remote,
                 remote_name,
+                push_label,
                 ..
             } => {
                 let can_ok = !tag_name.trim().is_empty();
                 let mut col = Column::new().spacing(10).width(440);
-                // タイトル
-                col = col.push(
-                    row![
-                        text("Create Tag at ").size(16),
-                        text(short_hash.as_str())
-                            .font(crate::fonts::mono_font())
-                            .size(16),
-                    ]
-                    .align_y(Alignment::Center),
-                );
+                // タイトル（`Create Tag (<short_hash>)`）
+                col = col.push(text(title.as_str()).size(16));
                 // タグ名入力欄（on_input で ASCII 参照名フィルタリング）
                 col = col.push(
                     text_input(
-                        crate::i18n::tr(lang, crate::i18n::TextKey::TagNamePlaceholder),
+                        tr(lang, TextKey::TagNamePlaceholder),
                         tag_name,
                     )
-                        .on_input(LogsActionMessage::TagNameChanged)
-                        .size(13)
-                        .padding(6),
+                    .on_input(LogsActionMessage::TagNameChanged)
+                    .size(13)
+                    .padding(6),
                 );
                 // 注釈メッセージ入力欄（空なら軽量タグ）
                 col = col.push(
                     text_input(
-                        crate::i18n::tr(lang, crate::i18n::TextKey::TagAnnotationPlaceholder),
+                        tr(lang, TextKey::TagAnnotationPlaceholder),
                         annotation,
                     )
-                        .on_input(LogsActionMessage::TagAnnotationChanged)
-                        .size(13)
-                        .padding(6),
+                    .on_input(LogsActionMessage::TagAnnotationChanged)
+                    .size(13)
+                    .padding(6),
                 );
-                // リモートが存在する場合のみ Push チェックボックスを表示
-                if let Some(remote) = remote_name {
-                    col = col.push(
-                        checkbox(*push_to_remote)
-                            .label(crate::i18n::tr_push_tag_to_remote(lang, remote))
-                            .on_toggle(LogsActionMessage::TagPushToggled)
-                            .size(15)
-                            .text_size(13),
-                    );
+                // リモート未登録時は非活性状態で表示する（docs/ui.md 6.1節）
+                let mut push_cb = checkbox(*push_to_remote)
+                    .label(push_label.as_str())
+                    .size(15)
+                    .text_size(13);
+                if remote_name.is_some() {
+                    push_cb = push_cb.on_toggle(LogsActionMessage::TagPushToggled);
                 }
+                col = col.push(push_cb);
                 // 作成ボタン（タグ名が空の間は on_press を付けず無効化）
                 let mut ok_btn = button(
-                    text(crate::i18n::tr(lang, crate::i18n::TextKey::CreateButton)).size(13),
+                    text(tr(lang, TextKey::CreateButton)).size(13),
                 )
                 .padding([6, 14]);
                 if can_ok {
@@ -1368,7 +1420,7 @@ impl LogsActionController {
                     row![
                         space::horizontal(),
                         ok_btn,
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                        button(text(tr(lang, TextKey::CancelButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::CloseModal),
                     ]
@@ -1376,17 +1428,19 @@ impl LogsActionController {
                 );
                 col.into()
             }
-            LogsActionModal::DeleteTagSingle { tag_name } => {
+            LogsActionModal::DeleteTagSingle {
+                confirm_message, ..
+            } => {
                 let mut col = Column::new().spacing(10).width(400);
-                col = col.push(text(crate::i18n::tr(lang, crate::i18n::TextKey::DeleteTagTitle)).size(16));
-                col = col.push(text(format!("Delete local tag '{tag_name}'?")).size(13));
+                col = col.push(text(tr(lang, TextKey::DeleteTagTitle)).size(16));
+                col = col.push(text(confirm_message.as_str()).size(13));
                 col = col.push(
                     row![
                         space::horizontal(),
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::DeleteButton)).size(13))
+                        button(text(tr(lang, TextKey::DeleteButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::ConfirmDeleteTagSingle),
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                        button(text(tr(lang, TextKey::CancelButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::CloseModal),
                     ]
@@ -1396,7 +1450,7 @@ impl LogsActionController {
             }
             LogsActionModal::DeleteTagSelect { tags, selected_idx } => {
                 let mut col = Column::new().spacing(10).width(400);
-                col = col.push(text(crate::i18n::tr(lang, crate::i18n::TextKey::SelectTagToDeleteTitle)).size(16));
+                col = col.push(text(tr(lang, TextKey::SelectTagToDeleteTitle)).size(16));
                 let mut list = Column::new().spacing(4);
                 for (i, t) in tags.iter().enumerate() {
                     list = list.push(
@@ -1413,10 +1467,10 @@ impl LogsActionController {
                 col = col.push(
                     row![
                         space::horizontal(),
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::DeleteButton)).size(13))
+                        button(text(tr(lang, TextKey::DeleteButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::ConfirmDeleteTagSelect),
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                        button(text(tr(lang, TextKey::CancelButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::CloseModal),
                     ]
@@ -1425,57 +1479,38 @@ impl LogsActionController {
                 col.into()
             }
             LogsActionModal::EditMessage {
-                short_hash,
+                title,
                 message,
                 is_pushed,
-                other_author,
+                other_author_warning,
                 ..
             } => {
                 let can_ok = !message.text().trim().is_empty();
-                let mut col = Column::new().spacing(10).width(500);
-                col = col.push(
-                    row![
-                        text("Edit Commit Message (").size(16),
-                        text(short_hash.as_str())
-                            .font(crate::fonts::mono_font())
-                            .size(16),
-                        text(")").size(16),
-                    ]
-                    .align_y(Alignment::Center),
-                );
+                // docs/ui.md 6.6節: 初期 520 x 300 px（card padding 16*2 を引いて幅 488）
+                let mut col = Column::new().spacing(10).width(488);
+                col = col.push(text(title.as_str()).size(16));
                 if *is_pushed {
-                    col = col.push(
-                        text(crate::i18n::tr(lang, crate::i18n::TextKey::RewriteHistoryWarning))
-                            .size(12)
-                            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
-                    );
+                    col = col.push(modal_alert_badge(
+                        tr(lang, TextKey::RewriteHistoryWarning),
+                        ColorKey::BadgeWarningBg,
+                    ));
                 }
-                if let Some(author) = other_author {
-                    col = col.push(
-                        text(
-                            crate::i18n::tr(
-                                lang,
-                                crate::i18n::TextKey::EditMessageOtherAuthorWarning,
-                            )
-                            .replace("{author}", author),
-                        )
-                        .size(12)
-                        .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
-                    );
+                if let Some(warning) = other_author_warning {
+                    col = col.push(modal_alert_badge(
+                        warning.as_str(),
+                        ColorKey::BadgeWarningBg,
+                    ));
                 }
                 col = col.push(
                     text_editor(message)
-                        .placeholder(crate::i18n::tr(
-                            lang,
-                            crate::i18n::TextKey::CommitMessagePlaceholder,
-                        ))
+                        .placeholder(tr(lang, TextKey::CommitMessagePlaceholder))
                         .on_action(LogsActionMessage::EditMessageAction)
                         .size(13)
                         .padding(6)
-                        .height(Length::Fixed(96.0)),
+                        .height(Length::Fixed(120.0)),
                 );
                 let mut ok_btn = button(
-                    text(crate::i18n::tr(lang, crate::i18n::TextKey::SaveButton)).size(13),
+                    text(tr(lang, TextKey::SaveButton)).size(13),
                 )
                 .padding([6, 14]);
                 if can_ok {
@@ -1485,7 +1520,7 @@ impl LogsActionController {
                     row![
                         space::horizontal(),
                         ok_btn,
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                        button(text(tr(lang, TextKey::CancelButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::CloseModal),
                     ]
@@ -1494,40 +1529,50 @@ impl LogsActionController {
                 col.into()
             }
             LogsActionModal::CreateBranch {
-                short_hash,
+                base_label,
+                base_tooltip,
                 branch_name,
                 switch_after_create,
                 ..
             } => {
                 let can_ok = !branch_name.trim().is_empty();
-                let mut col = Column::new().spacing(10).width(440);
-                col = col.push(
+                let resolved = current_resolved_theme();
+                let secondary_color = color(resolved, ColorKey::TextSecondary);
+                let base_info = info_tooltip(
                     row![
-                        text("Create New Branch from ").size(16),
-                        text(short_hash.as_str())
-                            .font(crate::fonts::mono_font())
-                            .size(16),
+                        text(base_label.as_str())
+                            .size(12)
+                            .color(secondary_color),
+                        text(ICON_INFO)
+                            .font(ICON_FONT)
+                            .size(12)
+                            .color(secondary_color),
                     ]
+                    .spacing(4)
                     .align_y(Alignment::Center),
+                    base_tooltip.as_str(),
                 );
+                let mut col = Column::new().spacing(10).width(440);
+                col = col.push(text(tr(lang, TextKey::CreateNewBranchTitle)).size(16));
+                col = col.push(base_info);
                 col = col.push(
                     text_input(
-                        crate::i18n::tr(lang, crate::i18n::TextKey::BranchNamePlaceholder),
+                        tr(lang, TextKey::BranchNamePlaceholder),
                         branch_name,
                     )
-                        .on_input(LogsActionMessage::CreateBranchNameChanged)
-                        .size(13)
-                        .padding(6),
+                    .on_input(LogsActionMessage::CreateBranchNameChanged)
+                    .size(13)
+                    .padding(6),
                 );
                 col = col.push(
                     checkbox(*switch_after_create)
-                        .label(crate::i18n::tr(lang, crate::i18n::TextKey::SwitchAfterCreate))
+                        .label(tr(lang, TextKey::SwitchAfterCreate))
                         .on_toggle(LogsActionMessage::CreateBranchSwitchToggled)
                         .size(15)
                         .text_size(13),
                 );
                 let mut ok_btn = button(
-                    text(crate::i18n::tr(lang, crate::i18n::TextKey::CreateButton)).size(13),
+                    text(tr(lang, TextKey::CreateButton)).size(13),
                 )
                 .padding([6, 14]);
                 if can_ok {
@@ -1537,7 +1582,7 @@ impl LogsActionController {
                     row![
                         space::horizontal(),
                         ok_btn,
-                        button(text(crate::i18n::tr(lang, crate::i18n::TextKey::CancelButton)).size(13))
+                        button(text(tr(lang, TextKey::CancelButton)).size(13))
                             .padding([6, 14])
                             .on_press(LogsActionMessage::CloseModal),
                     ]

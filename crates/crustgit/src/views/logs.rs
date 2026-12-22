@@ -335,6 +335,8 @@ pub enum Message {
     CopyNotice,
     /// 通知ダイアログを閉じる。
     CloseNotice,
+    /// Esc キー押下（最前面のオーバーレイ／モーダルを1段階閉じる）。
+    EscapePressed,
     /// キーボード修飾キー（Ctrl / Shift / Alt 等）の状態変化。
     ModifiersChanged(Modifiers),
     /// マウスカーソル移動（スプリッタードラッグやメニュー表示位置に使用）。
@@ -610,8 +612,12 @@ impl LogsViewApp {
 
     /// キーボードショートカット・マウス移動・ウィンドウリサイズ等のグローバルイベントを購読します。
     fn subscription(&self) -> Subscription<Message> {
-        // キーボードイベント購読: F5(更新), 上下矢印(選択移動), Ctrl/Cmd+A(全選択), 修飾キー追跡
+        // キーボードイベント購読: F5(更新), Esc(閉じる), 上下矢印(選択移動), Ctrl/Cmd+A(全選択), 修飾キー追跡
         let kb = keyboard::listen().filter_map(|event| match event {
+            keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                ..
+            } => Some(Message::EscapePressed),
             keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::F5),
                 ..
@@ -1074,11 +1080,23 @@ impl LogsViewApp {
         }
     }
 
+    /// いずれかのモーダルダイアログ（日付範囲・アクション・通知）が開いているかを返します。
+    fn has_open_modal(&self) -> bool {
+        self.date_dialog.is_some()
+            || self.action_ctrl.has_open_modal()
+            || self.notice_dialog.is_some()
+    }
+
     /// すべての UI イベント・非同期完了イベントを処理して状態を更新します。
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             // --- ヘッダー・ログ一覧の読み込み・フィルタ操作 ---
-            Message::Refresh => return self.trigger_refresh_all(),
+            Message::Refresh => {
+                if self.has_open_modal() {
+                    return Task::none();
+                }
+                return self.trigger_refresh_all();
+            }
             Message::HeaderLoaded(snap) => {
                 // 初回起動時（target_ref == "HEAD"）は非 Detached 時のみ現在のブランチ名へ自動解決する
                 if self.target_ref == "HEAD" && !snap.is_detached && !snap.current_branch.is_empty() {
@@ -1680,7 +1698,7 @@ impl LogsViewApp {
                 let refs: Vec<&CommitEntry> = selected.iter().collect();
                 if !refs.is_empty() {
                     self.action_ctrl
-                        .open_revert(&refs, &self.header.current_branch);
+                        .open_revert(&refs, &self.header.current_branch, self.lang);
                 }
             }
             Message::OpenActionReset => {
@@ -1690,6 +1708,7 @@ impl LogsViewApp {
                         &self.working_dir,
                         &entry,
                         &self.header.current_branch,
+                        self.lang,
                     );
                 }
             }
@@ -1703,20 +1722,20 @@ impl LogsViewApp {
                 let refs: Vec<&CommitEntry> = selected.iter().collect();
                 if !refs.is_empty() {
                     self.action_ctrl
-                        .open_cherry_pick(&refs, &self.header.current_branch);
+                        .open_cherry_pick(&refs, &self.header.current_branch, self.lang);
                 }
             }
             Message::OpenActionCreateBranch => {
                 self.context_menu = None;
                 if let Some(entry) = self.selected_commits_oldest_to_newest().first().copied().cloned() {
-                    self.action_ctrl
-                        .open_create_branch(&entry.full_hash, &entry.short_hash);
+                    self.action_ctrl.open_create_branch(&entry);
                 }
             }
             Message::OpenActionEditMessage => {
                 self.context_menu = None;
                 if let Some(entry) = self.selected_commits_oldest_to_newest().first().copied().cloned() {
-                    self.action_ctrl.open_edit_message(&self.working_dir, &entry);
+                    self.action_ctrl
+                        .open_edit_message(&self.working_dir, &entry, self.lang);
                 }
             }
             Message::FileRightClicked(idx) => {
@@ -1743,7 +1762,8 @@ impl LogsViewApp {
             Message::OpenActionCreateTag => {
                 self.context_menu = None;
                 if let Some(entry) = self.selected_commits_oldest_to_newest().first().copied().cloned() {
-                    self.action_ctrl.open_create_tag(&self.working_dir, &entry);
+                    self.action_ctrl
+                        .open_create_tag(&self.working_dir, &entry, self.lang);
                 }
             }
             Message::OpenActionDeleteTag => {
@@ -1758,7 +1778,7 @@ impl LogsViewApp {
                             _ => None,
                         })
                         .collect();
-                    self.action_ctrl.open_delete_tag(tags);
+                    self.action_ctrl.open_delete_tag(tags, self.lang);
                 }
             }
             Message::OpenActionRestoreFiles => {
@@ -1773,7 +1793,8 @@ impl LogsViewApp {
                         .map(|f| f.path.clone())
                         .collect();
                     if !paths.is_empty() {
-                        self.action_ctrl.open_restore_files(&newest, paths);
+                        self.action_ctrl
+                            .open_restore_files(&newest, paths, self.lang);
                     }
                 }
             }
@@ -1953,6 +1974,21 @@ impl LogsViewApp {
             }
             Message::CloseNotice => {
                 self.notice_dialog = None;
+            }
+            Message::EscapePressed => {
+                if self.notice_dialog.is_some() {
+                    self.notice_dialog = None;
+                } else if self.action_ctrl.has_open_modal() {
+                    self.action_ctrl.close_modal();
+                } else if let Some(d) = &mut self.date_dialog {
+                    if d.picker.is_some() {
+                        d.picker = None;
+                    } else {
+                        self.date_dialog = None;
+                    }
+                } else if self.context_menu.is_some() {
+                    self.context_menu = None;
+                }
             }
             Message::ModifiersChanged(m) => {
                 self.modifiers = m;
@@ -3376,7 +3412,8 @@ impl LogsViewApp {
         .padding(16)
         .style(crate::views::card_container_style);
 
-        let base_modal = crate::views::modal_backdrop_on_press(card, Message::DateDialogClose);
+        // 画面外クリックで意図せず入力内容が破棄されないよう、背景クリックでは閉じない
+        let base_modal = crate::views::modal_backdrop(card, Message::Noop);
 
         if let Some(p) = &d.picker {
             let picker_modal = crate::views::modal_backdrop_on_press(
@@ -3478,19 +3515,19 @@ impl LogsViewApp {
         .into()
     }
 
-    /// 通知・エラーメッセージ表示用のモーダルダイアログ（コピーボタン・OKボタン付き）を構築します。
+    /// 通知・エラーメッセージ表示用のモーダルダイアログ（コピーボタン・閉じるボタン付き）を構築します。
     fn view_notice_dialog<'a>(&self, msg: &'a str) -> Element<'a, Message> {
         crate::views::message_modal(
             crate::views::ModalSeverity::Warning,
             "Notice",
-            scrollable(text(msg).size(13)).height(Length::Shrink),
+            container(scrollable(text(msg).size(13)).height(Length::Shrink)).max_height(240.0),
             420.0,
             Some(crate::views::ModalCopy {
                 tooltip_label: tr(self.lang, TextKey::CopyButton),
                 on_press: Message::CopyNotice,
             }),
             vec![
-                button(text("OK").size(13))
+                button(text(tr(self.lang, TextKey::CloseButton)).size(13))
                     .padding([6, 16])
                     .on_press(Message::CloseNotice)
                     .into(),
@@ -4890,6 +4927,51 @@ mod tests {
         let _ = app.update(Message::TargetChanged(long_branch.clone()));
         assert_eq!(app.cached_selected_target.value, long_branch);
         assert!(app.cached_selected_target.label.ends_with("..."));
+    }
+
+    #[test]
+    fn test_escape_closes_overlays_in_priority_order_and_blocks_refresh() {
+        let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+        let initial_req_id = app.logs_req_id;
+
+        // 全オーバーレイを開いた状態を作る
+        app.context_menu = Some(ContextMenuState::Commit {
+            pos: Point::new(10.0, 20.0),
+        });
+        let _ = app.update(Message::OpenDateDialog);
+        let _ = app.update(Message::DatePickerOpen(DatePickerTarget::Start));
+        app.action_ctrl.open_delete_tag(vec!["v1.0.0".to_string()], app.lang);
+        app.notice_dialog = Some("notice".to_string());
+
+        // モーダル表示中は Refresh (F5) が抑止されること
+        assert!(app.has_open_modal());
+        let _ = app.update(Message::Refresh);
+        assert_eq!(app.logs_req_id, initial_req_id);
+
+        // 1. notice_dialog が最初に閉じる
+        let _ = app.update(Message::EscapePressed);
+        assert!(app.notice_dialog.is_none());
+        assert!(app.action_ctrl.has_open_modal());
+
+        // 2. action_ctrl モーダルが閉じる
+        let _ = app.update(Message::EscapePressed);
+        assert!(!app.action_ctrl.has_open_modal());
+        assert!(app.date_dialog.as_ref().and_then(|d| d.picker.as_ref()).is_some());
+
+        // 3. date_dialog のカレンダーピッカーが閉じる（ダイアログ本体はまだ開いたまま）
+        let _ = app.update(Message::EscapePressed);
+        assert!(app.date_dialog.is_some());
+        assert!(app.date_dialog.as_ref().and_then(|d| d.picker.as_ref()).is_none());
+
+        // 4. date_dialog 本体が閉じる
+        let _ = app.update(Message::EscapePressed);
+        assert!(app.date_dialog.is_none());
+        assert!(app.context_menu.is_some());
+
+        // 5. context_menu が閉じる
+        let _ = app.update(Message::EscapePressed);
+        assert!(app.context_menu.is_none());
+        assert!(!app.has_open_modal());
     }
 }
 
