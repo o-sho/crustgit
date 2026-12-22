@@ -262,6 +262,8 @@ enum Message {
     DismissError,
     // クリップボードコピー
     CopyName(String),
+    CopyCommitInfo(String),
+    CopyCommitInfoLoaded(Result<String, String>),
     NoOp,
 }
 
@@ -1344,6 +1346,26 @@ impl BranchTagView {
                 self.context_menu = None;
                 return iced::clipboard::write(name);
             }
+            Message::CopyCommitInfo(full_ref) => {
+                self.context_menu = None;
+                let dir = self.working_dir.clone();
+                return Task::perform(
+                    async move {
+                        let (tx, rx) = oneshot::channel();
+                        thread::spawn(move || {
+                            let res = fetch_commit_info(&dir, &full_ref);
+                            let _ = tx.send(res);
+                        });
+                        rx.await
+                            .unwrap_or_else(|_| Err("Worker thread panicked".to_string()))
+                    },
+                    Message::CopyCommitInfoLoaded,
+                );
+            }
+            Message::CopyCommitInfoLoaded(result) => match result {
+                Ok(info) => return iced::clipboard::write(info),
+                Err(err) => self.error_dialog = Some(err),
+            },
             Message::NoOp => {}
         }
         Task::none()
@@ -2015,6 +2037,17 @@ impl BranchTagView {
                         (!locked).then(|| Message::OpenLog(item.name.clone())),
                     ));
 
+                    items = items.push(menu_item(
+                        icons::CONTENT_COPY,
+                        "Copy Name",
+                        Some(Message::CopyName(item.name.clone())),
+                    ));
+                    items = items.push(menu_item(
+                        icons::CONTENT_COPY,
+                        "Copy Commit Info",
+                        Some(Message::CopyCommitInfo(format!("refs/heads/{}", item.name))),
+                    ));
+
                     items = items.push(rule::horizontal(1));
 
                     let can_rename = item.name != "main"
@@ -2088,6 +2121,17 @@ impl BranchTagView {
                         (!locked).then(|| Message::OpenLog(item.name.clone())),
                     ));
 
+                    items = items.push(menu_item(
+                        icons::CONTENT_COPY,
+                        "Copy Name",
+                        Some(Message::CopyName(item.name.clone())),
+                    ));
+                    items = items.push(menu_item(
+                        icons::CONTENT_COPY,
+                        "Copy Commit Info",
+                        Some(Message::CopyCommitInfo(format!("refs/remotes/{}", item.name))),
+                    ));
+
                     items = items.push(rule::horizontal(1));
 
                     let branch_part = item
@@ -2146,6 +2190,11 @@ impl BranchTagView {
                         "Copy Name",
                         Some(Message::CopyName(item.name.clone())),
                     ));
+                    items = items.push(menu_item(
+                        icons::CONTENT_COPY,
+                        "Copy Commit Info",
+                        Some(Message::CopyCommitInfo(format!("refs/tags/{}", item.name))),
+                    ));
                     items = items.push(rule::horizontal(1));
                     items = items.push(menu_item(
                         icons::TRASH,
@@ -2170,9 +2219,9 @@ impl BranchTagView {
             });
 
         let menu_height_est = match menu.section {
-            RefSection::Local => 320.0,
-            RefSection::Remote => 230.0,
-            RefSection::Tag => 170.0,
+            RefSection::Local => 380.0,
+            RefSection::Remote => 290.0,
+            RefSection::Tag => 200.0,
         } + if locked { 35.0 } else { 0.0 };
         let x = menu
             .position
@@ -2661,6 +2710,47 @@ fn modal_backdrop<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, M
         .style(crate::views::card_container_style);
 
     crate::views::modal_backdrop(card, Message::NoOp)
+}
+
+/// 指定参照が指すコミット情報（フルハッシュ・日時・コミッター・件名1行目）を取得して整形します。
+/// タグ参照の場合でも peeled commit を対象に取得します。
+fn fetch_commit_info(working_dir: &Path, full_ref: &str) -> Result<String, String> {
+    let mut cmd = new_git_command(working_dir, false);
+    cmd.args([
+        "log",
+        "-1",
+        "--format=%H%x1f%cd%x1f%cn <%ce>%x1f%s",
+        "--date=format-local:%Y/%m/%d %H:%M:%S",
+        full_ref,
+        "--",
+    ])
+    .stdin(Stdio::null());
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Failed to execute git log -1: {e}"))?;
+    if !out.status.success() {
+        return Err(crate::git_runner::format_git_command_error(
+            &out,
+            &format!("git log -1 {full_ref}"),
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    format_commit_info(&stdout)
+}
+
+/// `git log -1 --format=%H%x1f%cd%x1f%cn <%ce>%x1f%s` の出力をコピー用テキストへ整形します。
+fn format_commit_info(output: &str) -> Result<String, String> {
+    let line = output.trim_matches(|c| c == '\r' || c == '\n');
+    let mut parts = line.split('\x1f');
+    let Some(hash) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+        return Err("Commit info is empty".to_string());
+    };
+    let date = parts.next().map(str::trim).unwrap_or("");
+    let committer = parts.next().map(str::trim).unwrap_or("");
+    let subject = parts.next().map(str::trim).unwrap_or("");
+    Ok(format!(
+        "Commit: {hash}\nDate: {date}\nCommitter: {committer}\nMessage: {subject}"
+    ))
 }
 
 /// デフォルトリモート名を取得します（`origin` 優先、なければ先頭リモート）。
@@ -3772,5 +3862,27 @@ mod tests {
             switch_to_branches: false,
         });
         assert_eq!(view.active_tab, ActiveTab::Tags);
+    }
+
+    #[test]
+    fn test_format_commit_info() {
+        let raw = "0123456789abcdef0123456789abcdef01234567\x1f2026/12/22 10:20:30\x1fAlice <alice@example.com>\x1ffeat: add copy commit info\n";
+        let formatted = format_commit_info(raw).expect("should format commit info");
+        assert_eq!(
+            formatted,
+            "Commit: 0123456789abcdef0123456789abcdef01234567\nDate: 2026/12/22 10:20:30\nCommitter: Alice <alice@example.com>\nMessage: feat: add copy commit info"
+        );
+
+        assert!(format_commit_info("").is_err());
+        assert!(format_commit_info("\n").is_err());
+    }
+
+    #[test]
+    fn test_copy_commit_info_loaded_error_sets_dialog() {
+        let mut view = make_test_view();
+        let _ = view.update(Message::CopyCommitInfoLoaded(Err(
+            "failed to read commit".to_string(),
+        )));
+        assert_eq!(view.error_dialog.as_deref(), Some("failed to read commit"));
     }
 }

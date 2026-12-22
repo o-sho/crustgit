@@ -485,7 +485,7 @@
   - 軽量アクション（作成・ローカル追跡作成・FF pull・リネーム・削除等）は `Task::perform` でバックグラウンド実行後に自動 Refresh する（失敗時は共通エラーダイアログ）。
   - 重い／対話的アクション（`Switch`, `Pull...`, `Push...`, `Merge`, `Push to remote`, `Fetch`）はコンソール付き実行画面へ別プロセスディスパッチする。
 
-#### Branch / Tag 画面 右クリックメニュー（特殊状態中は `Copy Name` を除き一括非活性）
+#### Branch / Tag 画面 右クリックメニュー（特殊状態中は `Copy Name` / `Copy Commit Info` を除き一括非活性）
 
 | 対象 | 操作 | 有効条件 | 実行内容・補足 |
 |---|---|---|---|
@@ -497,6 +497,7 @@
 | **Local Branch** | `Merge into '<current>'` | 非カレント かつ 非 Detached HEAD | ・長い現在ブランチ名は中央省略する。<br>・コンソール対象固定モードへディスパッチ。 |
 | **Local Branch** | `Log` | 常時 | `--target <branch>` 指定で Logs 画面を別プロセス起動。 |
 | **Local Branch** | `Copy Name` | 常時（特殊状態ロック中も有効） | ローカルブランチ名をクリップボードへコピー。 |
+| **Local Branch** | `Copy Commit Info` | 常時（特殊状態ロック中も有効） | 押下時のみ `git log -1` を非同期実行し、フルハッシュ・日時・コミッター・メッセージ 1 行目をクリップボードへコピー。 |
 | **Local Branch** | `Rename` | `main`/`master` 以外 かつ 未追跡または `[remote deleted]` | `git branch -m`。 |
 | **Local Branch** | `Delete` | 非カレント | ・確認後に `git branch -d` を実行する。<br>・未マージ失敗時のみ 2 段階目で `-D` 強制削除を確認する。 |
 | **Remote Branch** | `Switch (Create local track)` | 未追跡 かつ 同名ローカルなし | コンソール即時実行モードへディスパッチ。 |
@@ -505,11 +506,13 @@
 | **Remote Branch** | `Merge into '<current>'` | 非 Detached HEAD | コンソール対象固定モードへディスパッチ。 |
 | **Remote Branch** | `Log` | 常時 | `--target <remote>/<branch>` 指定で Logs 画面を別プロセス起動。 |
 | **Remote Branch** | `Copy Name` | 常時（特殊状態ロック中も有効） | リモートブランチ名（`<remote>/<branch>`）をクリップボードへコピー。 |
+| **Remote Branch** | `Copy Commit Info` | 常時（特殊状態ロック中も有効） | 押下時のみ `git log -1` を非同期実行し、フルハッシュ・日時・コミッター・メッセージ 1 行目をクリップボードへコピー。 |
 | **Remote Branch** | `Delete` | `*/HEAD`・`*/main`・`*/master` 以外 | コンソール画面へディスパッチして `git push <remote> --delete <branch>` を実行（警告バナー表示）。 |
 | **Tag** | `Create new branch...` | 常時 | タグ起点で新規ローカルブランチを作成。 |
 | **Tag** | `Switch (Detached HEAD)` | 常時 | コンソール即時実行モードへディスパッチ。 |
 | **Tag** | `Push to remote` | 未 Push 時のみ | タグ単体をコンソール即時実行モードへディスパッチ。 |
 | **Tag** | `Copy Name` | 常時（特殊状態ロック中も有効） | タグ名をクリップボードへコピー。 |
+| **Tag** | `Copy Commit Info` | 常時（特殊状態ロック中も有効） | 押下時のみ `git log -1` を非同期実行し、対象コミット（peeled commit）のフルハッシュ・日時・コミッター・メッセージ 1 行目をクリップボードへコピー。 |
 | **Tag** | `Delete` | 常時 | ・確認ダイアログを表示する（「リモートからも削除する」チェック付き、Push 済みタグかつリモート設定時のみ活性）。<br>・リモート削除 ON 時は `git push <remote> --delete <tag>` 成功後のみ `git tag -d` を実行する。 |
 
 ### 4.5. Stash 機能 (Create Stash / Stash Manager モーダル)

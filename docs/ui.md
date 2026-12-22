@@ -704,6 +704,7 @@ Select Date Range画面
     - `Merge into '<current>'`
     - `Log`（`--target <branch>` で Logs 画面を起動）
     - `Copy Name`（特殊状態ロック中も有効）
+    - `Copy Commit Info`（特殊状態ロック中も有効。押下時に `git log -1` を非同期実行してコミット詳細をコピー）
     - `Rename`（`main`・`master` 以外かつ未追跡時のみ）
     - `Delete`（非現在ブランチ時のみ、未マージ時は 2 段階強制削除確認）
   - **Remote Branch**:
@@ -713,12 +714,14 @@ Select Date Range画面
     - `Merge into '<current>'`
     - `Log`（`--target <remote>/<branch>` で Logs 画面を起動）
     - `Copy Name`（特殊状態ロック中も有効）
+    - `Copy Commit Info`（特殊状態ロック中も有効。押下時に `git log -1` を非同期実行してコミット詳細をコピー）
     - `Delete`（`*/HEAD`・`*/main`・`*/master`・`init.defaultBranch`・`refs/remotes/*/HEAD` の指す保護ブランチは非活性）
   - **Tag**:
     - `Create new branch...`
     - `Switch (Detached HEAD)`
     - `Push to remote`（未プッシュタグ時のみ活性）
     - `Copy Name`（特殊状態ロック中も有効）
+    - `Copy Commit Info`（特殊状態ロック中も有効。押下時に `git log -1` を非同期実行してコミット詳細をコピー）
     - `Delete`（リモート存在かつプッシュ済み時は確認ダイアログに「リモートからも削除する」チェック付き）
 
 ---
