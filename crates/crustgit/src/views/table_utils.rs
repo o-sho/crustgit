@@ -236,24 +236,48 @@ pub fn app_default_font() -> Font {
     crate::fonts::ui_font()
 }
 
+/// テキスト内容に応じて最適なシェイピングモードを返します。
+///
+/// ASCII のみの文字列は `Shaping::Basic` で高速に計測・描画し、
+/// 非 ASCII 文字（日本語や絵文字等）を含む場合のみ `Shaping::Advanced` を使用します。
+#[inline]
+fn select_shaping(text_str: &str) -> adv_text::Shaping {
+    if text_str.is_ascii() {
+        adv_text::Shaping::Basic
+    } else {
+        adv_text::Shaping::Advanced
+    }
+}
+
+/// 1 行 `Paragraph` を構築する内部ヘルパー。
+#[inline]
+fn make_single_line_paragraph(
+    text_str: &str,
+    max_width: f32,
+    font: Font,
+    size: Pixels,
+    shaping: adv_text::Shaping,
+) -> <iced::Renderer as adv_text::Renderer>::Paragraph {
+    <iced::Renderer as adv_text::Renderer>::Paragraph::with_text(adv_text::Text {
+        content: text_str,
+        bounds: Size::new(max_width, f32::INFINITY),
+        size,
+        line_height: adv_text::LineHeight::default(),
+        font,
+        align_x: adv_text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping,
+        wrapping: text::Wrapping::None,
+    })
+}
+
 /// 指定フォント・サイズで 1 行テキストの実描画幅（px）を計測します。
 pub fn measure_text_width(text_str: &str, font: Font, size: Pixels) -> f32 {
     if text_str.is_empty() {
         return 0.0;
     }
-    let paragraph = <iced::Renderer as adv_text::Renderer>::Paragraph::with_text(
-        adv_text::Text {
-            content: text_str,
-            bounds: Size::INFINITE,
-            size,
-            line_height: adv_text::LineHeight::default(),
-            font,
-            align_x: adv_text::Alignment::Default,
-            align_y: iced::alignment::Vertical::Top,
-            shaping: adv_text::Shaping::Advanced,
-            wrapping: text::Wrapping::None,
-        },
-    );
+    let paragraph =
+        make_single_line_paragraph(text_str, f32::INFINITY, font, size, select_shaping(text_str));
     paragraph.min_bounds().width
 }
 
@@ -262,11 +286,30 @@ pub fn fit_text_with_ellipsis(s: &str, max_width: f32, font: Font, size: Pixels)
     if s.is_empty() || max_width <= 0.0 {
         return String::new();
     }
-    if measure_text_width(s, font, size) <= max_width {
+    let shaping = select_shaping(s);
+    if make_single_line_paragraph(s, f32::INFINITY, font, size, shaping)
+        .min_bounds()
+        .width
+        <= max_width
+    {
         return s.to_string();
     }
+    fit_overflowing_text_with_ellipsis(s, max_width, font, size, shaping)
+}
+
+/// `max_width` を超過することが確定した文字列に対し、二分探索で末尾 `...` 付き省略文字列を生成します。
+fn fit_overflowing_text_with_ellipsis(
+    s: &str,
+    max_width: f32,
+    font: Font,
+    size: Pixels,
+    shaping: adv_text::Shaping,
+) -> String {
     let ellipsis = "...";
-    let ellipsis_w = measure_text_width(ellipsis, font, size);
+    let ellipsis_w =
+        make_single_line_paragraph(ellipsis, f32::INFINITY, font, size, adv_text::Shaping::Basic)
+            .min_bounds()
+            .width;
     if max_width <= ellipsis_w {
         return ellipsis.to_string();
     }
@@ -281,7 +324,11 @@ pub fn fit_text_with_ellipsis(s: &str, max_width: f32, font: Font, size: Pixels)
         } else {
             boundaries[mid]
         };
-        if measure_text_width(&s[..end_byte], font, size) <= budget {
+        if make_single_line_paragraph(&s[..end_byte], f32::INFINITY, font, size, shaping)
+            .min_bounds()
+            .width
+            <= budget
+        {
             lo = mid;
         } else {
             hi = mid - 1;
@@ -375,23 +422,21 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for EllipsizedText {
         });
 
         if !cache_hit {
-            let fitted = if max_w.is_finite() {
-                fit_text_with_ellipsis(&self.content, max_w, font, self.size)
-            } else {
-                self.content.clone()
-            };
-            state.paragraph =
-                <iced::Renderer as adv_text::Renderer>::Paragraph::with_text(adv_text::Text {
-                    content: fitted.as_str(),
-                    bounds: Size::new(max_w, f32::INFINITY),
-                    size: self.size,
-                    line_height: adv_text::LineHeight::default(),
+            let shaping = select_shaping(&self.content);
+            let full_paragraph =
+                make_single_line_paragraph(&self.content, max_w, font, self.size, shaping);
+            state.paragraph = if max_w.is_finite() && full_paragraph.min_bounds().width > max_w {
+                let fitted = fit_overflowing_text_with_ellipsis(
+                    &self.content,
+                    max_w,
                     font,
-                    align_x: adv_text::Alignment::Default,
-                    align_y: iced::alignment::Vertical::Top,
-                    shaping: adv_text::Shaping::Advanced,
-                    wrapping: text::Wrapping::None,
-                });
+                    self.size,
+                    shaping,
+                );
+                make_single_line_paragraph(&fitted, max_w, font, self.size, shaping)
+            } else {
+                full_paragraph
+            };
             state.last_key = Some((self.content.clone(), quantized_w, size_bits));
         }
 

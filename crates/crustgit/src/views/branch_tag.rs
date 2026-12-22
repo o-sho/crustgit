@@ -248,10 +248,7 @@ enum Message {
     RowRightClicked(RefSection, usize),
     ClearSelection,
     CloseContextMenu,
-    CursorMoved(Point),
     ListScrolled(scrollable::Viewport),
-    ShowTooltip(RefSection, usize),
-    HideTooltip,
     WindowResized(Size),
     WindowFocused,
     // ヘッダー操作
@@ -322,8 +319,6 @@ pub struct BranchTagView {
     error_dialog: Option<String>,
     selected_ref: Option<(RefSection, String)>,
     context_menu: Option<ContextMenuState>,
-    hovered_tooltip: Option<String>,
-    cursor_position: Point,
     branches_scroll_id: iced::widget::Id,
     tags_scroll_id: iced::widget::Id,
     branches_scroll_offset: f32,
@@ -361,8 +356,6 @@ impl BranchTagView {
             error_dialog: None,
             selected_ref: None,
             context_menu: None,
-            hovered_tooltip: None,
-            cursor_position: Point::ORIGIN,
             branches_scroll_id: iced::widget::Id::unique(),
             tags_scroll_id: iced::widget::Id::unique(),
             branches_scroll_offset: 0.0,
@@ -472,17 +465,12 @@ impl BranchTagView {
         self.row_offsets.last().copied().unwrap_or(0.0)
     }
 
-    /// マウス移動・ウィンドウ移動/リサイズ/クローズ/フォーカス等のグローバルイベントを購読します。
+    /// ウィンドウリサイズ・フォーカスおよびカーソル位置記録用のグローバルイベントを購読します。
     ///
-    /// ツールチップ表示中のみ `CursorMoved` メッセージを発火してオーバーレイを追従させ、
-    /// 通常時・スクロール時は最新座標を `LAST_CURSOR_PACKED` に記録するだけに留めて
-    /// 不要な `update()` / `view()` 再構築を抑止します。
+    /// `CursorMoved` は最新座標を `LAST_CURSOR_PACKED` に記録するだけに留め、
+    /// 不要な `update()` / `view()` 再構築を抑止します（右クリックメニュー位置特定に使用）。
     fn subscription(&self) -> iced::Subscription<Message> {
-        if self.hovered_tooltip.is_some() {
-            iced::event::listen_with(listen_events_with_cursor)
-        } else {
-            iced::event::listen_with(listen_events_without_cursor)
-        }
+        iced::event::listen_with(listen_events)
     }
 
     /// バックグラウンドスレッドで `load_branch_tag_snapshot` を実行し、最新の一覧を非同期取得します。
@@ -587,7 +575,6 @@ impl BranchTagView {
     fn switch_tab(&mut self, tab: ActiveTab) -> Task<Message> {
         self.active_tab = tab;
         self.context_menu = None;
-        self.hovered_tooltip = None;
         self.rebuild_cached_rows();
         let max_y = (self.total_cached_height() - self.list_viewport_height.max(100.0)).max(0.0);
         let offset = self.current_scroll_offset().clamp(0.0, max_y);
@@ -876,7 +863,6 @@ impl BranchTagView {
             Message::SearchChanged(q) => {
                 self.search_query = q;
                 self.context_menu = None;
-                self.hovered_tooltip = None;
                 self.set_current_scroll_offset(0.0);
                 self.rebuild_filtered_indices();
                 return iced::widget::operation::scroll_to(
@@ -887,7 +873,6 @@ impl BranchTagView {
             Message::ClearSearch => {
                 self.search_query.clear();
                 self.context_menu = None;
-                self.hovered_tooltip = None;
                 self.set_current_scroll_offset(0.0);
                 self.rebuild_filtered_indices();
                 return iced::widget::operation::scroll_to(
@@ -901,7 +886,6 @@ impl BranchTagView {
             Message::ToggleLocal => {
                 self.local_open = !self.local_open;
                 self.context_menu = None;
-                self.hovered_tooltip = None;
                 self.rebuild_cached_rows();
                 let max_y = (self.total_cached_height() + LIST_VERTICAL_PADDING * 2.0
                     - self.list_viewport_height.max(100.0))
@@ -916,7 +900,6 @@ impl BranchTagView {
             Message::ToggleRemote => {
                 self.remote_open = !self.remote_open;
                 self.context_menu = None;
-                self.hovered_tooltip = None;
                 self.rebuild_cached_rows();
                 let max_y = (self.total_cached_height() + LIST_VERTICAL_PADDING * 2.0
                     - self.list_viewport_height.max(100.0))
@@ -938,9 +921,7 @@ impl BranchTagView {
                 if let Some(item) = self.resolve_ref_item(sec, idx) {
                     let name = item.name.clone();
                     self.selected_ref = Some((sec, name.clone()));
-                    self.hovered_tooltip = None;
-                    let position = load_last_cursor().unwrap_or(self.cursor_position);
-                    self.cursor_position = position;
+                    let position = load_last_cursor().unwrap_or(Point::ORIGIN);
                     self.context_menu = Some(ContextMenuState {
                         position,
                         section: sec,
@@ -955,42 +936,16 @@ impl BranchTagView {
             Message::CloseContextMenu => {
                 self.context_menu = None;
             }
-            Message::CursorMoved(pos) => {
-                store_last_cursor(pos);
-                if self.hovered_tooltip.is_none()
-                    && (self.cursor_position.x - pos.x).abs() < 0.5
-                    && (self.cursor_position.y - pos.y).abs() < 0.5
+            Message::ListScrolled(vp) => {
+                let new_offset = vp.absolute_offset().y;
+                let new_height = vp.bounds().height;
+                if (self.current_scroll_offset() - new_offset).abs() < 0.5
+                    && (self.list_viewport_height - new_height).abs() < 0.5
                 {
                     return Task::none();
                 }
-                self.cursor_position = pos;
-            }
-            Message::ListScrolled(vp) => {
-                self.set_current_scroll_offset(vp.absolute_offset().y);
-                self.list_viewport_height = vp.bounds().height;
-                self.hovered_tooltip = None;
-            }
-            Message::ShowTooltip(sec, idx) => {
-                if let Some(pos) = load_last_cursor() {
-                    self.cursor_position = pos;
-                }
-                let tip = match sec {
-                    RefSection::Local => self
-                        .snapshot
-                        .local
-                        .get(idx)
-                        .and_then(|item| item.upstream.clone()),
-                    RefSection::Tag => self
-                        .snapshot
-                        .tags
-                        .get(idx)
-                        .and_then(|item| item.annotation.clone()),
-                    RefSection::Remote => None,
-                };
-                self.hovered_tooltip = tip;
-            }
-            Message::HideTooltip => {
-                self.hovered_tooltip = None;
+                self.set_current_scroll_offset(new_offset);
+                self.list_viewport_height = new_height;
             }
             Message::WindowResized(size) => {
                 self.window_size = size;
@@ -1478,18 +1433,8 @@ impl BranchTagView {
             ..Default::default()
         });
 
-        // オーバーレイレイヤーの積み上げ（ベース -> 単一ツールチップ -> コンテキストメニュー -> モーダル）
+        // オーバーレイレイヤーの積み上げ（ベース -> コンテキストメニュー -> モーダル）
         let mut layers: Vec<Element<'_, Message>> = vec![main_content.into()];
-
-        let has_modal = self.create_dialog.is_some()
-            || self.rename_dialog.is_some()
-            || self.delete_dialog.is_some()
-            || self.error_dialog.is_some();
-
-        if self.context_menu.is_none() && !has_modal
-            && let Some(tip) = &self.hovered_tooltip {
-                layers.push(self.view_tooltip_overlay(tip));
-            }
 
         if let Some(menu) = &self.context_menu {
             layers.push(self.view_context_menu(menu, locked));
@@ -1717,9 +1662,9 @@ impl BranchTagView {
             );
 
         let mut content = Column::new().width(Length::Fill);
-        if top_spacer > 0.0 {
-            content = content.push(Space::new().height(top_spacer));
-        }
+        // スペーサーは高さ 0.0 でも常に配置し、先頭・末尾をまたいだ際に
+        // Column の子インデックスがズレて EllipsizedText のキャッシュが無効化されるのを防ぐ。
+        content = content.push(Space::new().height(top_spacer));
 
         for row_item in &self.cached_rows[first_idx..last_idx] {
             match row_item {
@@ -1759,9 +1704,7 @@ impl BranchTagView {
             }
         }
 
-        if bottom_spacer > 0.0 {
-            content = content.push(Space::new().height(bottom_spacer));
-        }
+        content = content.push(Space::new().height(bottom_spacer));
 
         let scroll = scrollable(
             mouse_area(
@@ -1836,16 +1779,21 @@ impl BranchTagView {
                 text("remote deleted").size(11),
                 crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
             ));
-        } else if item.upstream.is_some() {
-            let globe = mouse_area(
+        } else if let Some(upstream) = &item.upstream {
+            let globe_icon = container(
                 text(ICON_GLOBE)
                     .font(ICON_FONT)
                     .size(12)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::GitRenamed)),
+                    .color(crate::theme::color(
+                        crate::theme::current_resolved_theme(),
+                        crate::theme::ColorKey::GitRenamed,
+                    )),
             )
-            .on_enter(Message::ShowTooltip(RefSection::Local, idx))
-            .on_exit(Message::HideTooltip);
-            left = left.push(globe);
+            .width(20.0)
+            .height(ROW_HEIGHT)
+            .center_x(20.0)
+            .center_y(ROW_HEIGHT);
+            left = left.push(info_tooltip(globe_icon, format!("Upstream: {upstream}")));
             if let Some(badge) = crate::views::ahead_behind_badge(
                 item.ahead as usize,
                 item.behind as usize,
@@ -1940,27 +1888,21 @@ impl BranchTagView {
         .width(Length::Fill)
         .align_y(Alignment::Center);
 
-        if item.annotation.is_some() {
-            let info_tip = container(
-                mouse_area(
-                    text(ICON_INFO)
-                        .font(ICON_FONT)
-                        .size(13)
-                        .color(crate::theme::color(
-                            crate::theme::current_resolved_theme(),
-                            crate::theme::ColorKey::TextMuted,
-                        )),
-                )
-                .on_enter(Message::ShowTooltip(RefSection::Tag, idx))
-                .on_exit(Message::HideTooltip),
+        if let Some(annotation) = &item.annotation {
+            let info_icon = container(
+                text(ICON_INFO)
+                    .font(ICON_FONT)
+                    .size(13)
+                    .color(crate::theme::color(
+                        crate::theme::current_resolved_theme(),
+                        crate::theme::ColorKey::TextMuted,
+                    )),
             )
-            .padding(iced::Padding {
-                top: 0.0,
-                right: 0.0,
-                bottom: 0.0,
-                left: 6.0,
-            });
-            left = left.push(info_tip);
+            .width(22.0)
+            .height(ROW_HEIGHT)
+            .center_x(22.0)
+            .center_y(ROW_HEIGHT);
+            left = left.push(info_tooltip(info_icon, annotation));
         }
 
         if item.is_unpushed_tag {
@@ -1983,51 +1925,6 @@ impl BranchTagView {
             RefSection::Tag,
             idx,
         )
-    }
-
-    /// カーソル位置付近に単一のツールチップカードをオーバーレイ描画します。
-    fn view_tooltip_overlay<'a>(&'a self, tip: &'a str) -> Element<'a, Message> {
-        let card = container(text(tip).size(12))
-            .padding([5, 8])
-            .max_width(480)
-            .style(|theme| container::Style {
-                background: Some(Background::Color(
-                    crate::theme::ColorKey::TooltipBg.from_iced(theme),
-                )),
-                border: Border {
-                    color: crate::theme::ColorKey::TooltipBorder.from_iced(theme),
-                    width: 1.0,
-                    radius: 4.0.into(),
-                },
-                ..Default::default()
-            });
-
-        let line_count = tip.lines().count().max(1) as f32;
-        let est_w = (tip
-            .lines()
-            .map(|l| l.chars().count())
-            .max()
-            .unwrap_or(10) as f32
-            * 7.2
-            + 20.0)
-            .clamp(80.0, 480.0);
-        let est_h = (line_count * 17.0 + 14.0).clamp(28.0, 260.0);
-        let x = (self.cursor_position.x + 12.0)
-            .min((self.window_size.width - est_w - 8.0).max(8.0))
-            .max(8.0);
-        let y = (self.cursor_position.y + 16.0)
-            .min((self.window_size.height - est_h - 8.0).max(8.0))
-            .max(8.0);
-
-        let positioned = column![
-            Space::new().height(y),
-            row![Space::new().width(x), card],
-        ];
-
-        container(positioned)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
     }
 
     /// 右クリックコンテキストメニューのオーバーレイ UI を構築します。
@@ -2541,27 +2438,30 @@ impl BranchTagView {
     }
 }
 
-/// ツールチップ表示中のみ `CursorMoved` メッセージを発火するイベントフィルタ。
-fn listen_events_with_cursor(
-    event: iced::Event,
-    _status: iced::event::Status,
-    _id: iced::window::Id,
-) -> Option<Message> {
-    match event {
-        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-            store_last_cursor(position);
-            Some(Message::CursorMoved(position))
-        }
-        iced::Event::Window(iced::window::Event::Resized(size)) => {
-            Some(Message::WindowResized(size))
-        }
-        iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
-        _ => None,
-    }
+/// 標準 `iced::widget::tooltip` を用いて、アイコン用の軽量・遅延付きツールチップを構築します。
+///
+/// `CursorMoved` のグローバル購読や `view()` 全体再構築を起こさずウィジェット内部で完結し、
+/// 実測レイアウトサイズに基づいてビューポート内に収まる位置へ自動調整されます。
+fn info_tooltip<'a>(
+    target: impl Into<Element<'a, Message>>,
+    tip: impl Into<String>,
+) -> Element<'a, Message> {
+    tooltip(
+        target,
+        container(text(tip.into()).size(12))
+            .padding([5, 8])
+            .max_width(480)
+            .style(crate::views::tooltip_container_style),
+        tooltip::Position::Bottom,
+    )
+    .gap(4)
+    .delay(std::time::Duration::from_millis(300))
+    .snap_within_viewport(true)
+    .into()
 }
 
-/// 通常時（ツールチップ非表示中）は `CursorMoved` を状態保存のみに留めて再描画を抑止するイベントフィルタ。
-fn listen_events_without_cursor(
+/// `CursorMoved` を座標保存のみに留めて再描画を抑止するイベントフィルタ。
+fn listen_events(
     event: iced::Event,
     _status: iced::event::Status,
     _id: iced::window::Id,
@@ -3312,8 +3212,6 @@ mod tests {
             error_dialog: None,
             selected_ref: None,
             context_menu: None,
-            hovered_tooltip: None,
-            cursor_position: Point::ORIGIN,
             branches_scroll_id: iced::widget::Id::unique(),
             tags_scroll_id: iced::widget::Id::unique(),
             branches_scroll_offset: 0.0,
@@ -3648,34 +3546,13 @@ mod tests {
     }
 
     #[test]
-    fn test_tooltip_state_lifecycle() {
+    fn test_row_right_click_and_context_menu_lifecycle() {
         let mut view = make_test_view();
-        let mut local_item = make_dummy_item("main");
-        local_item.upstream = Some("origin/main".to_string());
-        view.snapshot.local.push(local_item);
-
         let mut tag_item = make_dummy_item("v1.0.0");
         tag_item.annotation = Some("tag note".to_string());
         view.snapshot.tags.push(tag_item);
 
-        let _ = view.update(Message::ShowTooltip(RefSection::Local, 0));
-        assert_eq!(view.hovered_tooltip.as_deref(), Some("origin/main"));
-
-        let _ = view.update(Message::HideTooltip);
-        assert!(view.hovered_tooltip.is_none());
-
-        let _ = view.update(Message::ShowTooltip(RefSection::Tag, 0));
-        assert_eq!(view.hovered_tooltip.as_deref(), Some("tag note"));
-        let _ = view.update(Message::SwitchTab(ActiveTab::Tags));
-        assert!(view.hovered_tooltip.is_none());
-
-        let _ = view.update(Message::ShowTooltip(RefSection::Tag, 0));
-        let _ = view.update(Message::SearchChanged("v1".to_string()));
-        assert!(view.hovered_tooltip.is_none());
-
-        let _ = view.update(Message::ShowTooltip(RefSection::Tag, 0));
         let _ = view.update(Message::RowRightClicked(RefSection::Tag, 0));
-        assert!(view.hovered_tooltip.is_none());
         assert_eq!(
             view.selected_ref,
             Some((RefSection::Tag, "v1.0.0".to_string()))
@@ -3684,6 +3561,14 @@ mod tests {
             view.context_menu.as_ref().map(|m| m.item_name.as_str()),
             Some("v1.0.0")
         );
+
+        let _ = view.update(Message::SwitchTab(ActiveTab::Tags));
+        assert!(view.context_menu.is_none());
+
+        let _ = view.update(Message::RowRightClicked(RefSection::Tag, 0));
+        assert!(view.context_menu.is_some());
+        let _ = view.update(Message::SearchChanged("v1".to_string()));
+        assert!(view.context_menu.is_none());
     }
 
     #[test]
