@@ -30,6 +30,8 @@ pub const WORKING_TREE_REV: &str = "WORKING_TREE";
 /// コンパクトな単一行 `text_input` 用の共通パディング（上下 `3.0px` / 左右 `6.0px`）。
 pub const TEXT_INPUT_PADDING: [f32; 2] = [3.0, 6.0];
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::widget::{self, Tree, Widget};
@@ -37,11 +39,47 @@ use iced::advanced::{Clipboard, Shell};
 use iced::widget::{button, column, container, row, space, text, tooltip, Container, Row};
 use crate::theme::ColorKey;
 use iced::{
-    mouse, touch, Alignment, Background, Border, Color, Element, Event, Length, Rectangle, Size,
-    Vector,
+    mouse, touch, Alignment, Background, Border, Color, Element, Event, Length, Point, Rectangle,
+    Size, Vector,
 };
 
 use crate::fonts::{icons, ICON_FONT};
+
+/// 未設定を示すセンチネル値（`u64::MAX` は通常の `f32` ビット列と衝突しない）。
+const CURSOR_UNSET: u64 = u64::MAX;
+/// 通常時の `CursorMoved` による `view()` 再構築を抑止しつつ最新カーソル座標を保持するための共有スロット。
+static LAST_CURSOR_PACKED: AtomicU64 = AtomicU64::new(CURSOR_UNSET);
+
+#[inline]
+fn pack_cursor_point(p: Point) -> u64 {
+    let x = p.x.to_bits() as u64;
+    let y = p.y.to_bits() as u64;
+    let packed = x | (y << 32);
+    if packed == CURSOR_UNSET {
+        packed ^ 1
+    } else {
+        packed
+    }
+}
+
+/// 最新のマウスカーソル座標を `AtomicU64` スロットへ記録します（再描画を抑止する用途）。
+#[inline]
+pub fn store_last_cursor(p: Point) {
+    LAST_CURSOR_PACKED.store(pack_cursor_point(p), Ordering::Relaxed);
+}
+
+/// `store_last_cursor` で記録した最新のマウスカーソル座標を読み出します。
+#[inline]
+pub fn load_last_cursor() -> Option<Point> {
+    let packed = LAST_CURSOR_PACKED.load(Ordering::Relaxed);
+    if packed == CURSOR_UNSET {
+        None
+    } else {
+        let x = f32::from_bits(packed as u32);
+        let y = f32::from_bits((packed >> 32) as u32);
+        Some(Point::new(x, y))
+    }
+}
 
 /// ブランチ名・タグ名用の ASCII フィルタ。
 ///

@@ -3,6 +3,7 @@
 //! ステージ/アンステージ/競合ファイル一覧、コミットメッセージ入力、
 //! コンテキストメニュー（Diff, Log, Stage, Unstage, Revert, Delete等）を統合画面として描画します。
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,7 +28,9 @@ use crate::views::changes_data::{
     is_file_binary, is_revision_binary, load_changes_snapshot, load_last_commit_message,
     ChangesSnapshot, FileChange, SpecialStatus,
 };
-use crate::views::{badge_container, filter_ascii_ref, icon_menu_button};
+use crate::views::{
+    badge_container, filter_ascii_ref, icon_menu_button, load_last_cursor, store_last_cursor,
+};
 
 /// Git の空ツリーを表す固定 SHA-1 ハッシュ（初回コミット前の比較基準に使用）。
 const EMPTY_TREE_HASH: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -370,6 +373,7 @@ pub struct ChangesApp {
     filtered_staged_count: usize,
     filtered_unstaged_count: usize,
     filtered_ignored_count: usize,
+    has_stageable_unstaged: bool,
     collapsed_staged: bool,
     collapsed_unstaged: bool,
     scroll_offset_y: f32,
@@ -390,7 +394,6 @@ pub struct ChangesApp {
     selected_paths: HashSet<String>,
     last_selected_path: Option<(ContextSection, String)>,
     modifiers: Modifiers,
-    cursor_position: Point,
     /// ダブルクリック判定用の直前クリック情報（セクション, パス, 時刻）。
     last_click: Option<(ContextSection, String, std::time::Instant)>,
 
@@ -437,6 +440,7 @@ impl ChangesApp {
             filtered_staged_count: 0,
             filtered_unstaged_count: 0,
             filtered_ignored_count: 0,
+            has_stageable_unstaged: false,
             collapsed_staged: false,
             collapsed_unstaged: false,
             scroll_offset_y: 0.0,
@@ -452,7 +456,6 @@ impl ChangesApp {
             selected_paths: HashSet::new(),
             last_selected_path: None,
             modifiers: Modifiers::empty(),
-            cursor_position: Point::ORIGIN,
             last_click: None,
             commit_title: String::new(),
             commit_body: text_editor::Content::new(),
@@ -742,11 +745,20 @@ impl ChangesApp {
                 return scroll_task;
             }
             Message::ListScrolled(vp) => {
-                self.scroll_offset_y = vp.absolute_offset().y;
-                let h = vp.bounds().height;
-                if h > 0.0 {
-                    self.viewport_height = h;
+                let new_offset = vp.absolute_offset().y;
+                let new_height = vp.bounds().height;
+                let effective_height = if new_height > 0.0 {
+                    new_height
+                } else {
+                    self.viewport_height
+                };
+                if (self.scroll_offset_y - new_offset).abs() < 0.5
+                    && (self.viewport_height - effective_height).abs() < 0.5
+                {
+                    return Task::none();
                 }
+                self.scroll_offset_y = new_offset;
+                self.viewport_height = effective_height;
             }
             Message::ToggleSection(sec) => {
                 match sec {
@@ -888,7 +900,7 @@ impl ChangesApp {
                         !is_non_text_merge_conflict(fc) && exists_file && !is_bin
                     });
                 self.context_menu = Some(ContextMenuState {
-                    position: self.cursor_position,
+                    position: load_last_cursor().unwrap_or(Point::ORIGIN),
                     section,
                     paths,
                     can_diff,
@@ -902,22 +914,16 @@ impl ChangesApp {
                 self.context_menu = None;
             }
             Message::CursorMoved(pos) => {
-                if !self.dragging_editor_splitter
-                    && (self.cursor_position.x - pos.x).abs() < 0.5
-                    && (self.cursor_position.y - pos.y).abs() < 0.5
-                {
+                if !self.dragging_editor_splitter {
                     return Task::none();
                 }
-                self.cursor_position = pos;
-                if self.dragging_editor_splitter {
-                    let delta = self.drag_start_y - pos.y;
-                    let max_h = (self.window_size.height - 180.0).max(200.0);
-                    self.footer_height = (self.drag_start_height + delta).clamp(128.0, max_h);
-                }
+                let delta = self.drag_start_y - pos.y;
+                let max_h = (self.window_size.height - 180.0).max(200.0);
+                self.footer_height = (self.drag_start_height + delta).clamp(128.0, max_h);
             }
             Message::EditorSplitterPressed => {
                 self.dragging_editor_splitter = true;
-                self.drag_start_y = self.cursor_position.y;
+                self.drag_start_y = load_last_cursor().map_or(0.0, |p| p.y);
                 self.drag_start_height = self.footer_height;
             }
             Message::MouseReleased => {
@@ -1551,23 +1557,15 @@ impl ChangesApp {
 
 impl ChangesApp {
     /// キーボード修飾キー・マウス座標・ウィンドウイベントのサブスクリプション。
+    ///
+    /// 通常時の `CursorMoved` は最新座標を `LAST_CURSOR_PACKED` に保存するだけに留めて
+    /// `update()` / `view()` 再構築を抑止し、スプリッタードラッグ中のみ `Message` として流します。
     pub fn subscription(&self) -> iced::Subscription<Message> {
-        iced::event::listen_with(|event, _status, _id| match event {
-            iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-                Some(Message::CursorMoved(position))
-            }
-            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
-                iced::mouse::Button::Left,
-            )) => Some(Message::MouseReleased),
-            iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
-                Some(Message::ModifiersChanged(m))
-            }
-            iced::Event::Window(iced::window::Event::Resized(size)) => {
-                Some(Message::WindowResized(size))
-            }
-            iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
-            _ => None,
-        })
+        if self.dragging_editor_splitter {
+            iced::event::listen_with(listen_events_dragging)
+        } else {
+            iced::event::listen_with(listen_events_idle)
+        }
     }
 
     /// Elm `view` 関数（3層レイアウト + コンテキストメニュー + モーダル）。
@@ -1635,9 +1633,9 @@ impl ChangesApp {
 
         // 2行目: 現在のブランチ名・Upstream・Ahead/Behind・Detached HEAD・Stash/Refresh ボタン
         let branch_label = if self.snapshot.branch.label.is_empty() {
-            "HEAD".to_string()
+            "HEAD"
         } else {
-            self.snapshot.branch.label.clone()
+            self.snapshot.branch.label.as_str()
         };
 
         let mut row2 = row![
@@ -1650,20 +1648,18 @@ impl ChangesApp {
         .align_y(Alignment::Center);
 
         if let Some(upstream) = &self.snapshot.branch.upstream_branch {
-            let icon = text(icons::GLOBE.to_string())
-                .font(ICON_FONT)
-                .size(13)
-                .color(crate::theme::color(
-                    crate::theme::current_resolved_theme(),
-                    crate::theme::ColorKey::GitRenamed,
-                ));
-            row2 = row2.push(tooltip(
-                icon,
-                container(text(format!("Upstream: {upstream}")).size(12))
-                    .padding([4, 8])
-                    .style(crate::views::tooltip_container_style),
-                tooltip::Position::Bottom,
-            ));
+            let icon = container(
+                text(icons::GLOBE.to_string())
+                    .font(ICON_FONT)
+                    .size(13)
+                    .color(crate::theme::color(
+                        crate::theme::current_resolved_theme(),
+                        crate::theme::ColorKey::GitRenamed,
+                    )),
+            )
+            .center_x(22.0)
+            .center_y(20.0);
+            row2 = row2.push(info_tooltip(icon, format!("Upstream: {upstream}")));
         }
 
         if let Some(badge) = crate::views::ahead_behind_badge(
@@ -1877,6 +1873,11 @@ impl ChangesApp {
             .iter()
             .filter(|f| matches_filter(f, &self.filter_text))
             .count();
+        self.has_stageable_unstaged = self
+            .snapshot
+            .unstaged
+            .iter()
+            .any(|f| !is_dirty_only_submodule(f));
 
         match self.active_tab {
             ActiveTab::Unmerged => {
@@ -2007,9 +2008,9 @@ impl ChangesApp {
             );
 
         let mut content = Column::new().width(Length::Fill);
-        if top_spacer > 0.0 {
-            content = content.push(Space::new().height(top_spacer));
-        }
+        // スペーサーは高さ 0.0 でも常に配置し、先頭・末尾境界で
+        // Column の子インデックスがズレてウィジェット状態キャッシュが無効化されるのを防ぐ。
+        content = content.push(Space::new().height(top_spacer));
 
         for row_item in &self.cached_rows[start..end] {
             match row_item {
@@ -2084,12 +2085,7 @@ impl ChangesApp {
                         )
                         .padding([0, 6])
                         .style(section_action_button_style);
-                        let has_stageable = self
-                            .snapshot
-                            .unstaged
-                            .iter()
-                            .any(|f| !is_dirty_only_submodule(f));
-                        if !self.busy && !is_filtering && has_stageable {
+                        if !self.busy && !is_filtering && self.has_stageable_unstaged {
                             btn = btn.on_press(Message::MenuStageAll);
                         }
                         header_row = header_row.push(btn);
@@ -2124,9 +2120,7 @@ impl ChangesApp {
             }
         }
 
-        if bottom_spacer > 0.0 {
-            content = content.push(Space::new().height(bottom_spacer));
-        }
+        content = content.push(Space::new().height(bottom_spacer));
 
         let scroll = scrollable(
             mouse_area(
@@ -2221,56 +2215,65 @@ fn truncate_path_middle(path: &str, max_chars: usize) -> String {
     format!("{head}...{tail}")
 }
 
-/// ファイルパスを `(親ディレクトリパス, ファイル名)` に分割します。
+/// ファイルパスを `(親ディレクトリパス, ファイル名)` に分割します（ゼロアロケーション）。
 ///
 /// ルート直下のファイルや単一ディレクトリ（例: `target/`）の場合は親ディレクトリを `None` とします。
-fn split_file_dir_and_name(path: &str) -> (Option<String>, String) {
-    let is_dir = path.ends_with('/');
+fn split_file_dir_and_name(path: &str) -> (Option<&str>, &str) {
     let trimmed = path.trim_end_matches('/');
-    if let Some((dir, name)) = trimmed.rsplit_once('/') {
-        let file_name = if is_dir {
-            format!("{name}/")
-        } else {
-            name.to_string()
-        };
-        (Some(format!("{dir}/")), file_name)
+    if let Some((dir, _)) = trimmed.rsplit_once('/') {
+        let split_at = dir.len() + 1;
+        (Some(&path[..split_at]), &path[split_at..])
     } else {
-        (None, path.to_string())
+        (None, path)
     }
 }
 
 /// 連続相対パス表示用に `(省略後親ディレクトリ, 省略後ファイル名)` を算出します。
 ///
 /// 利用可能文字数 `max_total_chars` を超える場合はファイル名を優先して残し、
-/// 親ディレクトリ部分の中央を `...` で省略します。
-fn format_continuous_path_parts(path: &str, max_total_chars: usize) -> (Option<String>, String) {
+/// 親ディレクトリ部分の中央を `...` で省略します。省略不要な場合は `Cow::Borrowed` で
+/// 不要な `String` 確保を避けます。
+fn format_continuous_path_parts(
+    path: &str,
+    max_total_chars: usize,
+) -> (Option<Cow<'_, str>>, Cow<'_, str>) {
     if path.is_ascii() && path.len() <= max_total_chars {
-        return split_file_dir_and_name(path);
+        let (dir_opt, file_name) = split_file_dir_and_name(path);
+        return (dir_opt.map(Cow::Borrowed), Cow::Borrowed(file_name));
     }
     let (dir_opt, file_name) = split_file_dir_and_name(path);
     match dir_opt {
         None => {
-            let display_name = truncate_path_middle(&file_name, max_total_chars);
-            (None, display_name)
+            if file_name.chars().count() <= max_total_chars {
+                (None, Cow::Borrowed(file_name))
+            } else {
+                (
+                    None,
+                    Cow::Owned(truncate_path_middle(file_name, max_total_chars)),
+                )
+            }
         }
         Some(dir) => {
             let dir_len = dir.chars().count();
             let name_len = file_name.chars().count();
             if dir_len + name_len <= max_total_chars {
-                (Some(dir), file_name)
+                (Some(Cow::Borrowed(dir)), Cow::Borrowed(file_name))
             } else {
                 let avail_for_dir = max_total_chars.saturating_sub(name_len);
                 if avail_for_dir >= 10 {
-                    (Some(truncate_path_middle(&dir, avail_for_dir)), file_name)
+                    (
+                        Some(Cow::Owned(truncate_path_middle(dir, avail_for_dir))),
+                        Cow::Borrowed(file_name),
+                    )
                 } else if max_total_chars >= 14 {
                     (
-                        Some(".../".to_string()),
-                        truncate_path_middle(&file_name, max_total_chars - 4),
+                        Some(Cow::Borrowed(".../")),
+                        Cow::Owned(truncate_path_middle(file_name, max_total_chars - 4)),
                     )
                 } else {
                     (
-                        Some(".../".to_string()),
-                        truncate_path_middle(&file_name, max_total_chars),
+                        Some(Cow::Borrowed(".../")),
+                        Cow::Owned(truncate_path_middle(file_name, max_total_chars)),
                     )
                 }
             }
@@ -2314,9 +2317,11 @@ impl ChangesApp {
         );
 
         let mut row_content = row![
-            container(text(&fc.status_code).size(13).color(code_color))
+            text(&fc.status_code)
+                .size(13)
+                .color(code_color)
                 .width(28.0)
-                .center_x(28.0),
+                .align_x(Alignment::Center),
             path_row,
         ]
         .spacing(6)
@@ -2974,25 +2979,7 @@ impl ChangesApp {
                         let btn = button(text(first_line).size(13))
                             .width(Length::Fill)
                             .on_press(Message::SelectCommitHistory(msg.clone()));
-                        list = list.push(tooltip(
-                            btn,
-                            container(text(msg.as_str()).size(12))
-                                .max_width(480.0)
-                                .padding([6, 8])
-                                .style(|theme| container::Style {
-                                    background: Some(Background::Color(
-                                        crate::theme::ColorKey::TooltipBg.from_iced(theme),
-                                    )),
-                                    border: Border {
-                                        color: crate::theme::ColorKey::TooltipBorder
-                                            .from_iced(theme),
-                                        width: 1.0,
-                                        radius: 4.0.into(),
-                                    },
-                                    ..Default::default()
-                                }),
-                            tooltip::Position::FollowCursor,
-                        ));
+                        list = list.push(info_tooltip(btn, msg.as_str()));
                     }
                 }
                 column![
@@ -3899,6 +3886,77 @@ fn status_code_color(code: &str) -> Color {
 
 
 /// セクションヘッダー右端に配置する一括操作ボタン（Stage/Unstage）のボタンスタイルを返します。
+/// 標準 `iced::widget::tooltip` を用いて、軽量・遅延付きの固定アンカーツールチップを構築します。
+fn info_tooltip<'a>(
+    target: impl Into<Element<'a, Message>>,
+    tip: impl Into<String>,
+) -> Element<'a, Message> {
+    tooltip(
+        target,
+        container(text(tip.into()).size(12))
+            .padding([5, 8])
+            .max_width(480)
+            .style(crate::views::tooltip_container_style),
+        tooltip::Position::Bottom,
+    )
+    .gap(4)
+    .delay(std::time::Duration::from_millis(300))
+    .snap_within_viewport(true)
+    .into()
+}
+
+/// 通常時（スプリッター非ドラッグ中）のイベントフィルタ。
+/// `CursorMoved` は座標保存のみに留めて `None` を返し、画面全体の再構築を抑止します。
+fn listen_events_idle(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _id: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+            store_last_cursor(position);
+            None
+        }
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
+            Some(Message::MouseReleased)
+        }
+        iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
+            Some(Message::ModifiersChanged(m))
+        }
+        iced::Event::Window(iced::window::Event::Resized(size)) => {
+            Some(Message::WindowResized(size))
+        }
+        iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
+        _ => None,
+    }
+}
+
+/// スプリッタードラッグ中のイベントフィルタ。
+/// ドラッグ追従のため `CursorMoved` を `Message::CursorMoved` として流します。
+fn listen_events_dragging(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _id: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+            store_last_cursor(position);
+            Some(Message::CursorMoved(position))
+        }
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
+            Some(Message::MouseReleased)
+        }
+        iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
+            Some(Message::ModifiersChanged(m))
+        }
+        iced::Event::Window(iced::window::Event::Resized(size)) => {
+            Some(Message::WindowResized(size))
+        }
+        iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
+        _ => None,
+    }
+}
+
 fn section_action_button_style(theme: &iced::Theme, status: button::Status) -> button::Style {
     let (bg, text_color) = match status {
         button::Status::Active => (
@@ -4482,24 +4540,15 @@ mod tests {
 
     #[test]
     fn test_split_file_dir_and_name() {
-        assert_eq!(
-            split_file_dir_and_name("Cargo.toml"),
-            (None, "Cargo.toml".to_string())
-        );
-        assert_eq!(
-            split_file_dir_and_name("target/"),
-            (None, "target/".to_string())
-        );
+        assert_eq!(split_file_dir_and_name("Cargo.toml"), (None, "Cargo.toml"));
+        assert_eq!(split_file_dir_and_name("target/"), (None, "target/"));
         assert_eq!(
             split_file_dir_and_name("crates/crustgit/src/views/changes.rs"),
-            (
-                Some("crates/crustgit/src/views/".to_string()),
-                "changes.rs".to_string()
-            )
+            (Some("crates/crustgit/src/views/"), "changes.rs")
         );
         assert_eq!(
             split_file_dir_and_name("crates/sub/"),
-            (Some("crates/".to_string()), "sub/".to_string())
+            (Some("crates/"), "sub/")
         );
     }
 
@@ -4508,19 +4557,19 @@ mod tests {
         // ルート直下ファイル
         assert_eq!(
             format_continuous_path_parts("Cargo.toml", 40),
-            (None, "Cargo.toml".to_string())
+            (None, Cow::Borrowed("Cargo.toml"))
         );
-        // 収まるパスは省略なし
+        // 収まるパスは省略なし（ゼロアロケーション）
         assert_eq!(
             format_continuous_path_parts("src/views/changes.rs", 40),
-            (Some("src/views/".to_string()), "changes.rs".to_string())
+            (Some(Cow::Borrowed("src/views/")), Cow::Borrowed("changes.rs"))
         );
         // 収まらない場合はファイル名を残して親ディレクトリのみ中央省略
         let (dir_opt, name) = format_continuous_path_parts(
             "target/release/build/very-long-crate-name-0123456789/out/lib-adler2.json",
             40,
         );
-        assert_eq!(name, "lib-adler2.json");
+        assert_eq!(name.as_ref(), "lib-adler2.json");
         let dir = dir_opt.unwrap();
         assert!(dir.contains("..."));
         assert_eq!(dir.chars().count() + name.chars().count(), 40);
@@ -4556,6 +4605,7 @@ mod tests {
             filtered_staged_count: 0,
             filtered_unstaged_count: 0,
             filtered_ignored_count: 0,
+            has_stageable_unstaged: false,
             collapsed_staged: false,
             collapsed_unstaged: false,
             scroll_offset_y: 0.0,
@@ -4571,7 +4621,6 @@ mod tests {
             selected_paths: HashSet::new(),
             last_selected_path: None,
             modifiers: Modifiers::empty(),
-            cursor_position: Point::ORIGIN,
             last_click: None,
             commit_title: String::new(),
             commit_body: text_editor::Content::new(),
@@ -4667,6 +4716,7 @@ mod tests {
             filtered_staged_count: 0,
             filtered_unstaged_count: 0,
             filtered_ignored_count: 0,
+            has_stageable_unstaged: false,
             collapsed_staged: false,
             collapsed_unstaged: false,
             scroll_offset_y: 0.0,
@@ -4682,7 +4732,6 @@ mod tests {
             selected_paths: HashSet::new(),
             last_selected_path: None,
             modifiers: Modifiers::empty(),
-            cursor_position: Point::ORIGIN,
             last_click: None,
             commit_title: "msg".to_string(),
             commit_body: text_editor::Content::new(),
@@ -4785,6 +4834,7 @@ mod tests {
             filtered_staged_count: 0,
             filtered_unstaged_count: 0,
             filtered_ignored_count: 0,
+            has_stageable_unstaged: false,
             collapsed_staged: false,
             collapsed_unstaged: false,
             scroll_offset_y: 0.0,
@@ -4800,7 +4850,6 @@ mod tests {
             selected_paths: HashSet::new(),
             last_selected_path: None,
             modifiers: Modifiers::empty(),
-            cursor_position: Point::ORIGIN,
             last_click: None,
             commit_title: "existing title".to_string(),
             commit_body: text_editor::Content::with_text("existing body"),
@@ -4856,6 +4905,7 @@ mod tests {
             filtered_staged_count: 0,
             filtered_unstaged_count: 0,
             filtered_ignored_count: 0,
+            has_stageable_unstaged: false,
             collapsed_staged: false,
             collapsed_unstaged: false,
             scroll_offset_y: 0.0,
@@ -4871,7 +4921,6 @@ mod tests {
             selected_paths: HashSet::new(),
             last_selected_path: None,
             modifiers: Modifiers::empty(),
-            cursor_position: Point::ORIGIN,
             last_click: None,
             commit_title: String::new(),
             commit_body: text_editor::Content::new(),
@@ -4927,6 +4976,7 @@ mod tests {
             filtered_staged_count: 0,
             filtered_unstaged_count: 0,
             filtered_ignored_count: 0,
+            has_stageable_unstaged: false,
             collapsed_staged: false,
             collapsed_unstaged: false,
             scroll_offset_y: 0.0,
@@ -4942,7 +4992,6 @@ mod tests {
             selected_paths: HashSet::new(),
             last_selected_path: None,
             modifiers: Modifiers::empty(),
-            cursor_position: Point::ORIGIN,
             last_click: None,
             commit_title: "Merge branch 'feat'".to_string(),
             commit_body: text_editor::Content::new(),
@@ -4988,6 +5037,7 @@ mod tests {
             filtered_staged_count: 0,
             filtered_unstaged_count: 0,
             filtered_ignored_count: 0,
+            has_stageable_unstaged: false,
             collapsed_staged: false,
             collapsed_unstaged: false,
             scroll_offset_y: 0.0,
@@ -5003,7 +5053,6 @@ mod tests {
             selected_paths: HashSet::new(),
             last_selected_path: None,
             modifiers: Modifiers::empty(),
-            cursor_position: Point::ORIGIN,
             last_click: None,
             commit_title: String::new(),
             commit_body: text_editor::Content::new(),
@@ -5098,6 +5147,7 @@ mod tests {
             filtered_staged_count: 0,
             filtered_unstaged_count: 0,
             filtered_ignored_count: 0,
+            has_stageable_unstaged: false,
             collapsed_staged: false,
             collapsed_unstaged: false,
             scroll_offset_y: 0.0,
@@ -5113,7 +5163,6 @@ mod tests {
             selected_paths: HashSet::new(),
             last_selected_path: None,
             modifiers: Modifiers::empty(),
-            cursor_position: Point::ORIGIN,
             last_click: None,
             commit_title: String::new(),
             commit_body: text_editor::Content::new(),
@@ -5169,6 +5218,7 @@ mod tests {
             filtered_staged_count: 0,
             filtered_unstaged_count: 0,
             filtered_ignored_count: 0,
+            has_stageable_unstaged: false,
             collapsed_staged: false,
             collapsed_unstaged: false,
             scroll_offset_y: 0.0,
@@ -5184,7 +5234,6 @@ mod tests {
             selected_paths: HashSet::new(),
             last_selected_path: None,
             modifiers: Modifiers::empty(),
-            cursor_position: Point::ORIGIN,
             last_click: None,
             commit_title: String::new(),
             commit_body: text_editor::Content::new(),
@@ -5255,6 +5304,7 @@ mod tests {
             filtered_staged_count: 0,
             filtered_unstaged_count: 0,
             filtered_ignored_count: 0,
+            has_stageable_unstaged: false,
             collapsed_staged: false,
             collapsed_unstaged: false,
             scroll_offset_y: 0.0,
@@ -5270,7 +5320,6 @@ mod tests {
             selected_paths: HashSet::from(["a.rs".to_string(), "b.rs".to_string()]),
             last_selected_path: Some((ContextSection::Unstaged, "b.rs".to_string())),
             modifiers: Modifiers::empty(),
-            cursor_position: Point::ORIGIN,
             last_click: None,
             commit_title: String::new(),
             commit_body: text_editor::Content::new(),
@@ -5325,6 +5374,7 @@ mod tests {
             filtered_staged_count: 0,
             filtered_unstaged_count: 0,
             filtered_ignored_count: 0,
+            has_stageable_unstaged: false,
             collapsed_staged: false,
             collapsed_unstaged: false,
             scroll_offset_y: 0.0,
@@ -5340,7 +5390,6 @@ mod tests {
             selected_paths: HashSet::new(),
             last_selected_path: None,
             modifiers: Modifiers::empty(),
-            cursor_position: Point::ORIGIN,
             last_click: None,
             commit_title: String::new(),
             commit_body: text_editor::Content::new(),

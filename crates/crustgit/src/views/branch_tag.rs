@@ -8,7 +8,6 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 use iced::futures::channel::oneshot;
@@ -59,40 +58,6 @@ const ICON_GLOBE: &str = "\u{ebaa}";
 const ICON_INFO: &str = "\u{ea74}";
 const ICON_CARET_DOWN: &str = "\u{eab4}";
 const ICON_CARET_RIGHT: &str = "\u{eab6}";
-
-/// 未設定を示すセンチネル値（`u64::MAX` は通常の `f32` ビット列と衝突しない）。
-const CURSOR_UNSET: u64 = u64::MAX;
-/// 通常時の `CursorMoved` による `view()` 再構築を抑止しつつ最新カーソル座標を保持するための共有スロット。
-static LAST_CURSOR_PACKED: AtomicU64 = AtomicU64::new(CURSOR_UNSET);
-
-#[inline]
-fn pack_point(p: Point) -> u64 {
-    let x = p.x.to_bits() as u64;
-    let y = p.y.to_bits() as u64;
-    let packed = x | (y << 32);
-    if packed == CURSOR_UNSET {
-        packed ^ 1
-    } else {
-        packed
-    }
-}
-
-#[inline]
-fn store_last_cursor(p: Point) {
-    LAST_CURSOR_PACKED.store(pack_point(p), Ordering::Relaxed);
-}
-
-#[inline]
-fn load_last_cursor() -> Option<Point> {
-    let packed = LAST_CURSOR_PACKED.load(Ordering::Relaxed);
-    if packed == CURSOR_UNSET {
-        None
-    } else {
-        let x = f32::from_bits(packed as u32);
-        let y = f32::from_bits((packed >> 32) as u32);
-        Some(Point::new(x, y))
-    }
-}
 
 /// Branch / Tag ウィンドウを起動します。
 pub fn run_branch_tag_view(working_dir: PathBuf) {
@@ -921,7 +886,7 @@ impl BranchTagView {
                 if let Some(item) = self.resolve_ref_item(sec, idx) {
                     let name = item.name.clone();
                     self.selected_ref = Some((sec, name.clone()));
-                    let position = load_last_cursor().unwrap_or(Point::ORIGIN);
+                    let position = crate::views::load_last_cursor().unwrap_or(Point::ORIGIN);
                     self.context_menu = Some(ContextMenuState {
                         position,
                         section: sec,
@@ -2468,7 +2433,7 @@ fn listen_events(
 ) -> Option<Message> {
     match event {
         iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-            store_last_cursor(position);
+            crate::views::store_last_cursor(position);
             None
         }
         iced::Event::Window(iced::window::Event::Resized(size)) => {
