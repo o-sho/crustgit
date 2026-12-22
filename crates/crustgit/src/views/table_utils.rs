@@ -591,6 +591,136 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for EllipsizedText {
     }
 }
 
+/// 省略処理を行わず L1+L2 共有 `Paragraph` キャッシュのみを利用する単一行テキストウィジェット。
+///
+/// 仮想スクロールで `Column` の子インデックスがズレても、同一文字列・サイズ・フォントの
+/// `Arc<Paragraph>` を O(1) で再利用して再シェイピングを回避します。
+/// `Cow<'a, str>` を保持するため、借用可能な文字列では構築時のヒープ確保も発生しません。
+pub struct CachedText<'a> {
+    content: std::borrow::Cow<'a, str>,
+    size: Pixels,
+    color: Option<Color>,
+    font: Option<Font>,
+}
+
+/// 共有 `Paragraph` キャッシュ対応の単一行テキストウィジェットを生成します。
+pub fn cached_text<'a>(content: impl Into<std::borrow::Cow<'a, str>>) -> CachedText<'a> {
+    CachedText {
+        content: content.into(),
+        size: Pixels(13.0),
+        color: None,
+        font: None,
+    }
+}
+
+impl<'a> CachedText<'a> {
+    pub fn size(mut self, size: impl Into<Pixels>) -> Self {
+        self.size = size.into();
+        self
+    }
+
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn font(mut self, font: Font) -> Self {
+        self.font = Some(font);
+        self
+    }
+}
+
+impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for CachedText<'a> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<EllipsizedTextState>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(EllipsizedTextState::default())
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Shrink, Length::Shrink)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        use iced::advanced::text::Renderer as _;
+
+        let state = tree.state.downcast_mut::<EllipsizedTextState>();
+        let font = self.font.unwrap_or_else(|| renderer.default_font());
+        // 省略・折り返しなし（f32::INFINITY）を表す固定キー `-1` で EllipsizedText と L2 キャッシュを共有
+        let quantized_w = -1i32;
+        let size_bits = self.size.0.to_bits();
+        let l1_hit = state.last_key.as_ref().is_some_and(|(s, w, sz, f)| {
+            s.as_str() == self.content.as_ref()
+                && *w == quantized_w
+                && *sz == size_bits
+                && *f == font
+        });
+
+        if !l1_hit {
+            let cached = ELLIPSIZED_PARAGRAPH_CACHE
+                .with(|cache| cache.borrow().get(&self.content, quantized_w, size_bits, &font));
+
+            state.paragraph = if let Some(paragraph) = cached {
+                paragraph
+            } else {
+                let shaping = select_shaping(&self.content);
+                let built = make_single_line_paragraph(
+                    &self.content,
+                    f32::INFINITY,
+                    font,
+                    self.size,
+                    shaping,
+                );
+                ELLIPSIZED_PARAGRAPH_CACHE.with(|cache| {
+                    cache.borrow_mut().insert(
+                        &self.content,
+                        quantized_w,
+                        size_bits,
+                        font,
+                        built.clone(),
+                    );
+                });
+                built
+            };
+            state.last_key = Some((self.content.to_string(), quantized_w, size_bits, font));
+        }
+
+        let resolved = limits.resolve(Length::Shrink, Length::Shrink, state.paragraph.min_bounds());
+        layout::Node::new(resolved)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        use iced::advanced::text::Renderer as _;
+
+        let state = tree.state.downcast_ref::<EllipsizedTextState>();
+        let color = self.color.unwrap_or(style.text_color);
+        renderer.fill_paragraph(&state.paragraph, layout.bounds().position(), color, *viewport);
+    }
+}
+
+impl<'a, Message: 'a> From<CachedText<'a>> for Element<'a, Message, iced::Theme, iced::Renderer> {
+    fn from(w: CachedText<'a>) -> Self {
+        Self::new(w)
+    }
+}
+
 impl<'a, Message: 'a> From<EllipsizedText> for Element<'a, Message, iced::Theme, iced::Renderer> {
     fn from(w: EllipsizedText) -> Self {
         Self::new(w)
@@ -631,5 +761,34 @@ mod tests {
             cache.insert(&name, 800, size_bits, font, p.clone());
         }
         assert!(cache.len <= MAX_PARAGRAPH_CACHE_ENTRIES);
+    }
+
+    #[test]
+    fn test_cached_text_uses_infinite_width_key_without_colliding_with_ellipsized() {
+        let mut cache = ParagraphCache::default();
+        let font = Font::DEFAULT;
+        let size = Pixels(13.0);
+        let size_bits = size.0.to_bits();
+        let p_full = make_single_line_paragraph(
+            "src/views/changes.rs",
+            f32::INFINITY,
+            font,
+            size,
+            adv_text::Shaping::Basic,
+        );
+        let p_ellipsized = make_single_line_paragraph(
+            "src/views/...",
+            100.0,
+            font,
+            size,
+            adv_text::Shaping::Basic,
+        );
+
+        cache.insert("src/views/changes.rs", -1, size_bits, font, p_full);
+        cache.insert("src/views/changes.rs", 400, size_bits, font, p_ellipsized);
+
+        assert!(cache.get("src/views/changes.rs", -1, size_bits, &font).is_some());
+        assert!(cache.get("src/views/changes.rs", 400, size_bits, &font).is_some());
+        assert_eq!(cache.len, 2);
     }
 }

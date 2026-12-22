@@ -756,7 +756,7 @@ impl ChangesApp {
                 } else {
                     self.viewport_height
                 };
-                if (self.scroll_offset_y - new_offset).abs() < 0.5
+                if (self.scroll_offset_y - new_offset).abs() < 1.0
                     && (self.viewport_height - effective_height).abs() < 0.5
                 {
                     return Task::none();
@@ -1664,7 +1664,7 @@ impl ChangesApp {
             text("Branch:").size(13),
             text(branch_label)
                 .size(13)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BranchCurrent)),
+                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::BranchCurrent)),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -1675,7 +1675,7 @@ impl ChangesApp {
                     .font(ICON_FONT)
                     .size(13)
                     .color(crate::theme::color(
-                        crate::theme::current_resolved_theme(),
+                        resolved_theme,
                         crate::theme::ColorKey::GitRenamed,
                     )),
             )
@@ -1699,7 +1699,7 @@ impl ChangesApp {
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),
-                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+                crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg),
             ));
         }
 
@@ -1753,7 +1753,7 @@ impl ChangesApp {
                         ]
                         .spacing(4)
                         .align_y(Alignment::Center),
-                        crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+                        crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg),
                     ))
                     .push({
                         let mut abort_btn = button(text("Abort").size(12)).padding([2, 8]);
@@ -1780,7 +1780,7 @@ impl ChangesApp {
                         ]
                         .spacing(4)
                         .align_y(Alignment::Center),
-                        crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeErrorBg),
+                        crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeErrorBg),
                     ))
                     .push({
                         let mut unlock_btn = button(
@@ -1976,15 +1976,19 @@ impl ChangesApp {
             }
         }
         self.row_offsets.clear();
-        self.row_offsets.reserve(self.cached_rows.len() + 1);
-        let mut y = 0.0_f32;
-        self.row_offsets.push(y);
-        for row in &self.cached_rows {
-            y += match row {
-                CachedRow::Header { .. } => HEADER_ROW_HEIGHT,
-                CachedRow::File { .. } => ROW_HEIGHT,
-            };
+        // Unmerged / Ignored タブはヘッダー行を含まず全行固定高さ（ROW_HEIGHT）なので、
+        // 可変高さ用の累積オフセット配列（row_offsets）は StagedUnstaged タブのみ構築する。
+        if self.active_tab == ActiveTab::StagedUnstaged {
+            self.row_offsets.reserve(self.cached_rows.len() + 1);
+            let mut y = 0.0_f32;
             self.row_offsets.push(y);
+            for row in &self.cached_rows {
+                y += match row {
+                    CachedRow::Header { .. } => HEADER_ROW_HEIGHT,
+                    CachedRow::File { .. } => ROW_HEIGHT,
+                };
+                self.row_offsets.push(y);
+            }
         }
     }
 
@@ -1992,6 +1996,8 @@ impl ChangesApp {
     fn view_file_list(&self) -> Element<'_, Message> {
         let lang = self.lang();
         let is_filtering = !self.filter_text.trim().is_empty();
+        let resolved_theme = crate::theme::current_resolved_theme();
+        let colors = FileRowColors::from_theme(resolved_theme);
 
         // 表示行が1件もない場合はプレースホルダーを中央表示
         if self.cached_rows.is_empty() {
@@ -2005,7 +2011,7 @@ impl ChangesApp {
             return container(
                 text(tr(lang, key))
                     .size(13)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
+                    .color(colors.text_muted),
             )
             .width(Length::Fill)
             .height(Length::Fill)
@@ -2015,15 +2021,29 @@ impl ChangesApp {
             .into();
         }
 
-        // 仮想スクロール: 事前計算済みの累積 Y 座標配列から O(log N) で描画対象範囲を算出
-        let overscan = 3usize;
-        let (start, end, top_spacer, bottom_spacer) =
-            crate::views::compute_virtual_window_from_offsets(
+        // 仮想スクロール:
+        // - Unmerged / Ignored タブは全行固定高さ（ROW_HEIGHT）のため O(1) 算出を使用
+        // - StagedUnstaged タブはヘッダー行を含むため累積 Y 座標配列から O(log N) で算出
+        let overscan = 2usize;
+        let effective_scroll = (self.scroll_offset_y - LIST_VERTICAL_PADDING).max(0.0);
+        let (start, end, top_spacer, bottom_spacer) = match self.active_tab {
+            ActiveTab::Unmerged | ActiveTab::Ignored => {
+                crate::views::compute_fixed_virtual_window(
+                    self.cached_rows.len(),
+                    ROW_HEIGHT,
+                    effective_scroll,
+                    self.viewport_height,
+                    overscan,
+                )
+            }
+            ActiveTab::StagedUnstaged => crate::views::compute_virtual_window_from_offsets(
                 &self.row_offsets,
-                (self.scroll_offset_y - LIST_VERTICAL_PADDING).max(0.0),
+                effective_scroll,
                 self.viewport_height,
                 overscan,
-            );
+            ),
+        };
+        let max_total_chars = ((self.window_size.width - 100.0).max(200.0) / 7.2) as usize;
 
         let mut content = Column::new().width(Length::Fill);
         // スペーサーは高さ 0.0 でも常に配置し、先頭・末尾境界で
@@ -2046,16 +2066,12 @@ impl ChangesApp {
                     } else {
                         format!("{count}")
                     };
-                    let text_primary = crate::theme::color(
-                        crate::theme::current_resolved_theme(),
-                        crate::theme::ColorKey::TextPrimary,
-                    );
                     let mut left_row = row![
-                        text(arrow).size(11).color(text_primary),
+                        text(arrow).size(11).color(colors.text_primary),
                         text(format!("{title} ({count_str})"))
                             .size(13)
                             .font(crate::fonts::ui_bold_font())
-                            .color(text_primary),
+                            .color(colors.text_primary),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center);
@@ -2068,17 +2084,18 @@ impl ChangesApp {
                             ]
                             .spacing(4)
                             .align_y(Alignment::Center),
-                            crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeErrorBg),
+                            colors.badge_error_bg,
                         ));
                     }
 
+                    let header_text_color = colors.text_primary;
                     let toggle_btn = button(left_row)
                         .width(Length::Fill)
                         .height(22.0)
                         .padding([0, 4])
-                        .style(|theme, _status| button::Style {
+                        .style(move |_theme, _status| button::Style {
                             background: Some(Background::Color(Color::TRANSPARENT)),
-                            text_color: crate::theme::ColorKey::TextPrimary.from_iced(theme),
+                            text_color: header_text_color,
                             ..Default::default()
                         })
                         .on_press(Message::ToggleSection(*section));
@@ -2133,7 +2150,14 @@ impl ChangesApp {
                         ContextSection::Unstaged => &self.snapshot.unstaged[*index],
                         ContextSection::Ignored => &self.snapshot.ignored[*index],
                     };
-                    content = content.push(self.view_file_row(*section, *index, fc, *is_even));
+                    content = content.push(self.view_file_row(
+                        *section,
+                        *index,
+                        fc,
+                        *is_even,
+                        max_total_chars,
+                        &colors,
+                    ));
                 }
             }
         }
@@ -2217,24 +2241,25 @@ fn tab_button<'a>(
     .into()
 }
 
-/// 長いファイルパスの中央を `...` で省略します。
-fn truncate_path_middle(path: &str, max_chars: usize) -> String {
+/// 長いファイルパスの中央を `...` で省略します。省略不要な場合は `Cow::Borrowed` を返し、
+/// 不要な `String` 確保を避けます。
+fn truncate_path_middle(path: &str, max_chars: usize) -> Cow<'_, str> {
     if max_chars < 10 {
-        return path.to_string();
+        return Cow::Borrowed(path);
     }
     if path.is_ascii() {
         if path.len() <= max_chars {
-            return path.to_string();
+            return Cow::Borrowed(path);
         }
         let keep_head = (max_chars - 3) / 2;
         let keep_tail = max_chars - 3 - keep_head;
         let head = &path[..keep_head];
         let tail = &path[path.len() - keep_tail..];
-        return format!("{head}...{tail}");
+        return Cow::Owned(format!("{head}...{tail}"));
     }
     let total_chars = path.chars().count();
     if total_chars <= max_chars {
-        return path.to_string();
+        return Cow::Borrowed(path);
     }
     let keep_head = (max_chars - 3) / 2;
     let keep_tail = max_chars - 3 - keep_head;
@@ -2250,7 +2275,7 @@ fn truncate_path_middle(path: &str, max_chars: usize) -> String {
             break;
         }
     }
-    format!("{}...{}", &path[..head_end], &path[tail_start..])
+    Cow::Owned(format!("{}...{}", &path[..head_end], &path[tail_start..]))
 }
 
 /// ファイルパスを `(親ディレクトリパス, ファイル名)` に分割します（ゼロアロケーション）。
@@ -2285,10 +2310,7 @@ fn format_continuous_path_parts(
             if file_name.chars().count() <= max_total_chars {
                 (None, Cow::Borrowed(file_name))
             } else {
-                (
-                    None,
-                    Cow::Owned(truncate_path_middle(file_name, max_total_chars)),
-                )
+                (None, truncate_path_middle(file_name, max_total_chars))
             }
         }
         Some(dir) => {
@@ -2300,18 +2322,18 @@ fn format_continuous_path_parts(
                 let avail_for_dir = max_total_chars.saturating_sub(name_len);
                 if avail_for_dir >= 10 {
                     (
-                        Some(Cow::Owned(truncate_path_middle(dir, avail_for_dir))),
+                        Some(truncate_path_middle(dir, avail_for_dir)),
                         Cow::Borrowed(file_name),
                     )
                 } else if max_total_chars >= 14 {
                     (
                         Some(Cow::Borrowed(".../")),
-                        Cow::Owned(truncate_path_middle(file_name, max_total_chars - 4)),
+                        truncate_path_middle(file_name, max_total_chars - 4),
                     )
                 } else {
                     (
                         Some(Cow::Borrowed(".../")),
-                        Cow::Owned(truncate_path_middle(file_name, max_total_chars)),
+                        truncate_path_middle(file_name, max_total_chars),
                     )
                 }
             }
@@ -2327,37 +2349,35 @@ impl ChangesApp {
         index: usize,
         fc: &'a FileChange,
         is_even: bool,
+        max_total_chars: usize,
+        colors: &FileRowColors,
     ) -> Element<'a, Message> {
         let lang = self.lang();
         let selected = self.selected_section == Some(section)
+            && !self.selected_paths.is_empty()
             && self.selected_paths.contains(fc.path.as_str());
-        let code_color = status_code_color(&fc.status_code);
-        let theme = crate::theme::current_resolved_theme();
-        let text_primary = crate::theme::color(theme, crate::theme::ColorKey::TextPrimary);
-        let text_muted = crate::theme::color(theme, crate::theme::ColorKey::TextMuted);
+        let code_color = status_code_color_with_colors(&fc.status_code, colors);
 
-        let max_total_chars = ((self.window_size.width - 100.0).max(200.0) / 7.2) as usize;
         let (dir_opt, display_name) = format_continuous_path_parts(&fc.path, max_total_chars);
 
         let mut path_row = row![].spacing(0).align_y(Alignment::Center);
         if let Some(dir) = dir_opt {
             path_row = path_row.push(
-                text(dir)
+                crate::views::table_utils::cached_text(dir)
                     .size(13)
-                    .wrapping(text::Wrapping::None)
-                    .color(text_muted),
+                    .color(colors.text_muted),
             );
         }
         path_row = path_row.push(
-            text(display_name)
+            crate::views::table_utils::cached_text(display_name)
                 .size(13)
-                .wrapping(text::Wrapping::None)
-                .color(text_primary),
+                .color(colors.text_primary),
         );
 
         let mut row_content = row![
             text(&fc.status_code)
                 .size(13)
+                .wrapping(text::Wrapping::None)
                 .color(code_color)
                 .width(28.0)
                 .align_x(Alignment::Center),
@@ -2371,49 +2391,74 @@ impl ChangesApp {
             let max_old_chars = (max_total_chars / 2).max(20);
             let display_old = truncate_path_middle(old, max_old_chars);
             row_content = row_content.push(
-                text(format!("[← {display_old}]"))
+                crate::views::table_utils::cached_text(format!("[← {display_old}]"))
                     .size(13)
-                    .wrapping(text::Wrapping::None)
-                    .color(text_muted),
+                    .color(colors.text_muted),
             );
         }
         if let Some(sub) = &fc.submodule_summary {
-            let sub_color = crate::theme::color(theme, crate::theme::ColorKey::GitRenamed);
+            let sub_color = colors.git_renamed;
             if sub.old_commit != sub.new_commit {
                 let old_c = short_submodule_commit(sub.old_commit.as_deref());
                 let new_c = short_submodule_commit(sub.new_commit.as_deref());
                 row_content = row_content.push(
-                    text(format!("[Submodule: {old_c} → {new_c}]"))
-                        .size(13)
-                        .wrapping(text::Wrapping::None)
-                        .color(sub_color),
+                    crate::views::table_utils::cached_text(format!(
+                        "[Submodule: {old_c} → {new_c}]"
+                    ))
+                    .size(13)
+                    .color(sub_color),
                 );
             } else {
                 if sub.has_modified_content {
                     row_content = row_content.push(
-                        text(format!("[{}]", tr(lang, TextKey::SubmoduleModifiedContent)))
-                            .size(13)
-                            .wrapping(text::Wrapping::None)
-                            .color(sub_color),
+                        crate::views::table_utils::cached_text(format!(
+                            "[{}]",
+                            tr(lang, TextKey::SubmoduleModifiedContent)
+                        ))
+                        .size(13)
+                        .color(sub_color),
                     );
                 }
                 if sub.has_untracked_content {
                     row_content = row_content.push(
-                        text(format!("[{}]", tr(lang, TextKey::SubmoduleUntrackedContent)))
-                            .size(13)
-                            .wrapping(text::Wrapping::None)
-                            .color(sub_color),
+                        crate::views::table_utils::cached_text(format!(
+                            "[{}]",
+                            tr(lang, TextKey::SubmoduleUntrackedContent)
+                        ))
+                        .size(13)
+                        .color(sub_color),
                     );
                 }
             }
         }
 
+        let row_selected_bg = colors.row_selected_bg;
+        let row_hover_bg = colors.row_hover_bg;
+        let row_alt_bg = colors.row_alt_bg;
+        let row_text_color = colors.text_primary;
         let row_btn = button(row_content)
             .width(Length::Fill)
             .height(ROW_HEIGHT)
             .padding([2, 6])
-            .style(move |theme, status| {
-                crate::views::table_row_button_style(theme, status, selected, is_even)
+            .style(move |_theme, status| {
+                let bg = if selected {
+                    row_selected_bg
+                } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                    row_hover_bg
+                } else if is_even {
+                    row_alt_bg
+                } else {
+                    Color::TRANSPARENT
+                };
+                button::Style {
+                    background: Some(Background::Color(bg)),
+                    text_color: row_text_color,
+                    border: Border {
+                        radius: 0.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
             })
             .on_press(Message::RowClicked { section, index });
 
@@ -3012,7 +3057,7 @@ impl ChangesApp {
                         let btn = button(text(first_line).size(13))
                             .width(Length::Fill)
                             .on_press(Message::SelectCommitHistory(msg.clone()));
-                        list = list.push(crate::views::info_tooltip(btn, msg.as_str()));
+                        list = list.push(crate::views::lazy_info_tooltip(btn, msg.as_str()));
                     }
                 }
                 column![
@@ -3902,19 +3947,59 @@ fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
     h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
 
-/// ステータスコードに応じた表示色を返します。
-fn status_code_color(code: &str) -> Color {
-    let theme = crate::theme::current_resolved_theme();
-    match code.trim() {
-        "M" | "T" => crate::theme::color(theme, crate::theme::ColorKey::GitModified),
-        "A" => crate::theme::color(theme, crate::theme::ColorKey::GitAdded),
-        "D" => crate::theme::color(theme, crate::theme::ColorKey::GitDeleted),
-        "R" | "C" => crate::theme::color(theme, crate::theme::ColorKey::GitRenamed),
-        "UU" | "AA" | "DD" | "AU" | "UA" | "DU" | "UD" => {
-            crate::theme::color(theme, crate::theme::ColorKey::GitConflict)
+/// ファイル一覧描画で共通利用する解決済みテーマカラー群（`view_file_list()` ごとに1回だけ算出）。
+struct FileRowColors {
+    text_primary: Color,
+    text_secondary: Color,
+    text_muted: Color,
+    git_modified: Color,
+    git_added: Color,
+    git_deleted: Color,
+    git_renamed: Color,
+    git_conflict: Color,
+    badge_error_bg: Color,
+    row_selected_bg: Color,
+    row_hover_bg: Color,
+    row_alt_bg: Color,
+}
+
+impl FileRowColors {
+    fn from_theme(theme: crate::theme::ResolvedTheme) -> Self {
+        Self {
+            text_primary: crate::theme::color(theme, crate::theme::ColorKey::TextPrimary),
+            text_secondary: crate::theme::color(theme, crate::theme::ColorKey::TextSecondary),
+            text_muted: crate::theme::color(theme, crate::theme::ColorKey::TextMuted),
+            git_modified: crate::theme::color(theme, crate::theme::ColorKey::GitModified),
+            git_added: crate::theme::color(theme, crate::theme::ColorKey::GitAdded),
+            git_deleted: crate::theme::color(theme, crate::theme::ColorKey::GitDeleted),
+            git_renamed: crate::theme::color(theme, crate::theme::ColorKey::GitRenamed),
+            git_conflict: crate::theme::color(theme, crate::theme::ColorKey::GitConflict),
+            badge_error_bg: crate::theme::color(theme, crate::theme::ColorKey::BadgeErrorBg),
+            row_selected_bg: crate::theme::color(theme, crate::theme::ColorKey::RowSelectedBg),
+            row_hover_bg: crate::theme::color(theme, crate::theme::ColorKey::TableRowHoverBg),
+            row_alt_bg: crate::theme::color(theme, crate::theme::ColorKey::TableRowAltBg),
         }
-        _ => crate::theme::color(theme, crate::theme::ColorKey::TextSecondary),
     }
+}
+
+/// 事前解決済みカラー群を使ってステータスコードに応じた表示色を返します。
+#[inline]
+fn status_code_color_with_colors(code: &str, colors: &FileRowColors) -> Color {
+    match code.trim() {
+        "M" | "T" => colors.git_modified,
+        "A" => colors.git_added,
+        "D" => colors.git_deleted,
+        "R" | "C" => colors.git_renamed,
+        "UU" | "AA" | "DD" | "AU" | "UA" | "DU" | "UD" => colors.git_conflict,
+        _ => colors.text_secondary,
+    }
+}
+
+/// ステータスコードに応じた表示色を返します。
+#[allow(dead_code)]
+fn status_code_color(code: &str) -> Color {
+    let colors = FileRowColors::from_theme(crate::theme::current_resolved_theme());
+    status_code_color_with_colors(code, &colors)
 }
 
 
