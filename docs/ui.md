@@ -162,7 +162,7 @@
     - ラベル、`text_input`、`text_editor`、チェックボックス (`text_size(13)`)
     - リスト／表領域内のテキスト要素（ファイル名、ステータスコード、リネーム元パス・Submodule 補足、親ディレクトリ列、ブランチ名、タグ名、短縮ハッシュ、日時）
     - 標準フッターボタン（`[Commit]`, `[Close]` 等）
-  - **補助・コンパクト UI (`12.0`)**: ヘッダー内のコンパクトボタン（`[Stash...]`, `[Abort]`, `[Continue]`, `[Unlock]`）、バッジ内テキスト。
+  - **補助・コンパクト UI (`12.0`)**: ヘッダー内のコンパクトボタン（`[Stash...]`, `[Log]`, `[Abort]`, `[Continue]`, `[Unlock]`）、バッジ内テキスト。
   - **極小記号 (`11.0`)**: 折りたたみトグル矢印（`▼` / `▶`）。
 - **余白・スペーシング・コントロール寸法**:
   - **ウィンドウ／パネル外側余白**:
@@ -391,7 +391,7 @@
     - `Branch:` ラベルは通常色のまま、現在ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調する。
     - `GLOBE` アイコンおよび `[↑ N / ↓ M]` を表示する。
     - Detached HEAD 時は `DETACHED HEAD` バッジを表示する。
-    - 右端に `[Stash...]` `[Stashes (N)]` `[↻]` を配置する。
+    - 右端に `[Stash...]` `[Stashes (N)]` `[Log]` `[↻]` を配置する。
   - **3 行目**:
     - 特殊ステータス検知時（`[! MERGING] [Abort] [Continue]`）および `index.lock` 残留検知時（`[! index.lock] [ロック解除]`）のみ表示し、通常時は行ごと非表示にする。
     - `[Abort]` 押下時は誤操作防止のため確認モーダルを表示する。
@@ -460,7 +460,7 @@
 | CrustGit - Changes                                    [_][ ][X] |
 +-----------------------------------------------------------------+
 | [icon] Changes | <working_dir>                                  |
-| Branch: main (GLOBE) [↑2 / ↓1]  [Stash...] [Stashes (2)] [↻] |
+| Branch: main (GLOBE) [↑2 / ↓1]  [Stash...] [Stashes (2)] [Log] [↻] |
 | [ Filter files...                                         ] [x] |
 | [ Staged/Unstaged (5) ] [ Ignored ]                             |
 
@@ -469,7 +469,7 @@
 | CrustGit - Changes                                    [_][ ][X] |
 +-----------------------------------------------------------------+
 | [icon] Changes | <working_dir>                                  |
-| Branch: main (GLOBE) [↑2 / ↓1]  [Stash...] [Stashes (2)] [↻] |
+| Branch: main (GLOBE) [↑2 / ↓1]  [Stash...] [Stashes (2)] [Log] [↻] |
 | Status: [! MERGING] [Abort] [Continue] [! index.lock] [Unlock]  |
 | [ Filter files...                                         ] [x] |
 | [ Unmerged (1) ] [ Staged/Unstaged (5) ] [ Ignored (1) ]        |

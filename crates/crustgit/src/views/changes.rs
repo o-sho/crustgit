@@ -264,6 +264,8 @@ pub enum Message {
     OpenStashTodo,
     /// Stashes (N) ボタン押下。
     OpenStashManagerTodo,
+    /// Log ボタン押下（現在のブランチの Logs 画面を起動）。
+    OpenLog,
     /// Create Stash モーダル内メッセージ。
     CreateStash(crate::views::stash::CreateStashMsg),
     /// Message History モーダルを開く。
@@ -1206,6 +1208,11 @@ impl ChangesApp {
                 let full_str = full.to_string_lossy().to_string();
                 self.spawn_sub_exe(&["logs", &wd, &full_str]);
             }
+            Message::OpenLog => {
+                self.context_menu = None;
+                let wd = self.working_dir.to_string_lossy().to_string();
+                self.spawn_sub_exe(&["logs", &wd]);
+            }
             Message::MenuOpenInExplorer(path) => {
                 self.context_menu = None;
                 let trimmed = path.trim_end_matches(&['/', '\\'][..]);
@@ -1721,6 +1728,18 @@ impl ChangesApp {
                 )
                 .padding([3, 8])
                 .on_press(Message::OpenStashManagerTodo),
+            )
+            .push(
+                button(
+                    row![
+                        text(icons::LOG.to_string()).font(ICON_FONT).size(13),
+                        text("Log").size(12),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                )
+                .padding([3, 8])
+                .on_press(Message::OpenLog),
             )
             .push(
                 button(

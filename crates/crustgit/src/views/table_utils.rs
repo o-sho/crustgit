@@ -443,15 +443,15 @@ impl ParagraphCache {
         font: &Font,
     ) -> Option<CachedParagraph> {
         let hash = Self::hash_key(content, quantized_w, size_bits, font);
-        if let Some(bucket) = self.current.get(&hash) {
-            if let Some(entry) = bucket.iter().find(|e| {
+        if let Some(bucket) = self.current.get(&hash)
+            && let Some(entry) = bucket.iter().find(|e| {
                 e.quantized_w == quantized_w
                     && e.size_bits == size_bits
                     && &e.font == font
                     && e.content.as_str() == content
-            }) {
-                return Some(entry.paragraph.clone());
-            }
+            })
+        {
+            return Some(entry.paragraph.clone());
         }
         let promoted = self.previous.get(&hash).and_then(|bucket| {
             bucket
@@ -478,16 +478,16 @@ impl ParagraphCache {
         paragraph: CachedParagraph,
     ) {
         let hash = Self::hash_key(content, quantized_w, size_bits, &font);
-        if let Some(bucket) = self.current.get_mut(&hash) {
-            if let Some(existing) = bucket.iter_mut().find(|e| {
+        if let Some(bucket) = self.current.get_mut(&hash)
+            && let Some(existing) = bucket.iter_mut().find(|e| {
                 e.quantized_w == quantized_w
                     && e.size_bits == size_bits
                     && e.font == font
                     && e.content.as_str() == content
-            }) {
-                existing.paragraph = paragraph;
-                return;
-            }
+            })
+        {
+            existing.paragraph = paragraph;
+            return;
         }
         if self.current_len >= MAX_PARAGRAPH_CACHE_ENTRIES_PER_GEN {
             self.previous = std::mem::take(&mut self.current);
