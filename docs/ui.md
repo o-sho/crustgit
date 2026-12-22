@@ -621,7 +621,7 @@ Select Date Range画面
 
 ## 4. Branch / Tag 画面
 
-- **基本サイズ**: 初期 `900 x 650` px / 最小 `640 x 450` px
+- **基本サイズ**: 初期 `640 x 480` px / 最小 `600 x 420` px
 - **タブ構成・スクロール領域**:
   - **上部固定ヘッダー**:
     - `[icon] Branch / Tag | <path>`
@@ -705,7 +705,7 @@ Select Date Range画面
     - `Log`（`--target <branch>` で Logs 画面を起動）
     - `Copy Name`（特殊状態ロック中も有効）
     - `Copy Commit Info`（特殊状態ロック中も有効。押下時に `git log -1` を非同期実行してコミット詳細をコピー）
-    - `Rename`（`main`・`master` 以外かつ未追跡時のみ）
+    - `Rename`（`main`・`master` 以外かつ未追跡または `[remote deleted]` 時のみ）
     - `Delete`（非現在ブランチ時のみ、未マージ時は 2 段階強制削除確認）
   - **Remote Branch**:
     - `Switch (Create local track)`

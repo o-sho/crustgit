@@ -271,6 +271,9 @@ pub enum TextKey {
     ClearAllStashesTitle,
     StashManagerTitle,
     // Branch & Tag
+    CreateNewBranchTitle,
+    BranchNameLabel,
+    NewNameLabel,
     RenameBranchTitle,
     DeleteBranchTitle,
     ForceDeleteBranchTitle,
@@ -1023,6 +1026,12 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::Ja, TextKey::StashManagerTitle) => "Stash マネージャー",
         (Lang::En, TextKey::StashManagerTitle) => "Stash Manager",
         // Branch & Tag
+        (Lang::Ja, TextKey::CreateNewBranchTitle) => "新規ブランチ作成",
+        (Lang::En, TextKey::CreateNewBranchTitle) => "Create New Branch",
+        (Lang::Ja, TextKey::BranchNameLabel) => "ブランチ名:",
+        (Lang::En, TextKey::BranchNameLabel) => "Branch Name:",
+        (Lang::Ja, TextKey::NewNameLabel) => "新しい名前:",
+        (Lang::En, TextKey::NewNameLabel) => "New Name:",
         (Lang::Ja, TextKey::RenameBranchTitle) => "ブランチ名の変更",
         (Lang::En, TextKey::RenameBranchTitle) => "Rename Branch",
         (Lang::Ja, TextKey::DeleteBranchTitle) => "ブランチの削除",

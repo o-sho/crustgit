@@ -155,6 +155,7 @@ enum FlatRow {
 struct CreateBranchDialogState {
     name: String,
     base_ref: String,
+    base_tooltip: Option<String>,
     switch_after_create: bool,
     behind_upstream: Option<(String, u32)>,
     use_upstream: bool,
@@ -244,6 +245,10 @@ enum Message {
     PushTag(String),
     RequestDeleteTag(String, bool),
     // Create Branch モーダル
+    CreateBranchBaseTooltipLoaded {
+        base_ref: String,
+        tooltip: Option<String>,
+    },
     CreateBranchNameChanged(String),
     CreateBranchSwitchToggled(bool),
     CreateBranchUseUpstreamToggled(bool),
@@ -1038,12 +1043,29 @@ impl BranchTagView {
                 let use_upstream = behind_upstream.is_some();
                 self.create_dialog = Some(CreateBranchDialogState {
                     name: String::new(),
-                    base_ref,
+                    base_ref: base_ref.clone(),
+                    base_tooltip: None,
                     switch_after_create: true,
                     behind_upstream,
                     use_upstream,
                     force_no_track,
                 });
+                let dir = self.working_dir.clone();
+                return Task::perform(
+                    async move {
+                        let (tx, rx) = oneshot::channel();
+                        let rev = base_ref.clone();
+                        thread::spawn(move || {
+                            let tip = fetch_commit_tooltip(&dir, &rev);
+                            let _ = tx.send(tip);
+                        });
+                        (base_ref, rx.await.ok().flatten())
+                    },
+                    |(base_ref, tooltip)| Message::CreateBranchBaseTooltipLoaded {
+                        base_ref,
+                        tooltip,
+                    },
+                );
             }
             Message::OpenRenameBranch(old_name) => {
                 self.context_menu = None;
@@ -1146,6 +1168,13 @@ impl BranchTagView {
                     remote_name,
                     delete_remote: false,
                 });
+            }
+            Message::CreateBranchBaseTooltipLoaded { base_ref, tooltip } => {
+                if let Some(d) = &mut self.create_dialog
+                    && d.base_ref == base_ref
+                {
+                    d.base_tooltip = tooltip;
+                }
             }
             Message::CreateBranchNameChanged(v) => {
                 if let Some(d) = &mut self.create_dialog {
@@ -2052,7 +2081,7 @@ impl BranchTagView {
 
                     let can_rename = item.name != "main"
                         && item.name != "master"
-                        && item.upstream.is_none()
+                        && (item.upstream.is_none() || item.is_gone)
                         && !locked;
                     items = items.push(menu_item(
                         icons::PENCIL,
@@ -2269,11 +2298,35 @@ impl BranchTagView {
             .or_else(|| d.base_ref.strip_prefix("refs/tags/"))
             .unwrap_or(&d.base_ref);
 
+        let resolved_theme = crate::theme::current_resolved_theme();
+        let base_label: Element<'a, Message> = {
+            let label = row![
+                text(format!("Base: {base_display}"))
+                    .size(12)
+                    .color(crate::theme::color(
+                        resolved_theme,
+                        crate::theme::ColorKey::TextSecondary,
+                    )),
+                text(ICON_INFO)
+                    .font(ICON_FONT)
+                    .size(12)
+                    .color(crate::theme::color(
+                        resolved_theme,
+                        crate::theme::ColorKey::TextSecondary,
+                    )),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center);
+            if let Some(tip) = &d.base_tooltip {
+                crate::views::info_tooltip(label, tip.as_str())
+            } else {
+                label.into()
+            }
+        };
+
         let mut col = column![
-            text("Create New Branch").size(16),
-            text(format!("Base: {base_display}"))
-                .size(12)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary)),
+            text(tr(self.lang, TextKey::CreateNewBranchTitle)).size(16),
+            base_label,
         ]
         .spacing(10)
         .width(440);
@@ -2286,7 +2339,7 @@ impl BranchTagView {
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),
-                crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+                crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg),
             ));
             col = col.push(
                 checkbox(d.use_upstream)
@@ -2298,10 +2351,16 @@ impl BranchTagView {
         }
 
         col = col.push(
-            text_input("New branch name", &d.name)
-                .on_input(Message::CreateBranchNameChanged)
-                .on_submit(Message::ConfirmCreateBranch)
-                .size(13),
+            row![
+                text(tr(self.lang, TextKey::BranchNameLabel)).size(13),
+                text_input("New branch name", &d.name)
+                    .on_input(Message::CreateBranchNameChanged)
+                    .on_submit(Message::ConfirmCreateBranch)
+                    .size(13)
+                    .width(Length::Fill),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
         );
         col = col.push(
             checkbox(d.switch_after_create)
@@ -2340,10 +2399,16 @@ impl BranchTagView {
                 text(format!("From: {}", d.old_name))
                     .size(12)
                     .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary)),
-                text_input("New branch name", &d.new_name)
-                    .on_input(Message::RenameNewNameChanged)
-                    .on_submit(Message::ConfirmRenameBranch)
-                    .size(13),
+                row![
+                    text(tr(self.lang, TextKey::NewNameLabel)).size(13),
+                    text_input("New branch name", &d.new_name)
+                        .on_input(Message::RenameNewNameChanged)
+                        .on_submit(Message::ConfirmRenameBranch)
+                        .size(13)
+                        .width(Length::Fill),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
                 row![
                     space::horizontal(),
                     ok_btn,
@@ -2424,12 +2489,17 @@ impl BranchTagView {
                 delete_remote,
             } => {
                 col = col.push(text(tr(self.lang, TextKey::DeleteTagTitle)).size(16));
-                col = col.push(text(format!("Delete tag `{name}`?")).size(13));
+                col = col.push(
+                    text(tr(self.lang, TextKey::ConfirmDeleteTag).replace("{name}", name)).size(13),
+                );
                 if *can_delete_remote {
                     let r_label = remote_name.as_deref().unwrap_or("origin");
                     col = col.push(
                         checkbox(*delete_remote)
-                            .label(format!("Also delete from remote `{r_label}`"))
+                            .label(
+                                tr(self.lang, TextKey::DeleteTagAlsoRemote)
+                                    .replace("{remote}", r_label),
+                            )
                             .on_toggle(Message::DeleteTagRemoteToggled)
                             .size(15)
                             .text_size(13),
@@ -2452,19 +2522,19 @@ impl BranchTagView {
         modal_backdrop(col)
     }
 
-    /// エラーメッセージ表示用モーダルダイアログの UI を構築します（Copy / OK ボタン付き）。
+    /// エラーメッセージ表示用モーダルダイアログの UI を構築します（Copy / Close ボタン付き）。
     fn view_error_modal<'a>(&'a self, err: &'a str) -> Element<'a, Message> {
         crate::views::message_modal(
             crate::views::ModalSeverity::Error,
-            "Error",
-            scrollable(text(err).size(13)).height(Length::Shrink),
+            tr(self.lang, TextKey::OperationFailedTitle),
+            scrollable(text(err).size(13)).height(Length::Fixed(120.0)),
             460.0,
             Some(crate::views::ModalCopy {
                 tooltip_label: tr(self.lang, TextKey::CopyButton),
                 on_press: Message::CopyError,
             }),
             vec![
-                button(text("OK").size(13))
+                button(text(tr(self.lang, TextKey::CloseButton)).size(13))
                     .padding([6, 16])
                     .on_press(Message::DismissError)
                     .into(),
@@ -2750,6 +2820,52 @@ fn format_commit_info(output: &str) -> Result<String, String> {
     let subject = parts.next().map(str::trim).unwrap_or("");
     Ok(format!(
         "Commit: {hash}\nDate: {date}\nCommitter: {committer}\nMessage: {subject}"
+    ))
+}
+
+/// ツールチップに表示するコミットメッセージ1行目の最大文字数。
+const BASE_TOOLTIP_MSG_MAX_CHARS: usize = 80;
+
+/// 指定参照が指すコミット情報（Author / フルハッシュ / 日時 / 件名1行目）をツールチップ用に取得します。
+fn fetch_commit_tooltip(working_dir: &Path, full_ref: &str) -> Option<String> {
+    let mut cmd = new_git_command(working_dir, false);
+    cmd.args([
+        "log",
+        "-1",
+        "--date=format-local:%Y/%m/%d %H:%M:%S",
+        "--format=%an%x1f%H%x1f%cd%x1f%s",
+        full_ref,
+        "--",
+    ])
+    .stdin(Stdio::null());
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    format_commit_tooltip(&stdout)
+}
+
+/// `git log -1 --format=%an%x1f%H%x1f%cd%x1f%s` の出力をツールチップ用テキストへ整形します。
+fn format_commit_tooltip(output: &str) -> Option<String> {
+    let line = output.trim_matches(|c| c == '\r' || c == '\n');
+    let mut parts = line.split('\x1f');
+    let author = crate::git_runner::sanitize_display_text(parts.next()?).replace('\n', " ");
+    let full_hash = parts.next()?.trim();
+    if full_hash.is_empty() {
+        return None;
+    }
+    let date = parts.next()?.trim();
+    let subject =
+        crate::git_runner::sanitize_display_text(parts.next().unwrap_or("")).replace('\n', " ");
+    let truncated_subject: String = if subject.chars().count() > BASE_TOOLTIP_MSG_MAX_CHARS {
+        let s: String = subject.chars().take(BASE_TOOLTIP_MSG_MAX_CHARS).collect();
+        format!("{s}...")
+    } else {
+        subject
+    };
+    Some(format!(
+        "Author: {author}\nHash: {full_hash}\nDate: {date}\nMessage: {truncated_subject}"
     ))
 }
 
@@ -3792,6 +3908,7 @@ mod tests {
         view.create_dialog = Some(CreateBranchDialogState {
             name: "-bad".to_string(),
             base_ref: "refs/heads/main".to_string(),
+            base_tooltip: None,
             switch_after_create: true,
             behind_upstream: None,
             use_upstream: false,
@@ -3810,6 +3927,28 @@ mod tests {
         let _ = view.update(Message::DismissError);
         assert!(view.error_dialog.is_none());
         assert!(view.create_dialog.is_some());
+
+        // CreateBranchBaseTooltipLoaded が base_ref 一致時のみ反映されること
+        let _ = view.update(Message::CreateBranchBaseTooltipLoaded {
+            base_ref: "refs/heads/other".to_string(),
+            tooltip: Some("should ignore".to_string()),
+        });
+        assert_eq!(
+            view.create_dialog
+                .as_ref()
+                .and_then(|d| d.base_tooltip.as_deref()),
+            None
+        );
+        let _ = view.update(Message::CreateBranchBaseTooltipLoaded {
+            base_ref: "refs/heads/main".to_string(),
+            tooltip: Some("Author: Alice\nHash: abc\nDate: 2026/12/22 10:00:00\nMessage: init".to_string()),
+        });
+        assert!(view
+            .create_dialog
+            .as_ref()
+            .and_then(|d| d.base_tooltip.as_deref())
+            .is_some());
+        let _ = view.view();
 
         // rename_dialog でも同様に維持・復帰・描画できること
         view.create_dialog = None;
@@ -3884,5 +4023,23 @@ mod tests {
             "failed to read commit".to_string(),
         )));
         assert_eq!(view.error_dialog.as_deref(), Some("failed to read commit"));
+    }
+
+    #[test]
+    fn test_format_commit_tooltip() {
+        let raw = "Alice\x1f0123456789abcdef0123456789abcdef01234567\x1f2026/12/22 10:20:30\x1ffeat: tooltip\n";
+        let tip = format_commit_tooltip(raw).expect("should format tooltip");
+        assert_eq!(
+            tip,
+            "Author: Alice\nHash: 0123456789abcdef0123456789abcdef01234567\nDate: 2026/12/22 10:20:30\nMessage: feat: tooltip"
+        );
+
+        let long_msg = "a".repeat(100);
+        let raw_long = format!("Bob\x1fabcdef\x1f2026/12/22 10:20:30\x1f{long_msg}\n");
+        let tip_long = format_commit_tooltip(&raw_long).expect("should truncate long subject");
+        assert!(tip_long.ends_with(&format!("Message: {}...", "a".repeat(BASE_TOOLTIP_MSG_MAX_CHARS))));
+
+        assert!(format_commit_tooltip("").is_none());
+        assert!(format_commit_tooltip("Alice\x1f\x1f2026/12/22 10:20:30\x1fmsg\n").is_none());
     }
 }
