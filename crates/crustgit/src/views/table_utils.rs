@@ -400,7 +400,7 @@ impl EllipsizedText {
     }
 }
 
-const MAX_PARAGRAPH_CACHE_ENTRIES: usize = 1024;
+const MAX_PARAGRAPH_CACHE_ENTRIES_PER_GEN: usize = 2048;
 
 type CachedParagraph = <iced::Renderer as adv_text::Renderer>::Paragraph;
 
@@ -414,8 +414,10 @@ struct ParagraphCacheEntry {
 
 #[derive(Default)]
 struct ParagraphCache {
-    buckets: HashMap<u64, Vec<ParagraphCacheEntry>>,
-    len: usize,
+    current: HashMap<u64, Vec<ParagraphCacheEntry>>,
+    current_len: usize,
+    previous: HashMap<u64, Vec<ParagraphCacheEntry>>,
+    previous_len: usize,
 }
 
 impl ParagraphCache {
@@ -428,24 +430,43 @@ impl ParagraphCache {
         hasher.finish()
     }
 
+    #[cfg(test)]
+    fn total_len(&self) -> usize {
+        self.current_len + self.previous_len
+    }
+
     fn get(
-        &self,
+        &mut self,
         content: &str,
         quantized_w: i32,
         size_bits: u32,
         font: &Font,
     ) -> Option<CachedParagraph> {
         let hash = Self::hash_key(content, quantized_w, size_bits, font);
-        let bucket = self.buckets.get(&hash)?;
-        bucket
-            .iter()
-            .find(|e| {
+        if let Some(bucket) = self.current.get(&hash) {
+            if let Some(entry) = bucket.iter().find(|e| {
                 e.quantized_w == quantized_w
                     && e.size_bits == size_bits
                     && &e.font == font
                     && e.content.as_str() == content
-            })
-            .map(|e| e.paragraph.clone())
+            }) {
+                return Some(entry.paragraph.clone());
+            }
+        }
+        let promoted = self.previous.get(&hash).and_then(|bucket| {
+            bucket
+                .iter()
+                .find(|e| {
+                    e.quantized_w == quantized_w
+                        && e.size_bits == size_bits
+                        && &e.font == font
+                        && e.content.as_str() == content
+                })
+                .map(|e| e.paragraph.clone())
+        })?;
+        // 現在表示中・直近参照の行が次の世代交代で落ちないよう現役世代へ昇格させる
+        self.insert(content, quantized_w, size_bits, *font, promoted.clone());
+        Some(promoted)
     }
 
     fn insert(
@@ -456,21 +477,24 @@ impl ParagraphCache {
         font: Font,
         paragraph: CachedParagraph,
     ) {
-        if self.len >= MAX_PARAGRAPH_CACHE_ENTRIES {
-            self.buckets.clear();
-            self.len = 0;
-        }
         let hash = Self::hash_key(content, quantized_w, size_bits, &font);
-        let bucket = self.buckets.entry(hash).or_default();
-        if let Some(existing) = bucket.iter_mut().find(|e| {
-            e.quantized_w == quantized_w
-                && e.size_bits == size_bits
-                && e.font == font
-                && e.content.as_str() == content
-        }) {
-            existing.paragraph = paragraph;
-            return;
+        if let Some(bucket) = self.current.get_mut(&hash) {
+            if let Some(existing) = bucket.iter_mut().find(|e| {
+                e.quantized_w == quantized_w
+                    && e.size_bits == size_bits
+                    && e.font == font
+                    && e.content.as_str() == content
+            }) {
+                existing.paragraph = paragraph;
+                return;
+            }
         }
+        if self.current_len >= MAX_PARAGRAPH_CACHE_ENTRIES_PER_GEN {
+            self.previous = std::mem::take(&mut self.current);
+            self.previous_len = self.current_len;
+            self.current_len = 0;
+        }
+        let bucket = self.current.entry(hash).or_default();
         bucket.push(ParagraphCacheEntry {
             content: content.to_string(),
             quantized_w,
@@ -478,7 +502,7 @@ impl ParagraphCache {
             font,
             paragraph,
         });
-        self.len += 1;
+        self.current_len += 1;
     }
 }
 
@@ -534,8 +558,11 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for EllipsizedText {
         if !l1_hit {
             // スクロールで Column の子インデックスがズレても L2 共有キャッシュから
             // Arc<Paragraph> を O(1) で再利用し、再シェイピング・幅計測を回避する。
-            let cached = ELLIPSIZED_PARAGRAPH_CACHE
-                .with(|cache| cache.borrow().get(&self.content, quantized_w, size_bits, &font));
+            let cached = ELLIPSIZED_PARAGRAPH_CACHE.with(|cache| {
+                cache
+                    .borrow_mut()
+                    .get(&self.content, quantized_w, size_bits, &font)
+            });
 
             state.paragraph = if let Some(paragraph) = cached {
                 paragraph
@@ -665,8 +692,11 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for CachedText<'a
         });
 
         if !l1_hit {
-            let cached = ELLIPSIZED_PARAGRAPH_CACHE
-                .with(|cache| cache.borrow().get(&self.content, quantized_w, size_bits, &font));
+            let cached = ELLIPSIZED_PARAGRAPH_CACHE.with(|cache| {
+                cache
+                    .borrow_mut()
+                    .get(&self.content, quantized_w, size_bits, &font)
+            });
 
             state.paragraph = if let Some(paragraph) = cached {
                 paragraph
@@ -739,28 +769,53 @@ mod tests {
         let size_bits = size.0.to_bits();
         let p = make_single_line_paragraph("v1.0.0", 200.0, font, size, adv_text::Shaping::Basic);
 
-        // Miss before insert
+        // 1. 未登録キーのミス、登録後のヒット、同一キー再登録で件数が増えないこと
         assert!(cache.get("v1.0.0", 800, size_bits, &font).is_none());
 
-        // Hit after insert
         cache.insert("v1.0.0", 800, size_bits, font, p.clone());
         assert!(cache.get("v1.0.0", 800, size_bits, &font).is_some());
-        assert_eq!(cache.len, 1);
+        assert_eq!(cache.current_len, 1);
+        assert_eq!(cache.previous_len, 0);
+        assert_eq!(cache.total_len(), 1);
 
-        // Duplicate insert updates in place without growing len
         cache.insert("v1.0.0", 800, size_bits, font, p.clone());
-        assert_eq!(cache.len, 1);
+        assert_eq!(cache.current_len, 1);
+        assert_eq!(cache.total_len(), 1);
 
-        // Different key misses
         assert!(cache.get("v1.0.0", 801, size_bits, &font).is_none());
         assert!(cache.get("v1.0.1", 800, size_bits, &font).is_none());
 
-        // Exceeding MAX_PARAGRAPH_CACHE_ENTRIES resets cache cleanly
-        for i in 0..MAX_PARAGRAPH_CACHE_ENTRIES {
-            let name = format!("tag-{i}");
+        // 2. 上限到達で世代交代が起きても、直前世代のエントリが引き続きヒットすること
+        for i in 0..MAX_PARAGRAPH_CACHE_ENTRIES_PER_GEN {
+            let name = format!("gen0-{i}");
             cache.insert(&name, 800, size_bits, font, p.clone());
         }
-        assert!(cache.len <= MAX_PARAGRAPH_CACHE_ENTRIES);
+        assert_eq!(cache.previous_len, MAX_PARAGRAPH_CACHE_ENTRIES_PER_GEN);
+        assert_eq!(cache.current_len, 1);
+        assert!(cache.total_len() <= MAX_PARAGRAPH_CACHE_ENTRIES_PER_GEN * 2);
+
+        // 直前世代の先頭エントリが全消去されずに残っていること
+        assert!(cache.get("v1.0.0", 800, size_bits, &font).is_some());
+        // 3. previous 世代からヒットしたエントリが current へ昇格すること
+        assert_eq!(cache.current_len, 2);
+        // 昇格されない別エントリを 1 つ確認用に残しておく（後ほど 2 世代経過後に破棄されることを検証）
+        assert!(cache.get("gen0-0", 800, size_bits, &font).is_some());
+        assert_eq!(cache.current_len, 3);
+
+        // もう 1 回世代交代を起こす（current が MAX に達した次の挿入で回転）
+        for i in 0..MAX_PARAGRAPH_CACHE_ENTRIES_PER_GEN {
+            let name = format!("gen1-{i}");
+            cache.insert(&name, 800, size_bits, font, p.clone());
+        }
+        assert!(cache.total_len() <= MAX_PARAGRAPH_CACHE_ENTRIES_PER_GEN * 2);
+
+        // 昇格されたエントリはもう 1 回世代交代が起きても保持され続けること
+        assert!(cache.get("v1.0.0", 800, size_bits, &font).is_some());
+        assert!(cache.get("gen0-0", 800, size_bits, &font).is_some());
+
+        // 4. 昇格されなかった古いエントリは 2 世代経過後に破棄されること
+        assert!(cache.get("gen0-1", 800, size_bits, &font).is_none());
+        assert!(cache.total_len() <= MAX_PARAGRAPH_CACHE_ENTRIES_PER_GEN * 2);
     }
 
     #[test]
@@ -789,6 +844,6 @@ mod tests {
 
         assert!(cache.get("src/views/changes.rs", -1, size_bits, &font).is_some());
         assert!(cache.get("src/views/changes.rs", 400, size_bits, &font).is_some());
-        assert_eq!(cache.len, 2);
+        assert_eq!(cache.total_len(), 2);
     }
 }
