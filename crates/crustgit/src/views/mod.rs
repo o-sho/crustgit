@@ -6,7 +6,6 @@ pub mod ansi;
 pub mod askpass;
 pub mod branch_tag;
 pub mod changes;
-pub mod changes_data;
 pub mod console;
 pub mod diff_view;
 pub mod logs;

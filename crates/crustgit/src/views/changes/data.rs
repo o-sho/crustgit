@@ -95,13 +95,13 @@ pub struct ChangesSnapshot {
 impl ChangesSnapshot {
     /// 変更ファイルが一切存在しないか（クリーンか）を返します。
     #[allow(dead_code)]
-    pub fn is_clean(&self) -> bool {
+    pub(super) fn is_clean(&self) -> bool {
         self.unmerged.is_empty() && self.staged.is_empty() && self.unstaged.is_empty()
     }
 }
 
 /// 作業ディレクトリから最新の ChangesSnapshot を取得・生成します。
-pub fn load_changes_snapshot(
+pub(super) fn load_changes_snapshot(
     working_dir: &Path,
     show_ignored: bool,
 ) -> Result<ChangesSnapshot, String> {
@@ -197,7 +197,7 @@ pub fn load_changes_snapshot(
 }
 
 /// 特殊状態中または `git merge --squash` 後の既定コミットメッセージ（`MERGE_MSG`, `rebase-merge/message`, `SQUASH_MSG` 等）から `#` コメント行を除去して読み込みます。
-fn read_special_commit_message(
+pub(super) fn read_special_commit_message(
     git_dir: &Path,
     status: Option<SpecialStatus>,
     current_branch: Option<&str>,
@@ -252,7 +252,7 @@ fn load_commit_template(working_dir: &Path) -> Option<String> {
 }
 
 /// `.git/MERGE_MSG` 等の内容を整形します（`into <current_branch>` 補完および `# Conflicts:` セクションの保持）。
-pub fn clean_merge_msg(content: &str, current_branch: Option<&str>) -> Option<String> {
+pub(super) fn clean_merge_msg(content: &str, current_branch: Option<&str>) -> Option<String> {
     let sanitized = crate::git::output::sanitize_display_text(content);
     let mut out_lines: Vec<String> = Vec::new();
     let mut in_conflicts = false;
@@ -346,7 +346,7 @@ fn load_stash_list(working_dir: &Path) -> Vec<StashEntry> {
 }
 
 /// 直前のコミットメッセージ（`git log -1 --pretty=%B`）を取得します。
-pub fn load_last_commit_message(working_dir: &Path) -> Option<String> {
+pub(super) fn load_last_commit_message(working_dir: &Path) -> Option<String> {
     let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["log", "-1", "--pretty=%B"]).stdin(Stdio::null());
     let out = cmd.output().ok()?;
@@ -357,7 +357,7 @@ pub fn load_last_commit_message(working_dir: &Path) -> Option<String> {
 }
 
 /// 指定ファイルがバイナリファイルかを判定します（先頭8KBの `\0` チェック）。
-pub fn is_file_binary(path: &Path) -> bool {
+pub(super) fn is_file_binary(path: &Path) -> bool {
     let Ok(mut file) = fs::File::open(path) else {
         return false;
     };
@@ -370,7 +370,7 @@ pub fn is_file_binary(path: &Path) -> bool {
 }
 
 /// 指定リビジョン（例: `":0"`, `"HEAD"`）のファイルがバイナリかを判定します（先頭8KBチェック）。
-pub fn is_revision_binary(working_dir: &Path, rev: &str, rel_path: &str) -> bool {
+pub(super) fn is_revision_binary(working_dir: &Path, rev: &str, rel_path: &str) -> bool {
     let spec = format!("{rev}:{rel_path}");
     let Ok(out) = GitRepo::new(working_dir)
         .command(false)
@@ -391,7 +391,7 @@ pub fn is_revision_binary(working_dir: &Path, rev: &str, rel_path: &str) -> bool
 
 /// `git status --porcelain=v2 -z --branch` のヌル終端バイナリ出力をパースし、
 /// `(BranchHeaderInfo, unmerged, staged, unstaged, ignored)` を返します。
-pub fn parse_porcelain_v2_z(
+pub(super) fn parse_porcelain_v2_z(
     raw: &[u8],
 ) -> (
     BranchHeaderInfo,
@@ -605,7 +605,7 @@ pub fn parse_porcelain_v2_z(
 
 /// `git status --porcelain -z` のヌル終端バイナリ出力をパースし、(unmerged, staged, unstaged, ignored) に分類します。
 #[cfg(test)]
-pub fn parse_porcelain_z(
+pub(super) fn parse_porcelain_z(
     raw: &[u8],
 ) -> (
     Vec<FileChange>,
@@ -799,7 +799,7 @@ fn collect_gitlinks_from_head(working_dir: &Path) -> std::collections::HashMap<S
 }
 
 /// `ls-files -s -z` または `ls-tree -r -z` の出力からモード `160000` エントリを抽出します。
-fn parse_gitlinks_ls_z(
+pub(super) fn parse_gitlinks_ls_z(
     raw: &[u8],
     is_ls_tree: bool,
 ) -> std::collections::HashMap<String, String> {
@@ -857,128 +857,4 @@ fn read_submodule_worktree_state(submod_dir: &Path) -> (Option<String>, bool, bo
         }
 
     (new_commit, has_modified, has_untracked)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_parse_porcelain_z_rename_and_duplicate() {
-        let raw = b"MM src/main.rs\0R  src/new_name.rs\0src/old_name.rs\0?? \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e.txt\0UU conflict.rs\0!! target/debug.log\0";
-        let (unmerged, staged, unstaged, ignored) = parse_porcelain_z(raw);
-
-        assert_eq!(unmerged.len(), 1);
-        assert_eq!(unmerged[0].path, "conflict.rs");
-
-        assert_eq!(staged.len(), 2);
-        assert_eq!(staged[0].path, "src/main.rs");
-        assert_eq!(staged[1].path, "src/new_name.rs");
-        assert_eq!(staged[1].orig_path.as_deref(), Some("src/old_name.rs"));
-
-        assert_eq!(unstaged.len(), 2);
-        assert_eq!(unstaged[0].path, "src/main.rs");
-        assert_eq!(unstaged[1].path, "日本語.txt");
-        assert!(unstaged[1].is_untracked);
-
-        assert_eq!(ignored.len(), 1);
-        assert_eq!(ignored[0].status_code, "!!");
-        assert_eq!(ignored[0].path, "target/debug.log");
-    }
-
-    #[test]
-    fn test_clean_merge_msg_with_conflicts_and_into_branch() {
-        let raw = "Merge branch 'test2'\n\n# Conflicts:\n#\tsrc/main.rs\n#\tsrc/config.rs\n# Please enter a commit message.\n";
-        let cleaned = clean_merge_msg(raw, Some("main")).unwrap();
-        assert_eq!(
-            cleaned,
-            "Merge branch 'test2' into main\n\n# Conflicts:\n#    src/main.rs\n#    src/config.rs"
-        );
-    }
-
-    #[test]
-    fn test_clean_merge_msg_space_indent_and_non_merge() {
-        let raw = "feat: cherry-pick target\n\n# Conflicts:\n#   src/space.rs\n#\tsrc/tab.rs\n# Please enter a commit message.\n";
-        let cleaned = clean_merge_msg(raw, None).unwrap();
-        assert_eq!(
-            cleaned,
-            "feat: cherry-pick target\n\n# Conflicts:\n#   src/space.rs\n#    src/tab.rs"
-        );
-    }
-
-    #[test]
-    fn test_clean_merge_msg_sanitizes_crlf_and_tabs() {
-        let raw = "Merge branch 'feat'\r\n\tindented detail\x07\r\n# Conflicts:\r\n#\ta.rs\r\n";
-        let cleaned = clean_merge_msg(raw, Some("main")).unwrap();
-        assert!(!cleaned.contains('\r'));
-        assert!(!cleaned.contains('\t'));
-        assert!(!cleaned.contains('\x07'));
-        assert_eq!(
-            cleaned,
-            "Merge branch 'feat' into main\n    indented detail\n# Conflicts:\n#    a.rs"
-        );
-    }
-
-    #[test]
-    fn test_parse_gitlinks_ls_z_and_submodule_snapshot() {
-        let ls_files_raw = b"100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\tREADME.md\x00160000 1111111111111111111111111111111111111111 0\tlibs/sub\0";
-        let index_map = parse_gitlinks_ls_z(ls_files_raw, false);
-        assert_eq!(index_map.len(), 1);
-        assert_eq!(
-            index_map.get("libs/sub").map(String::as_str),
-            Some("1111111111111111111111111111111111111111")
-        );
-
-        let ls_tree_raw = b"160000 commit 2222222222222222222222222222222222222222\tlibs/sub\0";
-        let head_map = parse_gitlinks_ls_z(ls_tree_raw, true);
-        assert_eq!(
-            head_map.get("libs/sub").map(String::as_str),
-            Some("2222222222222222222222222222222222222222")
-        );
-    }
-
-    #[test]
-    fn test_read_squash_msg_when_no_special_status() {
-        let dir = std::env::temp_dir().join(format!(
-            "crustgit_test_squash_msg_{}",
-            std::process::id()
-        ));
-        let _ = fs::create_dir_all(&dir);
-        let squash_path = dir.join("SQUASH_MSG");
-        fs::write(
-            &squash_path,
-            "Squashed commit of the following:\n\ncommit 1234567\nAuthor: Test <test@example.com>\n\n    feat: add squash support\n# Please enter the commit message.\n",
-        )
-        .unwrap();
-
-        let msg = read_special_commit_message(&dir, None, Some("main"));
-        assert_eq!(
-            msg.as_deref(),
-            Some("Squashed commit of the following:\n\ncommit 1234567\nAuthor: Test <test@example.com>\n\n    feat: add squash support")
-        );
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_parse_porcelain_v2_z_detects_submodule_by_160000_mode_when_sub_is_n() {
-        let raw = b"u DD N... 160000 160000 000000 000000 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 0000000000000000000000000000000000000000 libs/deleted_sub\0";
-        let (_branch, unmerged, _staged, _unstaged, _ignored) = parse_porcelain_v2_z(raw);
-        assert_eq!(unmerged.len(), 1);
-        assert_eq!(unmerged[0].path, "libs/deleted_sub");
-        assert_eq!(unmerged[0].status_code, "DD");
-        assert!(unmerged[0].is_submodule);
-    }
-
-    #[test]
-    fn test_parse_porcelain_v2_z_rm_keeps_orig_path_only_on_staged() {
-        let raw = b"2 RM N... 100644 100644 100644 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 R100 src/new.rs\0src/old.rs\0";
-        let (_branch, _unmerged, staged, unstaged, _ignored) = parse_porcelain_v2_z(raw);
-        assert_eq!(staged.len(), 1);
-        assert_eq!(staged[0].path, "src/new.rs");
-        assert_eq!(staged[0].orig_path.as_deref(), Some("src/old.rs"));
-        assert_eq!(unstaged.len(), 1);
-        assert_eq!(unstaged[0].path, "src/new.rs");
-        assert_eq!(unstaged[0].orig_path, None);
-    }
 }
