@@ -1,0 +1,2063 @@
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::Ordering;
+
+use crate::git::repo::GitRepo;
+use crate::views::compute_fixed_virtual_window;
+use crate::views::table_utils::measure_text_width;
+
+use super::*;
+use super::actions::*;
+use super::data::*;
+use super::update::*;
+use super::view::*;
+
+// --- logs.rs 由来テスト ---
+
+#[test]
+fn test_resolve_export_target_path_preserves_structure() {
+    let dest = Path::new("/tmp/export/selected");
+    assert_eq!(
+        resolve_export_target_path(dest, "src/views/logs.rs").unwrap(),
+        dest.join("src/views/logs.rs")
+    );
+    assert_eq!(
+        resolve_export_target_path(dest, "README.md").unwrap(),
+        dest.join("README.md")
+    );
+    assert!(resolve_export_target_path(dest, "../secret.txt").is_err());
+    assert!(resolve_export_target_path(dest, "src/../../secret.txt").is_err());
+    assert!(resolve_export_target_path(dest, "/etc/passwd").is_err());
+    assert!(resolve_export_target_path(dest, "C:\\Windows\\win.ini").is_err());
+}
+
+#[test]
+fn test_validate_windows_rel_path() {
+    assert!(validate_windows_rel_path(Path::new("src/views/logs.rs")).is_ok());
+    assert!(validate_windows_rel_path(Path::new("CON.txt")).is_err());
+    assert!(validate_windows_rel_path(Path::new("dir/nul")).is_err());
+    assert!(validate_windows_rel_path(Path::new("dir/LPT1.log")).is_err());
+    assert!(validate_windows_rel_path(Path::new("dir/file?.txt")).is_err());
+    assert!(validate_windows_rel_path(Path::new("dir/file:1.txt")).is_err());
+    assert!(validate_windows_rel_path(Path::new("dir/trailing.")).is_err());
+    assert!(validate_windows_rel_path(Path::new("dir/trailing ")).is_err());
+    let long_seg = "a".repeat(256);
+    assert!(validate_windows_rel_path(Path::new(&long_seg)).is_err());
+}
+
+#[test]
+fn test_format_windows_long_path_str() {
+    assert_eq!(
+        format_windows_long_path_str(r"C:\Users\sho\export\a.txt"),
+        r"\\?\C:\Users\sho\export\a.txt"
+    );
+    assert_eq!(
+        format_windows_long_path_str("C:/Users/sho/export/a.txt"),
+        r"\\?\C:\Users\sho\export\a.txt"
+    );
+    assert_eq!(
+        format_windows_long_path_str(r"\\server\share\export\a.txt"),
+        r"\\?\UNC\server\share\export\a.txt"
+    );
+    assert_eq!(
+        format_windows_long_path_str(r"\\?\C:\already\prefixed.txt"),
+        r"\\?\C:\already\prefixed.txt"
+    );
+}
+
+#[test]
+fn test_format_export_io_error_detail() {
+    let short_path = Path::new(r"C:\out\a.txt");
+    let long_str = format!(r"C:\{}", "a/".repeat(130));
+    let long_path = Path::new(&long_str);
+
+    let err_206 = format_export_io_error_detail(
+        short_path,
+        "write",
+        Some(206),
+        std::io::ErrorKind::Other,
+        "filename too long",
+    );
+    assert!(err_206.contains("MAX_PATH"));
+
+    let err_3_long = format_export_io_error_detail(
+        long_path,
+        "create directory",
+        Some(3),
+        std::io::ErrorKind::NotFound,
+        "path not found",
+    );
+    assert!(err_3_long.contains("MAX_PATH"));
+
+    let err_32 = format_export_io_error_detail(
+        short_path,
+        "write",
+        Some(32),
+        std::io::ErrorKind::Other,
+        "sharing violation",
+    );
+    assert!(err_32.contains("locked"));
+
+    let err_112 = format_export_io_error_detail(
+        short_path,
+        "write",
+        Some(112),
+        std::io::ErrorKind::Other,
+        "disk full",
+    );
+    assert!(err_112.contains("disk space"));
+
+    let err_perm = format_export_io_error_detail(
+        short_path,
+        "write",
+        Some(5),
+        std::io::ErrorKind::PermissionDenied,
+        "access denied",
+    );
+    assert!(err_perm.contains("Access denied"));
+}
+
+#[test]
+fn test_export_commit_files_sync_single_multi_and_errors() {
+    let unique = format!(
+        "crustgit_test_export_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let root = std::env::temp_dir().join(unique);
+    let repo_dir = root.join("repo");
+    std::fs::create_dir_all(repo_dir.join("sub/dir")).unwrap();
+
+    let run_git = |args: &[&str]| -> String {
+        let out = crate::git::repo::GitRepo::new(&repo_dir)
+            .command(false)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    std::fs::write(repo_dir.join("sub/dir/hello.txt"), "hello world\n").unwrap();
+    std::fs::write(repo_dir.join("root.txt"), "root body\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "initial"]);
+    let head = run_git(&["rev-parse", "HEAD"]);
+
+    // 1. 単一ファイル選択: working_dir からの相対ディレクトリ階層を保持して保存されること
+    let dest_single = root.join("out_single");
+    let summary = export_commit_files_sync(
+        &repo_dir,
+        &head,
+        &dest_single,
+        &["sub/dir/hello.txt".to_string()],
+    )
+    .expect("single export should succeed");
+    assert_eq!(summary.exported_count, 1);
+    assert_eq!(summary.failed_count, 0);
+    assert_eq!(summary.first_error, None);
+    assert_eq!(
+        std::fs::read_to_string(dest_single.join("sub/dir/hello.txt")).unwrap(),
+        "hello world\n"
+    );
+    assert!(!dest_single.join("hello.txt").exists());
+
+    // 2. 複数ファイル選択: 相対ディレクトリ階層を保持して保存されること
+    let dest_multi = root.join("out_multi");
+    let summary = export_commit_files_sync(
+        &repo_dir,
+        &head,
+        &dest_multi,
+        &["sub/dir/hello.txt".to_string(), "root.txt".to_string()],
+    )
+    .expect("multi export should succeed");
+    assert_eq!(summary.exported_count, 2);
+    assert_eq!(summary.failed_count, 0);
+    assert_eq!(
+        std::fs::read_to_string(dest_multi.join("sub/dir/hello.txt")).unwrap(),
+        "hello world\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dest_multi.join("root.txt")).unwrap(),
+        "root body\n"
+    );
+
+    // 3. 一部失敗（存在しないパス混在）: 成功数・失敗数・最初のエラー詳細が収集されること
+    let dest_partial = root.join("out_partial");
+    let summary = export_commit_files_sync(
+        &repo_dir,
+        &head,
+        &dest_partial,
+        &["missing.txt".to_string(), "root.txt".to_string()],
+    )
+    .expect("partial export should return Ok with failure counts");
+    assert_eq!(summary.exported_count, 1);
+    assert_eq!(summary.failed_count, 1);
+    assert!(
+        summary
+            .first_error
+            .as_deref()
+            .unwrap_or("")
+            .contains("missing.txt"),
+        "unexpected first_error: {:?}",
+        summary.first_error
+    );
+
+    // 4. 全件失敗: Err でエラー詳細が返ること
+    let dest_fail = root.join("out_fail");
+    let err = export_commit_files_sync(
+        &repo_dir,
+        &head,
+        &dest_fail,
+        &["does_not_exist.txt".to_string()],
+    )
+    .expect_err("all-failed export should return Err");
+    assert!(err.contains("Failed to export 1 file(s)"));
+    assert!(err.contains("does_not_exist.txt"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn make_test_commit(hash: &str, parents: Vec<&str>) -> CommitEntry {
+    CommitEntry {
+        full_hash: hash.to_string(),
+        short_hash: hash.chars().take(7).collect(),
+        parents: parents.into_iter().map(str::to_string).collect(),
+        refs: Vec::new(),
+        subject: "msg".to_string(),
+        body: String::new(),
+        author_name: "Test".to_string(),
+        author_email: "test@example.com".to_string(),
+        date: "2026-01-01".to_string(),
+    }
+}
+
+#[test]
+fn test_resolve_log_diff_revisions_single_root_merge_and_multi() {
+    assert!(resolve_log_diff_revisions(&[], false, false).is_none());
+
+    // 1. 単一選択（multi_include_parent に関わらず ^1 -> self、親なし時は EMPTY_TREE_HASH -> self）
+    let root = make_test_commit("1111111aaaaaaaa", vec![]);
+    for include_parent in [false, true] {
+        let res = resolve_log_diff_revisions(&[&root], false, include_parent).unwrap();
+        assert_eq!(res.left_rev, crate::git::constants::EMPTY_TREE_HASH);
+        assert_eq!(res.right_rev, "1111111aaaaaaaa");
+        assert_eq!(res.left_label, "(Empty)");
+        assert_eq!(res.right_label, "1111111");
+        assert!(!res.remerge_diff);
+    }
+
+    // 単一通常コミット（multi_include_parent = false でも ^1 -> self）
+    let c2 = make_test_commit("2222222bbbbbbbb", vec!["1111111aaaaaaaa"]);
+    for include_parent in [false, true] {
+        let res = resolve_log_diff_revisions(&[&c2], false, include_parent).unwrap();
+        assert_eq!(res.left_rev, "1111111aaaaaaaa");
+        assert_eq!(res.right_rev, "2222222bbbbbbbb");
+        assert_eq!(res.left_label, "1111111");
+        assert_eq!(res.right_label, "2222222");
+        assert!(!res.remerge_diff);
+    }
+
+    // 単一マージコミット（merge_manual_only = true）
+    let merge = make_test_commit("3333333cccccccc", vec!["2222222bbbbbbbb", "9999999dddddddd"]);
+    let res = resolve_log_diff_revisions(&[&merge], true, false).unwrap();
+    assert_eq!(res.left_rev, "2222222bbbbbbbb");
+    assert_eq!(res.right_rev, "3333333cccccccc");
+    assert_eq!(res.left_label, "2222222");
+    assert_eq!(res.right_label, "3333333");
+    assert!(res.remerge_diff);
+
+    // 2. 複数選択 + multi_include_parent = false（oldest -> newest）
+    let res = resolve_log_diff_revisions(&[&c2, &merge], true, false).unwrap();
+    assert_eq!(res.left_rev, "2222222bbbbbbbb");
+    assert_eq!(res.right_rev, "3333333cccccccc");
+    assert_eq!(res.left_label, "2222222");
+    assert_eq!(res.right_label, "3333333");
+    assert!(!res.remerge_diff);
+
+    // 複数選択 + multi_include_parent = false で oldest が初回コミットの場合も oldest -> newest
+    let res = resolve_log_diff_revisions(&[&root, &c2], false, false).unwrap();
+    assert_eq!(res.left_rev, "1111111aaaaaaaa");
+    assert_eq!(res.right_rev, "2222222bbbbbbbb");
+    assert_eq!(res.left_label, "1111111");
+    assert_eq!(res.right_label, "2222222");
+    assert!(!res.remerge_diff);
+
+    // 3. 複数選択 + multi_include_parent = true（oldest^1 -> newest、親なし時は EMPTY_TREE_HASH -> newest）
+    let res = resolve_log_diff_revisions(&[&c2, &merge], true, true).unwrap();
+    assert_eq!(res.left_rev, "1111111aaaaaaaa");
+    assert_eq!(res.right_rev, "3333333cccccccc");
+    assert_eq!(res.left_label, "1111111");
+    assert_eq!(res.right_label, "3333333");
+    assert!(!res.remerge_diff);
+
+    let res = resolve_log_diff_revisions(&[&root, &c2], false, true).unwrap();
+    assert_eq!(res.left_rev, crate::git::constants::EMPTY_TREE_HASH);
+    assert_eq!(res.right_rev, "2222222bbbbbbbb");
+    assert_eq!(res.left_label, "(Empty)");
+    assert_eq!(res.right_label, "2222222");
+    assert!(!res.remerge_diff);
+}
+
+#[test]
+fn test_compute_virtual_window_boundaries() {
+    // 空リスト
+    assert_eq!(
+        compute_fixed_virtual_window(0, 22.0, 0.0, 220.0, 3),
+        (0, 0, 0.0, 0.0)
+    );
+
+    // 先頭付近（1000件, viewport=220px -> 10行+1, overscan=3 -> 0..14）
+    let (s, e, top, bot) = compute_fixed_virtual_window(1000, 22.0, 0.0, 220.0, 3);
+    assert_eq!((s, e), (0, 14));
+    assert_eq!(top, 0.0);
+    assert_eq!(bot, (1000 - 14) as f32 * 22.0);
+
+    // 中間付近（offset=220.0 -> first_visible=10, start=7, end=10+11+3=24）
+    let (s, e, top, bot) = compute_fixed_virtual_window(1000, 22.0, 220.0, 220.0, 3);
+    assert_eq!((s, e), (7, 24));
+    assert_eq!(top, 7.0 * 22.0);
+    assert_eq!(bot, (1000 - 24) as f32 * 22.0);
+
+    // 末尾付近（範囲外オフセットでもクランプされる）
+    let (s, e, top, bot) = compute_fixed_virtual_window(100, 22.0, 5000.0, 220.0, 3);
+    assert_eq!(e, 100);
+    assert!(s <= e);
+    assert_eq!(top, s as f32 * 22.0);
+    assert_eq!(bot, 0.0);
+}
+
+#[test]
+fn test_compute_commit_scroll_offset() {
+    // 空リスト
+    assert_eq!(compute_commit_scroll_offset(0, 0, 22.0, 220.0), 0.0);
+
+    // 先頭付近は 0.0 にクランプ
+    assert_eq!(compute_commit_scroll_offset(0, 101, 22.0, 220.0), 0.0);
+    assert_eq!(compute_commit_scroll_offset(2, 101, 22.0, 220.0), 0.0);
+
+    // 中央（index = 50, total = 101, row = 22.0, vp = 220.0 -> 50*22 - (220-22)/2 = 1100 - 99 = 1001.0）
+    assert_eq!(compute_commit_scroll_offset(50, 101, 22.0, 220.0), 1001.0);
+
+    // 末尾付近は max_y = 101*22 - 220 = 2002.0 にクランプ
+    assert_eq!(compute_commit_scroll_offset(100, 101, 22.0, 220.0), 2002.0);
+
+    // 全体高さがビューポート以下の場合は 0.0
+    assert_eq!(compute_commit_scroll_offset(3, 5, 22.0, 220.0), 0.0);
+}
+
+#[test]
+fn test_special_view_mode_saves_and_restores_filters() {
+    let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+    app.commits = vec![
+        make_test_commit("1111111aaaaaaaa", vec![]),
+        make_test_commit("2222222bbbbbbbb", vec!["1111111aaaaaaaa"]),
+        make_test_commit("3333333cccccccc", vec!["2222222bbbbbbbb"]),
+    ];
+    app.commit_selection.selected.insert(1);
+    app.commit_selection.last_clicked = Some(1);
+    app.commits_scroll_offset_y = 22.0;
+    app.limit = 2000;
+    app.search_kind = SearchKind::Author;
+    app.search_query = "Taro".to_string();
+    app.start_date = "2026/01/01".to_string();
+    app.end_date = "2026/01/31".to_string();
+
+    // 1. Surrounding 突入で現在の検索・日付フィルタ・上限・選択・スクロール位置が退避されること
+    app.enter_special_view_mode(SpecialViewMode::Surrounding("2222222bbbbbbbb".to_string()));
+    assert_eq!(
+        app.special_mode,
+        SpecialViewMode::Surrounding("2222222bbbbbbbb".to_string())
+    );
+    assert_eq!(app.search_query, "");
+    assert_eq!(app.start_date, "");
+    assert_eq!(app.end_date, "");
+    let saved = app.saved_filters.as_ref().expect("saved_filters must exist");
+    assert_eq!(saved.limit, 2000);
+    assert_eq!(saved.selected_hashes, vec!["2222222bbbbbbbb".to_string()]);
+    assert_eq!(saved.last_clicked_hash.as_deref(), Some("2222222bbbbbbbb"));
+    assert_eq!(saved.scroll_offset_y, 22.0);
+
+    // 2. 特殊モード中は Target / Search / Date 変更メッセージがガードされて無視されること
+    let _ = app.update(Message::TargetChanged("other".to_string()));
+    let _ = app.update(Message::ShowOutOfScopeToggled(true));
+    let _ = app.update(Message::SearchQueryChanged("Hanako".to_string()));
+    let _ = app.update(Message::ClearSearch);
+    let _ = app.update(Message::OpenDateDialog);
+    let _ = app.update(Message::ClearDateFilter);
+    assert!(app.date_dialog.is_none());
+    assert_eq!(app.search_query, "");
+    assert!(app.saved_filters.is_some());
+
+    // 3. 続けて MergedCommits へチェーンしても最初の退避内容が上書きされないこと
+    app.enter_special_view_mode(SpecialViewMode::MergedCommits("3333333cccccccc".to_string()));
+    assert_eq!(
+        app.special_mode,
+        SpecialViewMode::MergedCommits("3333333cccccccc".to_string())
+    );
+    assert_eq!(
+        app.saved_filters.as_ref().unwrap().selected_hashes,
+        vec!["2222222bbbbbbbb".to_string()]
+    );
+
+    // 4. BackToNormalLogs で退避していたフィルタ・上限が復元され通常モードへ戻ること
+    let _ = app.update(Message::BackToNormalLogs);
+    assert_eq!(app.special_mode, SpecialViewMode::Normal);
+    assert_eq!(app.search_kind, SearchKind::Author);
+    assert_eq!(app.search_query, "Taro");
+    assert_eq!(app.start_date, "2026/01/01");
+    assert_eq!(app.end_date, "2026/01/31");
+    assert_eq!(app.limit, 2000);
+    assert!(app.saved_filters.is_none());
+}
+
+#[test]
+fn test_logs_loaded_restore_selection_and_scroll_and_fallback() {
+    let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+    app.top_pane_height = 220.0;
+    app.commits_viewport_height = 220.0;
+    let entries: Vec<CommitEntry> = (0..50)
+        .map(|i| make_test_commit(&format!("{i:07x}aaaaaaaa"), vec![]))
+        .collect();
+
+    // 1. 複数選択とスクロール位置が復元されること
+    app.logs_req_id = 10;
+    let _ = app.update(Message::LogsLoaded {
+        req_id: 10,
+        entries: entries.clone(),
+        sync_map: HashMap::new(),
+        first_parent_hashes: HashSet::new(),
+        restore: LogsLoadRestore::RestoreSelection {
+            selected_hashes: vec![
+                entries[15].full_hash.clone(),
+                entries[20].full_hash.clone(),
+            ],
+            last_clicked_hash: Some(entries[20].full_hash.clone()),
+            scroll_offset_y: 330.0,
+        },
+    });
+    assert_eq!(app.commit_selection.sorted_indices(), vec![15, 20]);
+    assert_eq!(app.commit_selection.last_clicked, Some(20));
+    assert_eq!(app.commits_scroll_offset_y, 330.0);
+
+    // 2. 復元対象が存在しない場合は先頭(0)とスクロール0.0へフォールバックすること
+    app.logs_req_id = 11;
+    let _ = app.update(Message::LogsLoaded {
+        req_id: 11,
+        entries,
+        sync_map: HashMap::new(),
+        first_parent_hashes: HashSet::new(),
+        restore: LogsLoadRestore::RestoreSelection {
+            selected_hashes: vec!["deadbeefdeadbeef".to_string()],
+            last_clicked_hash: Some("deadbeefdeadbeef".to_string()),
+            scroll_offset_y: 330.0,
+        },
+    });
+    assert_eq!(app.commit_selection.sorted_indices(), vec![0]);
+    assert_eq!(app.commit_selection.last_clicked, Some(0));
+    assert_eq!(app.commits_scroll_offset_y, 0.0);
+}
+
+#[test]
+fn move_to_parent_commit_selects_in_list_or_falls_back_to_surrounding() {
+    let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+    let parent_hash = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let child_hash = "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let missing_parent_hash = "3333333ccccccccccccccccccccccccccccccccc";
+    app.commits = vec![
+        make_test_commit(child_hash, vec![parent_hash]),
+        make_test_commit(parent_hash, vec![missing_parent_hash]),
+    ];
+    app.commit_selection.selected.insert(0);
+    app.commit_selection.last_clicked = Some(0);
+    app.merge_manual_only = true;
+    app.context_menu = Some(ContextMenuState::Commit {
+        pos: Point::new(10.0, 10.0),
+    });
+
+    // 1. 現在の一覧内に親コミットがある場合はその行が単一選択され、通常モードのまま移動する
+    let _ = app.update(Message::MoveToParentCommit(parent_hash.to_string()));
+    assert!(app.context_menu.is_none());
+    assert_eq!(app.special_mode, SpecialViewMode::Normal);
+    assert_eq!(app.commit_selection.sorted_indices(), vec![1]);
+    assert_eq!(app.commit_selection.last_clicked, Some(1));
+    assert!(!app.merge_manual_only);
+
+    // 2. 現在の一覧内に親コミットがない場合は周辺コミット表示モードへフォールバックする
+    let _ = app.update(Message::MoveToParentCommit(missing_parent_hash.to_string()));
+    assert_eq!(
+        app.special_mode,
+        SpecialViewMode::Surrounding(missing_parent_hash.to_string())
+    );
+}
+
+#[test]
+fn test_fit_text_with_ellipsis_respects_measured_width() {
+    use crate::views::table_utils::fit_text_with_ellipsis;
+    let font = iced::Font::DEFAULT;
+    let size = Pixels(13.0);
+    let sample = "gh-161311: Fix introductory text in `collections.abc` and related docs";
+    let full_w = measure_text_width(sample, font, size);
+
+    // 十分な幅があれば省略されない
+    assert_eq!(fit_text_with_ellipsis(sample, full_w + 1.0, font, size), sample);
+
+    // 狭い幅では "..." 付きになり、結果の描画幅が max_width 以下に収まる
+    let target_w = full_w * 0.55;
+    let fitted = fit_text_with_ellipsis(sample, target_w, font, size);
+    assert!(fitted.ends_with("..."));
+    assert!(fitted.len() < sample.len());
+    assert!(measure_text_width(&fitted, font, size) <= target_w + 0.01);
+}
+
+#[test]
+fn test_files_col_double_click_expands_and_toggles_back() {
+    let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+    app.commit_files = vec![LogFileChange {
+        status: "A".to_string(),
+        path: "Misc/NEWS.d/next/Core_and_Builtins/2026-11-03-20-28-15.gh-issue-161288.LjkC_U.rst".to_string(),
+        old_path: None,
+        added: Some(3),
+        deleted: Some(0),
+        is_binary: false,
+        is_submodule: false,
+    }];
+    app.rebuild_filtered_files_cache();
+
+    assert!(app.files_table_cols.file_col_width.is_none());
+
+    // 1回目クリック: ドラッグ開始（まだ自動幅のまま）
+    let _ = app.update(Message::FilesColHandlePressed(FilesColTarget::File));
+    assert!(app.files_table_cols.file_col_width.is_none());
+
+    // 2回目クリック（400ms以内＝ダブルクリック）: 最大幅へ展開
+    let _ = app.update(Message::FilesColHandlePressed(FilesColTarget::File));
+    let expanded = app
+        .files_table_cols
+        .file_col_width
+        .expect("expanded width should be set");
+    assert!(expanded > 220.0);
+
+    // 再度ダブルクリック: 自動幅（None）へトグルバック
+    let _ = app.update(Message::FilesColHandlePressed(FilesColTarget::File));
+    let _ = app.update(Message::FilesColHandlePressed(FilesColTarget::File));
+    assert!(app.files_table_cols.file_col_width.is_none());
+}
+
+#[test]
+fn test_files_table_columns_initial_widths_never_collapse() {
+    let cols = FilesTableColumns::new(1000.0);
+    let (file_w, dir_w, changes_w) = cols.effective_widths(1000.0);
+    assert!(file_w > 200.0);
+    assert!(dir_w > 300.0);
+    assert_eq!(changes_w, 100.0);
+    let total = cols.row_total_width(1000.0);
+    assert!(total > 800.0 && total <= 1000.0);
+}
+
+#[test]
+fn test_is_loading_files_lifecycle_and_click_blocking() {
+    let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+    assert!(!app.is_loading_files);
+
+    let sample_commit = CommitEntry {
+        full_hash: "1111111111111111111111111111111111111111".to_string(),
+        short_hash: "1111111".to_string(),
+        date: "2026/12/17 10:00:00".to_string(),
+        author_name: "Alice".to_string(),
+        author_email: "alice@example.com".to_string(),
+        subject: "commit 1".to_string(),
+        body: String::new(),
+        parents: vec![],
+        refs: vec![],
+    };
+
+    // 1. LogsLoaded でコミットがある場合はファイル取得が始まり is_loading_files == true
+    let logs_req = app.logs_req_id;
+    let _ = app.update(Message::LogsLoaded {
+        req_id: logs_req,
+        entries: vec![sample_commit],
+        sync_map: HashMap::new(),
+        first_parent_hashes: HashSet::new(),
+        restore: LogsLoadRestore::SelectIndex(Some(0)),
+    });
+    assert!(app.is_loading_files);
+    let active_files_req = app.files_req_id;
+
+    // 2. ローディング中はファイル行のクリック・右クリックを無視する
+    app.commit_files = vec![LogFileChange {
+        status: "M".to_string(),
+        path: "a.rs".to_string(),
+        old_path: None,
+        added: Some(1),
+        deleted: Some(0),
+        is_binary: false,
+        is_submodule: false,
+    }];
+    app.rebuild_filtered_files_cache();
+    let _ = app.update(Message::FileClicked(0));
+    assert!(app.file_selection.selected.is_empty());
+    let _ = app.update(Message::FileRightClicked(0));
+    assert!(app.file_selection.selected.is_empty());
+    assert!(app.context_menu.is_none());
+
+    // 3. 古い req_id の CommitFilesLoaded は無視され、is_loading_files は true のまま
+    let _ = app.update(Message::CommitFilesLoaded {
+        req_id: active_files_req - 1,
+        files: vec![],
+        merged_subs: vec![],
+    });
+    assert!(app.is_loading_files);
+
+    // 4. 最新の req_id の CommitFilesLoaded で is_loading_files == false に戻りクリック可能になる
+    let _ = app.update(Message::CommitFilesLoaded {
+        req_id: active_files_req,
+        files: vec![LogFileChange {
+            status: "M".to_string(),
+            path: "b.rs".to_string(),
+            old_path: None,
+            added: Some(2),
+            deleted: Some(1),
+            is_binary: false,
+            is_submodule: false,
+        }],
+        merged_subs: vec![],
+    });
+    assert!(!app.is_loading_files);
+    assert_eq!(app.commit_files.len(), 1);
+    let _ = app.update(Message::FileClicked(0));
+    assert!(app.file_selection.selected.contains(&0));
+
+    // 5. コミット 0 件の LogsLoaded では is_loading_files == false になる
+    app.is_loading_files = true;
+    let _ = app.update(Message::LogsLoaded {
+        req_id: app.logs_req_id,
+        entries: vec![],
+        sync_map: HashMap::new(),
+        first_parent_hashes: HashSet::new(),
+        restore: LogsLoadRestore::SelectIndex(Some(0)),
+    });
+    assert!(!app.is_loading_files);
+}
+
+#[test]
+fn test_format_file_row_fields_submodule_takes_priority_over_binary() {
+    let f = LogFileChange {
+        status: "M".to_string(),
+        path: "libs/sub".to_string(),
+        old_path: None,
+        added: None,
+        deleted: None,
+        is_binary: true,
+        is_submodule: true,
+    };
+    let (file_name, dir_name, changes_str) = format_file_row_fields(&f);
+    assert_eq!(file_name, "sub");
+    assert_eq!(dir_name, "libs/");
+    assert_eq!(changes_str, "Submodule");
+}
+
+#[test]
+fn test_files_sort_by_file_and_directory_and_clear() {
+    let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+    app.is_loading_files = false;
+    let make = |path: &str| LogFileChange {
+        status: "M".to_string(),
+        path: path.to_string(),
+        old_path: None,
+        added: Some(1),
+        deleted: Some(0),
+        is_binary: false,
+        is_submodule: false,
+    };
+    app.commit_files = vec![
+        make("b/alpha.rs"),
+        make("a/zebra.rs"),
+        make("root.rs"),
+        make("a/beta.rs"),
+    ];
+    app.rebuild_filtered_files_cache();
+    assert_eq!(app.cached_filtered_files, vec![0, 1, 2, 3]);
+
+    // File 昇順: alpha.rs (0), beta.rs (3), root.rs (2), zebra.rs (1)
+    let _ = app.update(Message::FilesSortClicked(FileSortColumn::File));
+    assert_eq!(app.file_sort, Some((FileSortColumn::File, SortDirection::Asc)));
+    assert_eq!(app.cached_filtered_files, vec![0, 3, 2, 1]);
+
+    // File 降順
+    let _ = app.update(Message::FilesSortClicked(FileSortColumn::File));
+    assert_eq!(app.file_sort, Some((FileSortColumn::File, SortDirection::Desc)));
+    assert_eq!(app.cached_filtered_files, vec![1, 2, 3, 0]);
+
+    // 3回目クリックで解除 (None)
+    let _ = app.update(Message::FilesSortClicked(FileSortColumn::File));
+    assert_eq!(app.file_sort, None);
+    assert_eq!(app.cached_filtered_files, vec![0, 1, 2, 3]);
+
+    // Directory 昇順: "" (2: root.rs), "a" (3: beta.rs, 1: zebra.rs), "b" (0: alpha.rs)
+    let _ = app.update(Message::FilesSortClicked(FileSortColumn::Directory));
+    assert_eq!(
+        app.file_sort,
+        Some((FileSortColumn::Directory, SortDirection::Asc))
+    );
+    assert_eq!(app.cached_filtered_files, vec![2, 3, 1, 0]);
+
+    // 別カラム (File) クリック時は Asc に切り替わる
+    let _ = app.update(Message::FilesSortClicked(FileSortColumn::File));
+    assert_eq!(app.file_sort, Some((FileSortColumn::File, SortDirection::Asc)));
+    assert_eq!(app.cached_filtered_files, vec![0, 3, 2, 1]);
+
+    // フィルタ併用時もソート順を維持する ("a/" または "alpha" にマッチ: 0, 1, 3)
+    let _ = app.update(Message::FileFilterChanged("a".to_string()));
+    assert_eq!(app.cached_filtered_files, vec![0, 3, 1]);
+}
+
+#[test]
+fn test_files_shift_selection_follows_sorted_display_order() {
+    let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+    app.is_loading_files = false;
+    let make = |path: &str| LogFileChange {
+        status: "M".to_string(),
+        path: path.to_string(),
+        old_path: None,
+        added: Some(1),
+        deleted: Some(0),
+        is_binary: false,
+        is_submodule: false,
+    };
+    app.commit_files = vec![
+        make("b/alpha.rs"), // idx 0
+        make("a/zebra.rs"), // idx 1
+        make("root.rs"),    // idx 2
+        make("a/beta.rs"),  // idx 3
+    ];
+    app.rebuild_filtered_files_cache();
+
+    // File 昇順 -> 表示順: [0 (alpha.rs), 3 (beta.rs), 2 (root.rs), 1 (zebra.rs)]
+    let _ = app.update(Message::FilesSortClicked(FileSortColumn::File));
+    assert_eq!(app.cached_filtered_files, vec![0, 3, 2, 1]);
+
+    // 1行目 (orig_idx 0) をクリック後、3行目 (orig_idx 2) を Shift+クリック
+    let _ = app.update(Message::FileClicked(0));
+    app.modifiers = Modifiers::SHIFT;
+    let _ = app.update(Message::FileClicked(2));
+
+    // 表示順で 0..=2 の範囲にある [0, 3, 2] が選択され、idx 1 は含まれない
+    assert_eq!(app.file_selection.sorted_indices(), vec![0, 2, 3]);
+}
+
+#[test]
+fn test_compute_target_dropdown_width_bounds() {
+    let ja_scope = tr(Lang::Ja, TextKey::ShowOutOfScope);
+    let ja_exit = tr(Lang::Ja, TextKey::ExitFocusedView);
+
+    // チェックボックスなし・広幅では上限 360px
+    let w_root_wide = compute_target_dropdown_width(1400.0, false, ja_scope, false, ja_exit);
+    assert_eq!(w_root_wide, 360.0);
+
+    // チェックボックスあり・広幅では上限 320px
+    let w_sub_wide = compute_target_dropdown_width(1400.0, true, ja_scope, false, ja_exit);
+    assert_eq!(w_sub_wide, 320.0);
+
+    // 最小ウィンドウ幅 + 日本語チェックボックス + 特殊モードでも折り返さず 120..=320 に収まる
+    let w_min = compute_target_dropdown_width(
+        MIN_WINDOW_WIDTH,
+        true,
+        ja_scope,
+        true,
+        ja_exit,
+    );
+    assert!((120.0..=320.0).contains(&w_min));
+}
+
+#[test]
+fn test_target_options_cache_ellipsizes_long_branches_and_preserves_value() {
+    let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+    app.rel_anchor = "crates/crustgit".to_string();
+
+    let long_branch = format!("origin/{}", "a".repeat(120));
+    let snap = LogsHeaderSnapshot {
+        current_branch: "main".to_string(),
+        branches: vec!["main".to_string(), long_branch.clone(), "origin/main".to_string()],
+        ..Default::default()
+    };
+    let _ = app.update(Message::HeaderLoaded(snap));
+
+    let main_opt = app
+        .cached_target_options
+        .iter()
+        .find(|o| o.value == "main")
+        .expect("main option should exist");
+    assert_eq!(main_opt.label, "main");
+
+    let long_opt = app
+        .cached_target_options
+        .iter()
+        .find(|o| o.value == long_branch)
+        .expect("long branch option should exist");
+    assert_eq!(long_opt.value, long_branch);
+    assert!(long_opt.label.ends_with("..."));
+    assert!(long_opt.label.len() < long_branch.len());
+
+    let text_max_w = (app.target_dropdown_width - 40.0).max(40.0);
+    let measured = measure_text_width(&long_opt.label, app_default_font(), Pixels(13.0));
+    assert!(measured <= text_max_w + 0.01);
+
+    // 選択中 Target が長いブランチの場合もキャッシュに省略表示が反映される
+    let _ = app.update(Message::TargetChanged(long_branch.clone()));
+    assert_eq!(app.cached_selected_target.value, long_branch);
+    assert!(app.cached_selected_target.label.ends_with("..."));
+}
+
+#[test]
+fn test_escape_closes_overlays_in_priority_order_and_blocks_refresh() {
+    let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+    let initial_req_id = app.logs_req_id;
+
+    // 全オーバーレイを開いた状態を作る
+    app.context_menu = Some(ContextMenuState::Commit {
+        pos: Point::new(10.0, 20.0),
+    });
+    let _ = app.update(Message::OpenDateDialog);
+    let _ = app.update(Message::DatePickerOpen(DatePickerTarget::Start));
+    app.action_ctrl.open_delete_tag(vec!["v1.0.0".to_string()], app.lang);
+    app.notice_dialog = Some("notice".to_string());
+
+    // モーダル表示中は Refresh (F5) が抑止されること
+    assert!(app.has_open_modal());
+    let _ = app.update(Message::Refresh);
+    assert_eq!(app.logs_req_id, initial_req_id);
+
+    // 1. notice_dialog が最初に閉じる
+    let _ = app.update(Message::EscapePressed);
+    assert!(app.notice_dialog.is_none());
+    assert!(app.action_ctrl.has_open_modal());
+
+    // 2. action_ctrl モーダルが閉じる
+    let _ = app.update(Message::EscapePressed);
+    assert!(!app.action_ctrl.has_open_modal());
+    assert!(app.date_dialog.as_ref().and_then(|d| d.picker.as_ref()).is_some());
+
+    // 3. date_dialog のカレンダーピッカーが閉じる（ダイアログ本体はまだ開いたまま）
+    let _ = app.update(Message::EscapePressed);
+    assert!(app.date_dialog.is_some());
+    assert!(app.date_dialog.as_ref().and_then(|d| d.picker.as_ref()).is_none());
+
+    // 4. date_dialog 本体が閉じる
+    let _ = app.update(Message::EscapePressed);
+    assert!(app.date_dialog.is_none());
+    assert!(app.context_menu.is_some());
+
+    // 5. context_menu が閉じる
+    let _ = app.update(Message::EscapePressed);
+    assert!(app.context_menu.is_none());
+    assert!(!app.has_open_modal());
+}
+
+// --- logs_actions.rs 由来テスト ---
+
+fn dummy_commit(hash: &str) -> CommitEntry {
+    CommitEntry {
+        full_hash: hash.to_string(),
+        short_hash: hash.chars().take(7).collect(),
+        parents: Vec::new(),
+        refs: Vec::new(),
+        subject: String::new(),
+        body: String::new(),
+        author_name: String::new(),
+        author_email: String::new(),
+        date: String::new(),
+    }
+}
+
+#[test]
+fn test_order_commits_for_revert_and_cherry_pick() {
+    let c1 = dummy_commit("1111111111111111111111111111111111111111");
+    let c2 = dummy_commit("2222222222222222222222222222222222222222");
+    let c3 = dummy_commit("3333333333333333333333333333333333333333");
+    let oldest_to_newest = vec![&c1, &c2, &c3];
+
+    assert_eq!(
+        order_commits_for_revert(&oldest_to_newest),
+        vec![
+            "3333333333333333333333333333333333333333",
+            "2222222222222222222222222222222222222222",
+            "1111111111111111111111111111111111111111",
+        ]
+    );
+    assert_eq!(
+        order_commits_for_cherry_pick(&oldest_to_newest),
+        vec![
+            "1111111111111111111111111111111111111111",
+            "2222222222222222222222222222222222222222",
+            "3333333333333333333333333333333333333333",
+        ]
+    );
+}
+
+#[test]
+fn test_normalize_exe_for_git_sh() {
+    let p = Path::new(r"C:\Program Files\CrustGit\crustgit.exe");
+    assert_eq!(
+        normalize_exe_for_git_sh(p),
+        "'C:/Program Files/CrustGit/crustgit.exe'"
+    );
+}
+
+#[test]
+fn test_is_on_head_first_parent() {
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("crustgit_test_first_parent_{seq}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let run = |args: &[&str]| -> String {
+        let out = GitRepo::new(&dir).command(false)
+            .args(args)
+            .output()
+            .expect("git command failed");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run(&["init", "-b", "main"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.com"]);
+
+    // M1 (初回コミット)
+    std::fs::write(dir.join("a.txt"), "m1\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "M1"]);
+    let m1 = run(&["rev-parse", "HEAD"]);
+
+    // ブランチ feature 作成 (F1 -> F2)
+    run(&["checkout", "-b", "feature"]);
+    std::fs::write(dir.join("b.txt"), "f1\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "F1"]);
+    let f1 = run(&["rev-parse", "HEAD"]);
+
+    std::fs::write(dir.join("b.txt"), "f2\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "F2"]);
+    let f2 = run(&["rev-parse", "HEAD"]);
+
+    // main に戻って M2 を作成し、feature を --no-ff でマージ
+    run(&["checkout", "main"]);
+    std::fs::write(dir.join("a.txt"), "m2\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "M2"]);
+    let m2 = run(&["rev-parse", "HEAD"]);
+
+    run(&["merge", "--no-ff", "feature", "-m", "Merge feature"]);
+    let merge_head = run(&["rev-parse", "HEAD"]);
+
+    assert!(is_on_head_first_parent(&dir, &merge_head));
+    assert!(is_on_head_first_parent(&dir, &m2));
+    assert!(is_on_head_first_parent(&dir, &m1));
+    assert!(!is_on_head_first_parent(&dir, &f2));
+    assert!(!is_on_head_first_parent(&dir, &f1));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_is_on_head_first_parent_forward_and_diverged() {
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("crustgit_test_first_parent_fwd_{seq}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let run = |args: &[&str]| -> String {
+        let out = GitRepo::new(&dir).command(false)
+            .args(args)
+            .output()
+            .expect("git command failed");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run(&["init", "-b", "main"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.com"]);
+
+    // M0 -> feature(F1)
+    //    -> M1 -> M2 -> Merge(M2 + F1) の履歴を作成
+    std::fs::write(dir.join("a.txt"), "m0\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "M0"]);
+    let m0 = run(&["rev-parse", "HEAD"]);
+
+    run(&["checkout", "-b", "feature"]);
+    std::fs::write(dir.join("b.txt"), "f1\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "F1"]);
+    let f1 = run(&["rev-parse", "HEAD"]);
+
+    run(&["checkout", "main"]);
+    std::fs::write(dir.join("a.txt"), "m1\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "M1"]);
+    let m1 = run(&["rev-parse", "HEAD"]);
+
+    std::fs::write(dir.join("a.txt"), "m2\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "M2"]);
+    let m2 = run(&["rev-parse", "HEAD"]);
+
+    run(&["merge", "--no-ff", "feature", "-m", "Merge feature"]);
+    let merge_head = run(&["rev-parse", "HEAD"]);
+
+    // 別ブランチとして分岐するコミット D1 を M1 から作成
+    run(&["checkout", "-b", "diverged", &m1]);
+    std::fs::write(dir.join("c.txt"), "d1\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "D1"]);
+    let d1 = run(&["rev-parse", "HEAD"]);
+
+    // main を M1 に Reset して、分岐していない前方コミットへの判定を確認する
+    run(&["checkout", "main"]);
+    run(&["reset", "--hard", &m1]);
+
+    // M1(HEAD) から見て本線上の前方コミット (M2, merge_head) は true
+    assert_eq!(
+        compute_ancestor_cache(&dir, std::slice::from_ref(&m1)),
+        (true, true, true)
+    );
+    assert_eq!(
+        compute_ancestor_cache(&dir, std::slice::from_ref(&m2)),
+        (false, false, true)
+    );
+    assert_eq!(
+        compute_ancestor_cache(&dir, std::slice::from_ref(&merge_head)),
+        (false, false, true)
+    );
+    assert!(is_on_head_first_parent(&dir, &m2));
+    assert!(is_on_head_first_parent(&dir, &merge_head));
+    assert!(is_on_head_first_parent(&dir, &m0));
+
+    // サイドブランチ上の F1（M0 から分岐し M1 の祖先でも子孫でもない）は false
+    assert_eq!(
+        compute_ancestor_cache(&dir, std::slice::from_ref(&f1)),
+        (false, false, false)
+    );
+    assert!(!is_on_head_first_parent(&dir, &f1));
+
+    // 複数選択: 空キーは安全側 (false, true, false)
+    assert_eq!(compute_ancestor_cache(&dir, &[]), (false, true, false));
+    // 複数選択: すべて祖先 (m0, m1) -> (true, true, false)
+    assert_eq!(
+        compute_ancestor_cache(&dir, &[m0.clone(), m1.clone()]),
+        (true, true, false)
+    );
+    // 複数選択: 祖先と非祖先の混在 (m0, f1) -> (false, true, false)
+    assert_eq!(
+        compute_ancestor_cache(&dir, &[m0.clone(), f1.clone()]),
+        (false, true, false)
+    );
+    // 複数選択: すべて非祖先 (f1, m2) -> (false, false, false)
+    assert_eq!(
+        compute_ancestor_cache(&dir, &[f1.clone(), m2.clone()]),
+        (false, false, false)
+    );
+
+    // さらに main を分岐状態 (D1) へ進めた場合、M2 / merge_head へは分岐しているため false
+    run(&["reset", "--hard", &d1]);
+    assert_eq!(
+        compute_ancestor_cache(&dir, std::slice::from_ref(&m2)),
+        (false, false, false)
+    );
+    assert_eq!(
+        compute_ancestor_cache(&dir, std::slice::from_ref(&merge_head)),
+        (false, false, false)
+    );
+    assert!(!is_on_head_first_parent(&dir, &m2));
+    assert!(!is_on_head_first_parent(&dir, &merge_head));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_invalidate_cache() {
+    let mut ctrl = LogsActionController::new();
+    assert!(!ctrl.is_ancestor_cache_ready());
+    assert!(ctrl.cached_any_ancestor());
+
+    ctrl.apply_ancestor_cache(vec!["abc123".to_string()], true, false, true);
+    assert!(ctrl.is_ancestor_cache_ready());
+
+    ctrl.invalidate_cache();
+
+    assert!(!ctrl.is_ancestor_cache_ready());
+    assert!(ctrl.cached_ancestor_key().is_empty());
+    assert!(!ctrl.cached_all_ancestors());
+    assert!(ctrl.cached_any_ancestor());
+    assert!(!ctrl.cached_single_on_first_parent());
+
+    ctrl.apply_ancestor_cache(vec!["def456".to_string()], true, true, false);
+    assert!(ctrl.is_ancestor_cache_ready());
+    assert_eq!(ctrl.cached_ancestor_key(), ["def456"]);
+    assert!(ctrl.cached_all_ancestors());
+    assert!(ctrl.cached_any_ancestor());
+    assert!(!ctrl.cached_single_on_first_parent());
+}
+
+// --- logs_data.rs 由来テスト ---
+
+#[test]
+fn test_parse_ref_badges() {
+    let badges = parse_ref_badges(
+        "HEAD -> refs/heads/v1, tag: refs/tags/v1, refs/heads/feature/foo, refs/remotes/origin/main, refs/remotes/origin/HEAD",
+    );
+    assert_eq!(
+        badges,
+        vec![
+            RefBadge::Tag("v1".to_string()),
+            RefBadge::Remote("origin/main".to_string()),
+        ]
+    );
+    // 未修飾トークンやタグプレフィックスなしのローカルブランチも無視されること
+    let badges2 = parse_ref_badges(
+        "HEAD, HEAD -> refs/heads/main, refs/remotes/origin/HEAD, tag: refs/tags/v1.0.0, tag: v1.0.1, dev, feature/bar, origin/main",
+    );
+    assert_eq!(
+        badges2,
+        vec![
+            RefBadge::Tag("v1.0.0".to_string()),
+            RefBadge::Tag("v1.0.1".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn test_parse_commit_log_output_multiline_and_merge() {
+    let rec1 = b"1111111111111111111111111111111111111111\x1f0000000000000000000000000000000000000000 2222222222222222222222222222222222222222\x1fHEAD -> refs/heads/main, refs/remotes/origin/main, tag: refs/tags/v2.0\x1fMerge branch 'feat'\x1fline1\nline2\n\x1fAlice\x1falice@example.com\x1f2026/11/29 12:00:00\0";
+    let entries = parse_commit_log_output(rec1);
+    assert_eq!(entries.len(), 1);
+    let e = &entries[0];
+    assert_eq!(e.full_hash, "1111111111111111111111111111111111111111");
+    assert_eq!(e.short_hash, "1111111");
+    assert!(e.is_merge());
+    assert_eq!(e.parents.len(), 2);
+    assert_eq!(e.body, "line1\nline2");
+    assert_eq!(
+        e.refs,
+        vec![
+            RefBadge::Remote("origin/main".to_string()),
+            RefBadge::Tag("v2.0".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn test_fetch_merge_resolution_file_changes_uses_remerge_diff() {
+    let base = std::env::temp_dir().join(format!(
+        "crustgit_test_remerge_list_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&base).unwrap();
+
+    let git = |args: &[&str]| {
+        let out = GitRepo::new(&base).command(false)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .expect("git command should run");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+
+    git(&["init", "-b", "main"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Test"]);
+    std::fs::write(base.join("auto.txt"), "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n").unwrap();
+    std::fs::write(base.join("conflict.txt"), "a\nb\nc\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "base"]);
+
+    git(&["checkout", "-b", "side"]);
+    std::fs::write(base.join("auto.txt"), "1\n2\n3\n4\n5\n6\n7\n8\n9\n10-side\n").unwrap();
+    std::fs::write(base.join("conflict.txt"), "a\nb-side\nc\n").unwrap();
+    git(&["commit", "-am", "side"]);
+
+    git(&["checkout", "main"]);
+    std::fs::write(base.join("auto.txt"), "1-main\n2\n3\n4\n5\n6\n7\n8\n9\n10\n").unwrap();
+    std::fs::write(base.join("conflict.txt"), "a\nb-main\nc\n").unwrap();
+    git(&["commit", "-am", "main"]);
+
+    let _ = GitRepo::new(&base).command(false)
+        .args(["merge", "side"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    std::fs::write(base.join("conflict.txt"), "a\nb-resolved\nc\n").unwrap();
+    git(&["add", "conflict.txt"]);
+    git(&["commit", "--no-edit"]);
+
+    let merge_hash = git(&["rev-parse", "HEAD"]).trim().to_string();
+    let changes = fetch_merge_resolution_file_changes(&base, &merge_hash)
+        .expect("fetch_merge_resolution_file_changes should succeed");
+
+    // 自動マージのみの auto.txt は除外され、手動解決した conflict.txt のみが取得されること
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].path, "conflict.txt");
+    assert_eq!(changes[0].status, "M");
+    assert_eq!(changes[0].added, Some(1));
+    assert_eq!(changes[0].deleted, Some(5));
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn test_parse_diff_tree_outputs_rename_and_binary() {
+    let ns = b"R100\0old/file.rs\0new/file.rs\0M\0assets/logo.png\0";
+    let num = b"10\t2\t\0old/file.rs\0new/file.rs\0-\t-\tassets/logo.png\0";
+    let subs = HashSet::new();
+
+    let changes = parse_diff_tree_outputs(ns, num, &subs);
+    assert_eq!(changes.len(), 2);
+
+    assert_eq!(changes[0].status, "R");
+    assert_eq!(changes[0].old_path.as_deref(), Some("old/file.rs"));
+    assert_eq!(changes[0].path, "new/file.rs");
+    assert_eq!(changes[0].added, Some(10));
+    assert_eq!(changes[0].deleted, Some(2));
+    assert!(!changes[0].is_binary);
+
+    assert_eq!(changes[1].status, "M");
+    assert_eq!(changes[1].path, "assets/logo.png");
+    assert_eq!(changes[1].added, None);
+    assert_eq!(changes[1].deleted, None);
+    assert!(changes[1].is_binary);
+}
+
+#[test]
+fn test_normalize_remerge_file_changes_strips_conflict_suffixes_and_merges() {
+    let input = vec![
+        LogFileChange {
+            status: "R".to_string(),
+            path: "libs/sub".to_string(),
+            old_path: Some("libs/sub~90aeae2 (m)".to_string()),
+            added: Some(0),
+            deleted: Some(0),
+            is_binary: false,
+            is_submodule: true,
+        },
+        LogFileChange {
+            status: "D".to_string(),
+            path: "libs/sub~1111111 (feat)".to_string(),
+            old_path: None,
+            added: Some(0),
+            deleted: Some(1),
+            is_binary: false,
+            is_submodule: true,
+        },
+        LogFileChange {
+            status: "D".to_string(),
+            path: "docs/conflict.txt~HEAD".to_string(),
+            old_path: None,
+            added: Some(0),
+            deleted: Some(2),
+            is_binary: false,
+            is_submodule: false,
+        },
+        LogFileChange {
+            status: "A".to_string(),
+            path: "docs/conflict.txt".to_string(),
+            old_path: None,
+            added: Some(3),
+            deleted: Some(0),
+            is_binary: false,
+            is_submodule: false,
+        },
+        LogFileChange {
+            status: "M".to_string(),
+            path: "docs/notes~1.txt".to_string(),
+            old_path: None,
+            added: Some(1),
+            deleted: Some(0),
+            is_binary: false,
+            is_submodule: false,
+        },
+        LogFileChange {
+            status: "M".to_string(),
+            path: "backup.txt~".to_string(),
+            old_path: None,
+            added: Some(1),
+            deleted: Some(1),
+            is_binary: false,
+            is_submodule: false,
+        },
+    ];
+
+    let out = normalize_remerge_file_changes(input);
+    assert_eq!(out.len(), 4);
+
+    assert_eq!(out[0].path, "libs/sub");
+    assert_eq!(out[0].status, "M");
+    assert_eq!(out[0].old_path, None);
+    assert!(out[0].is_submodule);
+    assert_eq!(out[0].added, Some(0));
+    assert_eq!(out[0].deleted, Some(1));
+
+    assert_eq!(out[1].path, "docs/conflict.txt");
+    assert_eq!(out[1].status, "M");
+    assert_eq!(out[1].added, Some(3));
+    assert_eq!(out[1].deleted, Some(2));
+
+    assert_eq!(out[2].path, "docs/notes~1.txt");
+    assert_eq!(out[3].path, "backup.txt~");
+}
+
+#[test]
+fn test_parse_submodule_paths_from_raw_z_ignores_hash_collision() {
+    let raw = b":100644 100644 abc160000def def160000abc M\0src/main.rs\0:160000 160000 1111111 2222222 M\0libs/sub\0";
+    let subs = parse_submodule_paths_from_raw_z(raw);
+    assert!(!subs.contains("src/main.rs"));
+    assert!(subs.contains("libs/sub"));
+}
+
+fn make_dummy_commit(full_hash: &str) -> CommitEntry {
+    CommitEntry {
+        full_hash: full_hash.to_string(),
+        short_hash: to_short_hash(full_hash),
+        parents: Vec::new(),
+        refs: Vec::new(),
+        subject: String::new(),
+        body: String::new(),
+        author_name: String::new(),
+        author_email: String::new(),
+        date: String::new(),
+    }
+}
+
+#[test]
+fn test_combine_surrounding_commits_returns_center_idx() {
+    let newer = vec![
+        make_dummy_commit("aaaaaaa111111111111111111111111111111111"),
+        make_dummy_commit("bbbbbbb222222222222222222222222222222222"),
+    ];
+    let center_hash = "ccccccc333333333333333333333333333333333";
+    let older = vec![
+        make_dummy_commit(center_hash),
+        make_dummy_commit("ddddddd444444444444444444444444444444444"),
+    ];
+
+    let (combined, center_idx) = combine_surrounding_commits(newer, older, center_hash);
+    assert_eq!(combined.len(), 4);
+    assert_eq!(center_idx, Some(2));
+    assert_eq!(combined[2].full_hash, center_hash);
+}
+
+#[test]
+fn test_combine_surrounding_commits_missing_center_returns_none() {
+    let newer = vec![make_dummy_commit("aaaaaaa111111111111111111111111111111111")];
+    let older = vec![make_dummy_commit("ddddddd444444444444444444444444444444444")];
+
+    let (combined, center_idx) = combine_surrounding_commits(
+        newer,
+        older,
+        "ccccccc333333333333333333333333333333333",
+    );
+    assert_eq!(combined.len(), 2);
+    assert_eq!(center_idx, None);
+}
+
+#[test]
+fn test_log_file_change_is_deleted() {
+    let make = |status: &str| LogFileChange {
+        status: status.to_string(),
+        path: "a.txt".to_string(),
+        old_path: None,
+        added: None,
+        deleted: None,
+        is_binary: false,
+        is_submodule: false,
+    };
+    assert!(make("D").is_deleted());
+    assert!(make("DD").is_deleted());
+    assert!(!make("M").is_deleted());
+    assert!(!make("MD").is_deleted());
+    assert!(!make("").is_deleted());
+}
+
+#[test]
+fn test_fetch_commit_file_changes_merge_commit() {
+    let unique = format!(
+        "crustgit_test_merge_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let repo_dir = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    let run_git = |args: &[&str]| {
+        let out = crate::git::command::new_bare_git_command()
+            .current_dir(&repo_dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(repo_dir.join("base.txt"), "base\n").unwrap();
+    run_git(&["add", "base.txt"]);
+    run_git(&["commit", "-m", "initial"]);
+
+    run_git(&["checkout", "-b", "feat"]);
+    std::fs::write(repo_dir.join("feat_a.txt"), "a1\na2\n").unwrap();
+    std::fs::write(repo_dir.join("feat_b.txt"), "b1\n").unwrap();
+    run_git(&["add", "feat_a.txt", "feat_b.txt"]);
+    run_git(&["commit", "-m", "feat commit"]);
+
+    run_git(&["checkout", "main"]);
+    run_git(&["merge", "--no-ff", "feat", "-m", "Merge feat"]);
+    let merge_hash = run_git(&["rev-parse", "HEAD"]);
+
+    let changes = fetch_commit_file_changes(&repo_dir, &[merge_hash], false).unwrap();
+    let _ = std::fs::remove_dir_all(&repo_dir);
+
+    assert_eq!(changes.len(), 2);
+    let paths: Vec<&str> = changes.iter().map(|c| c.path.as_str()).collect();
+    assert!(paths.contains(&"feat_a.txt"));
+    assert!(paths.contains(&"feat_b.txt"));
+    assert_eq!(changes[0].status, "A");
+}
+
+#[test]
+fn test_fetch_commit_file_changes_conflict_resolved_merge_no_duplicates() {
+    let unique = format!(
+        "crustgit_test_merge_conflict_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let repo_dir = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    let run_git = |args: &[&str]| {
+        let out = crate::git::command::new_bare_git_command()
+            .current_dir(&repo_dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(repo_dir.join("shared.txt"), "base\n").unwrap();
+    run_git(&["add", "shared.txt"]);
+    run_git(&["commit", "-m", "initial"]);
+
+    run_git(&["checkout", "-b", "feat"]);
+    std::fs::write(repo_dir.join("shared.txt"), "feat\n").unwrap();
+    run_git(&["add", "shared.txt"]);
+    run_git(&["commit", "-m", "feat edit"]);
+
+    run_git(&["checkout", "main"]);
+    std::fs::write(repo_dir.join("shared.txt"), "main\n").unwrap();
+    run_git(&["add", "shared.txt"]);
+    run_git(&["commit", "-m", "main edit"]);
+
+    // コンフリクトを発生させて手動解消してコミットする
+    let merge_out = crate::git::command::new_bare_git_command()
+        .current_dir(&repo_dir)
+        .args(["merge", "--no-ff", "feat"])
+        .output()
+        .unwrap();
+    assert!(!merge_out.status.success());
+
+    std::fs::write(repo_dir.join("shared.txt"), "resolved\n").unwrap();
+    run_git(&["add", "shared.txt"]);
+    run_git(&["commit", "-m", "Merge feat with conflict resolution"]);
+    let merge_hash = run_git(&["rev-parse", "HEAD"]);
+
+    let changes = fetch_commit_file_changes(&repo_dir, &[merge_hash], false).unwrap();
+    let _ = std::fs::remove_dir_all(&repo_dir);
+
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].path, "shared.txt");
+    assert_eq!(changes[0].status, "M");
+}
+
+#[test]
+fn test_fetch_commit_file_changes_multi_commit_two_point_vs_include_parent() {
+    let unique = format!(
+        "crustgit_test_multi_diff_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let repo_dir = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    let run_git = |args: &[&str]| {
+        let out = crate::git::command::new_bare_git_command()
+            .current_dir(&repo_dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(repo_dir.join("base.txt"), "0\n").unwrap();
+    run_git(&["add", "base.txt"]);
+    run_git(&["commit", "-m", "c1"]);
+
+    std::fs::write(repo_dir.join("oldest.txt"), "1\n").unwrap();
+    run_git(&["add", "oldest.txt"]);
+    run_git(&["commit", "-m", "c2"]);
+    let c2 = run_git(&["rev-parse", "HEAD"]);
+
+    std::fs::write(repo_dir.join("newest.txt"), "2\n").unwrap();
+    run_git(&["add", "newest.txt"]);
+    run_git(&["commit", "-m", "c3"]);
+    let c3 = run_git(&["rev-parse", "HEAD"]);
+
+    // 純粋な 2 点間（c2 -> c3）: newest.txt のみ
+    let two_point =
+        fetch_commit_file_changes(&repo_dir, &[c2.clone(), c3.clone()], false).unwrap();
+    assert_eq!(two_point.len(), 1);
+    assert_eq!(two_point[0].path, "newest.txt");
+
+    // 直前のコミットからの差分も含める（c2^1 -> c3）: oldest.txt と newest.txt
+    let with_parent = fetch_commit_file_changes(&repo_dir, &[c2, c3], true).unwrap();
+    let _ = std::fs::remove_dir_all(&repo_dir);
+
+    let paths: Vec<&str> = with_parent.iter().map(|c| c.path.as_str()).collect();
+    assert_eq!(paths, vec!["newest.txt", "oldest.txt"]);
+}
+
+#[test]
+fn test_fetch_first_parent_hashes() {
+    let unique = format!(
+        "crustgit_test_first_parent_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let repo_dir = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    let run_git = |args: &[&str]| {
+        let out = crate::git::command::new_bare_git_command()
+            .current_dir(&repo_dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(repo_dir.join("a.txt"), "1\n").unwrap();
+    run_git(&["add", "a.txt"]);
+    run_git(&["commit", "-m", "c1"]);
+    let c1 = run_git(&["rev-parse", "HEAD"]);
+
+    run_git(&["checkout", "-b", "feat"]);
+    std::fs::write(repo_dir.join("b.txt"), "2\n").unwrap();
+    run_git(&["add", "b.txt"]);
+    run_git(&["commit", "-m", "feat1"]);
+    let f1 = run_git(&["rev-parse", "HEAD"]);
+
+    run_git(&["checkout", "main"]);
+    run_git(&["merge", "--no-ff", "feat", "-m", "merge feat"]);
+    let m1 = run_git(&["rev-parse", "HEAD"]);
+
+    let fp = fetch_first_parent_hashes(&repo_dir, "main", None);
+    let fp_limited = fetch_first_parent_hashes(&repo_dir, "main", Some(1));
+    let _ = std::fs::remove_dir_all(&repo_dir);
+
+    assert!(fp.contains(&m1));
+    assert!(fp.contains(&c1));
+    assert!(!fp.contains(&f1));
+
+    assert!(fp_limited.contains(&m1));
+    assert!(!fp_limited.contains(&c1));
+    assert!(!fp_limited.contains(&f1));
+}
+
+#[test]
+fn test_fetch_commit_logs_hash_search_prefix_and_beyond_limit() {
+    let unique = format!(
+        "crustgit_test_hash_search_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let repo_dir = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    let run_git = |args: &[&str]| {
+        let out = crate::git::command::new_bare_git_command()
+            .current_dir(&repo_dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+
+    let mut hashes = Vec::new();
+    for i in 1..=5 {
+        std::fs::write(repo_dir.join("file.txt"), format!("v{i}\n")).unwrap();
+        run_git(&["add", "file.txt"]);
+        run_git(&["commit", "-m", &format!("commit {i}")]);
+        hashes.push(run_git(&["rev-parse", "HEAD"]));
+    }
+
+    // 別ブランチのみに存在するコミットを作成
+    run_git(&["checkout", "-b", "side"]);
+    std::fs::write(repo_dir.join("side.txt"), "side\n").unwrap();
+    run_git(&["add", "side.txt"]);
+    run_git(&["commit", "-m", "side only"]);
+    let side_hash = run_git(&["rev-parse", "HEAD"]);
+    run_git(&["checkout", "main"]);
+
+    // 1. limit=2 より古い初回コミットを短縮ハッシュ（7桁）とフルハッシュで検索できること
+    let oldest_full = &hashes[0];
+    let oldest_short = &oldest_full[..7];
+    let res_short = fetch_commit_logs(
+        &repo_dir,
+        "main",
+        2,
+        None,
+        None,
+        SearchKind::Hash,
+        oldest_short,
+        true,
+        None,
+    )
+    .unwrap();
+    assert_eq!(res_short.len(), 1);
+    assert_eq!(res_short[0].full_hash, *oldest_full);
+
+    let res_full = fetch_commit_logs(
+        &repo_dir,
+        "main",
+        2,
+        None,
+        None,
+        SearchKind::Hash,
+        oldest_full,
+        true,
+        None,
+    )
+    .unwrap();
+    assert_eq!(res_full.len(), 1);
+    assert_eq!(res_full[0].full_hash, *oldest_full);
+
+    // 2. ハッシュ途中の文字列（先頭不一致）ではヒットしないこと
+    let middle_slice = &hashes[4][8..15];
+    if !hashes.iter().any(|h| h.starts_with(middle_slice)) {
+        let res_mid = fetch_commit_logs(
+            &repo_dir,
+            "main",
+            10,
+            None,
+            None,
+            SearchKind::Hash,
+            middle_slice,
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(
+            res_mid.is_empty(),
+            "middle substring {middle_slice} should not match"
+        );
+    }
+
+    // 3. 別ブランチのみのコミットは main からはヒットしないこと
+    let res_side = fetch_commit_logs(
+        &repo_dir,
+        "main",
+        10,
+        None,
+        None,
+        SearchKind::Hash,
+        &side_hash[..7],
+        true,
+        None,
+    )
+    .unwrap();
+    assert!(res_side.is_empty());
+
+    // 4. 非16進数クエリではヒットしないこと
+    let res_non_hex = fetch_commit_logs(
+        &repo_dir,
+        "main",
+        10,
+        None,
+        None,
+        SearchKind::Hash,
+        "HEAD",
+        true,
+        None,
+    )
+    .unwrap();
+    assert!(res_non_hex.is_empty());
+
+    let _ = std::fs::remove_dir_all(&repo_dir);
+}
+
+#[test]
+fn test_resolve_branch_full_ref_prefers_branch_over_same_name_tag() {
+    let unique = format!(
+        "crustgit_test_same_name_ref_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let repo_dir = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    let run_git = |args: &[&str]| {
+        let out = crate::git::command::new_bare_git_command()
+            .current_dir(&repo_dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(repo_dir.join("file.txt"), "base\n").unwrap();
+    run_git(&["add", "file.txt"]);
+    run_git(&["commit", "-m", "tagged commit"]);
+    let tag_hash = run_git(&["rev-parse", "HEAD"]);
+    run_git(&["tag", "v1"]);
+
+    run_git(&["checkout", "-b", "v1"]);
+    std::fs::write(repo_dir.join("file.txt"), "branch\n").unwrap();
+    run_git(&["add", "file.txt"]);
+    run_git(&["commit", "-m", "branch commit"]);
+    let branch_hash = run_git(&["rev-parse", "HEAD"]);
+
+    assert_ne!(tag_hash, branch_hash);
+    assert_eq!(resolve_branch_full_ref(&repo_dir, "v1"), "refs/heads/v1");
+    assert_eq!(
+        resolve_branch_full_ref(&repo_dir, "HEAD"),
+        "HEAD"
+    );
+    assert_eq!(resolve_branch_full_ref(&repo_dir, ""), "HEAD");
+    assert_eq!(
+        resolve_branch_full_ref(&repo_dir, "refs/tags/v1"),
+        "refs/tags/v1"
+    );
+    assert_eq!(
+        resolve_branch_full_ref(&repo_dir, &branch_hash),
+        branch_hash
+    );
+
+    assert_eq!(
+        resolve_ref_full_hash(&repo_dir, "v1").as_deref(),
+        Some(branch_hash.as_str())
+    );
+
+    let entries = fetch_commit_logs(
+        &repo_dir,
+        "v1",
+        10,
+        None,
+        None,
+        SearchKind::Message,
+        "",
+        true,
+        None,
+    )
+    .unwrap();
+    assert_eq!(entries.first().map(|e| e.full_hash.as_str()), Some(branch_hash.as_str()));
+
+    let _ = std::fs::remove_dir_all(&repo_dir);
+}
+
+#[test]
+fn test_is_remote_ref_handles_full_and_short_refs() {
+    let unique = format!(
+        "crustgit_test_is_remote_ref_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let repo_dir = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    let run_git = |args: &[&str]| {
+        let out = crate::git::command::new_bare_git_command()
+            .current_dir(&repo_dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(repo_dir.join("file.txt"), "base\n").unwrap();
+    run_git(&["add", "file.txt"]);
+    run_git(&["commit", "-m", "initial"]);
+    let head_hash = run_git(&["rev-parse", "HEAD"]);
+    run_git(&["tag", "v1"]);
+    run_git(&["update-ref", "refs/remotes/origin/main", &head_hash]);
+
+    assert!(is_remote_ref(&repo_dir, "refs/remotes/origin/main"));
+    assert!(is_remote_ref(&repo_dir, "origin/main"));
+    assert!(!is_remote_ref(&repo_dir, "refs/heads/main"));
+    assert!(!is_remote_ref(&repo_dir, "refs/tags/v1"));
+
+    let _ = std::fs::remove_dir_all(&repo_dir);
+}
+
+#[test]
+fn test_resolve_upstream_branch_with_same_name_tag() {
+    let unique = format!(
+        "crustgit_test_upstream_same_name_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let base_dir = std::env::temp_dir().join(unique);
+    let remote_dir = base_dir.join("remote.git");
+    let repo_dir = base_dir.join("local");
+    std::fs::create_dir_all(&remote_dir).unwrap();
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    let run_git = |cwd: &Path, args: &[&str]| {
+        let out = crate::git::command::new_bare_git_command()
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&remote_dir, &["init", "--bare", "-b", "main"]);
+    run_git(&repo_dir, &["init", "-b", "main"]);
+    run_git(&repo_dir, &["config", "user.name", "Test User"]);
+    run_git(&repo_dir, &["config", "user.email", "test@example.com"]);
+    run_git(
+        &repo_dir,
+        &["remote", "add", "origin", remote_dir.to_str().unwrap()],
+    );
+
+    std::fs::write(repo_dir.join("file.txt"), "tagged\n").unwrap();
+    run_git(&repo_dir, &["add", "file.txt"]);
+    run_git(&repo_dir, &["commit", "-m", "tagged commit"]);
+    // 別コミットを指す同名タグ `main` を作成
+    run_git(&repo_dir, &["tag", "main"]);
+
+    std::fs::write(repo_dir.join("file.txt"), "branch\n").unwrap();
+    run_git(&repo_dir, &["add", "file.txt"]);
+    run_git(&repo_dir, &["commit", "-m", "branch commit"]);
+    run_git(&repo_dir, &["push", "-u", "origin", "refs/heads/main:refs/heads/main"]);
+
+    assert_eq!(
+        resolve_upstream_branch(&repo_dir, "main"),
+        Some("origin/main".to_string())
+    );
+    assert_eq!(
+        resolve_upstream_branch(&repo_dir, "refs/heads/main"),
+        Some("origin/main".to_string())
+    );
+    assert_eq!(
+        resolve_upstream_branch(&repo_dir, "refs/remotes/origin/main"),
+        Some("origin/main".to_string())
+    );
+
+    let _ = std::fs::remove_dir_all(&base_dir);
+}
+
+#[test]
+fn test_fetch_logs_header_snapshot_branches_with_same_name_tag() {
+    let unique = format!(
+        "crustgit_test_snapshot_same_name_tag_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let repo_dir = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    let run_git = |args: &[&str]| {
+        let out = crate::git::command::new_bare_git_command()
+            .current_dir(&repo_dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(repo_dir.join("file.txt"), "base\n").unwrap();
+    run_git(&["add", "file.txt"]);
+    run_git(&["commit", "-m", "initial commit"]);
+    let base_hash = run_git(&["rev-parse", "HEAD"]);
+    run_git(&["tag", "v1"]);
+
+    run_git(&["checkout", "-b", "v1"]);
+    std::fs::write(repo_dir.join("file.txt"), "branch\n").unwrap();
+    run_git(&["add", "file.txt"]);
+    run_git(&["commit", "-m", "branch commit"]);
+
+    // リモート追跡ブランチとリモート HEAD（実参照として作成された場合も含め除外対象）を追加
+    run_git(&["update-ref", "refs/remotes/origin/main", &base_hash]);
+    run_git(&["update-ref", "refs/remotes/origin/HEAD", &base_hash]);
+
+    let snap = fetch_logs_header_snapshot(&repo_dir);
+    assert!(
+        snap.branches.iter().any(|b| b == "v1"),
+        "expected 'v1' in {:?}",
+        snap.branches
+    );
+    assert!(
+        !snap.branches.iter().any(|b| b == "heads/v1"),
+        "did not expect 'heads/v1' in {:?}",
+        snap.branches
+    );
+    assert!(
+        snap.branches.iter().any(|b| b == "main"),
+        "expected 'main' in {:?}",
+        snap.branches
+    );
+    assert!(
+        snap.branches.iter().any(|b| b == "origin/main"),
+        "expected 'origin/main' in {:?}",
+        snap.branches
+    );
+    assert!(
+        !snap.branches.iter().any(|b| b == "origin/HEAD"),
+        "did not expect 'origin/HEAD' in {:?}",
+        snap.branches
+    );
+
+    let _ = std::fs::remove_dir_all(&repo_dir);
+}

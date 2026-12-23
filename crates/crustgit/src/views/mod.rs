@@ -9,8 +9,6 @@ pub mod changes;
 pub mod console;
 pub mod diff_view;
 pub mod logs;
-pub mod logs_actions;
-pub mod logs_data;
 pub mod merge_view;
 pub mod multiline_editor;
 pub mod rename;
