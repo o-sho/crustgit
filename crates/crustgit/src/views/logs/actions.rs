@@ -150,11 +150,38 @@ pub struct ActionStepResult {
     pub status: ActionStepStatus,
 }
 
+/// 操作結果モーダル全体のステータス種別。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionResultStatus {
+    /// 正常に完了した。
+    Success,
+    /// コンフリクトが発生し中断した。
+    Conflict,
+    /// 一部成功・一部失敗で完了した。
+    Partial,
+    /// 操作に失敗した。
+    Failed,
+    /// 情報通知。
+    Info,
+}
+
+impl ActionResultStatus {
+    /// 対応する `ModalSeverity` を返します。
+    pub fn severity(self) -> ModalSeverity {
+        match self {
+            ActionResultStatus::Success => ModalSeverity::Success,
+            ActionResultStatus::Conflict | ActionResultStatus::Partial => ModalSeverity::Warning,
+            ActionResultStatus::Failed => ModalSeverity::Error,
+            ActionResultStatus::Info => ModalSeverity::Info,
+        }
+    }
+}
+
 /// 構造化された操作結果サマリー（ステップ一覧＋詳細出力）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActionResultSummary {
-    /// 重要度（成功 / 警告・コンフリクト・一部成功 / エラー）。
-    pub severity: ModalSeverity,
+    /// 操作結果のステータス種別（成功 / コンフリクト / 一部完了 / 失敗 / 情報）。
+    pub status: ActionResultStatus,
     /// モーダルタイトル。
     pub title: String,
     /// 概要文（1〜2行）。
@@ -176,7 +203,7 @@ impl ActionResultSummary {
         offer_open_changes: bool,
     ) -> Self {
         Self {
-            severity: ModalSeverity::Success,
+            status: ActionResultStatus::Success,
             title: title.into(),
             summary_line: summary.into(),
             steps: Vec::new(),
@@ -188,7 +215,7 @@ impl ActionResultSummary {
     /// エラー詳細モーダル用の簡易サマリーを構築します。
     pub fn error(title: impl Into<String>, summary: impl Into<String>, detail: Option<String>) -> Self {
         Self {
-            severity: ModalSeverity::Error,
+            status: ActionResultStatus::Failed,
             title: title.into(),
             summary_line: summary.into(),
             steps: Vec::new(),
@@ -549,6 +576,21 @@ fn format_command_output(command_line: &str, output: &std::process::Output) -> S
     parts.join("\n")
 }
 
+/// 実行コマンド文字列と起動エラーから詳細出力ログを整形します。
+fn format_command_spawn_error(command_line: &str, err: &std::io::Error) -> String {
+    format!("> {command_line}\n{err}")
+}
+
+/// Git コマンド失敗出力からサマリー表示用の短い要約（先頭の非空行）を抽出します。
+fn summarize_git_error(output: &std::process::Output, context: &str) -> String {
+    let full = format_git_command_error(output, context);
+    full.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or(full.as_str())
+        .to_string()
+}
+
 /// Revert / Cherry-pick 途中停止時のステップ別結果一覧と `(total, pending)` を構築します。
 fn build_abort_steps(
     targets: &[ActionCommitTarget],
@@ -591,19 +633,19 @@ fn build_revert_abort_outcome(
     lang: Lang,
 ) -> LogsActionOutcome {
     let (steps, total, pending) = build_abort_steps(targets, failed_idx, is_conflict, steps);
-    let (severity, summary_line) = if is_conflict {
+    let (status, summary_line) = if is_conflict {
         (
-            ModalSeverity::Warning,
+            ActionResultStatus::Conflict,
             tr_revert_conflict(lang, applied, total, pending),
         )
     } else {
         (
-            ModalSeverity::Error,
+            ActionResultStatus::Failed,
             tr_revert_failed(lang, applied, total, pending),
         )
     };
     LogsActionOutcome::RefreshWithResult(ActionResultSummary {
-        severity,
+        status,
         title: tr(lang, TextKey::RevertResultTitle).to_string(),
         summary_line,
         steps,
@@ -624,19 +666,19 @@ fn build_cherry_pick_abort_outcome(
     lang: Lang,
 ) -> LogsActionOutcome {
     let (steps, total, pending) = build_abort_steps(targets, failed_idx, is_conflict, steps);
-    let (severity, summary_line) = if is_conflict {
+    let (status, summary_line) = if is_conflict {
         (
-            ModalSeverity::Warning,
+            ActionResultStatus::Conflict,
             tr_cherry_pick_conflict(lang, applied, total, pending),
         )
     } else {
         (
-            ModalSeverity::Error,
+            ActionResultStatus::Failed,
             tr_cherry_pick_failed(lang, applied, total, pending),
         )
     };
     LogsActionOutcome::RefreshWithResult(ActionResultSummary {
-        severity,
+        status,
         title: tr(lang, TextKey::CherryPickResultTitle).to_string(),
         summary_line,
         steps,
@@ -694,7 +736,7 @@ pub(super) fn run_revert_sync(
                 );
             }
             Err(e) => {
-                log_chunks.push(format!("> {cmd_desc}\n{e}"));
+                log_chunks.push(format_command_spawn_error(&cmd_desc, &e));
                 return build_revert_abort_outcome(
                     working_dir,
                     commits_newest_first,
@@ -718,7 +760,7 @@ pub(super) fn run_revert_sync(
         ))
     } else {
         LogsActionOutcome::RefreshWithResult(ActionResultSummary {
-            severity: ModalSeverity::Success,
+            status: ActionResultStatus::Success,
             title: tr(lang, TextKey::RevertResultTitle).to_string(),
             summary_line: tr_revert_success(lang, total),
             steps,
@@ -772,7 +814,7 @@ pub(super) fn run_cherry_pick_sync(
                 );
             }
             Err(e) => {
-                log_chunks.push(format!("> {cmd_desc}\n{e}"));
+                log_chunks.push(format_command_spawn_error(&cmd_desc, &e));
                 return build_cherry_pick_abort_outcome(
                     commits_oldest_first,
                     idx,
@@ -795,7 +837,7 @@ pub(super) fn run_cherry_pick_sync(
         ))
     } else {
         LogsActionOutcome::RefreshWithResult(ActionResultSummary {
-            severity: ModalSeverity::Success,
+            status: ActionResultStatus::Success,
             title: tr(lang, TextKey::CherryPickResultTitle).to_string(),
             summary_line: tr_cherry_pick_success(lang, total),
             steps,
@@ -1331,7 +1373,7 @@ impl LogsActionController {
             async move {
                 if let Err(e) = crate::git::validate::validate_revision_arg(&full_hash) {
                     return LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::OperationFailedTitle),
+                        tr(lang, TextKey::ResetResultTitle),
                         e.to_string(),
                         None,
                     ));
@@ -1345,21 +1387,21 @@ impl LogsActionController {
                     Ok(o) if o.status.success() => {
                         let offer_changes = matches!(mode, ResetMode::Soft | ResetMode::Mixed);
                         LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
-                            tr(lang, TextKey::ResultStatusSuccess),
+                            tr(lang, TextKey::ResetResultTitle),
                             tr_reset_completed(lang, mode.as_flag(), &short_hash),
                             Some(format_command_output(&cmd_desc, &o)),
                             offer_changes,
                         ))
                     }
                     Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::OperationFailedTitle),
-                        format_git_command_error(&o, "git reset"),
+                        tr(lang, TextKey::ResetResultTitle),
+                        summarize_git_error(&o, "git reset"),
                         Some(format_command_output(&cmd_desc, &o)),
                     )),
                     Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::OperationFailedTitle),
+                        tr(lang, TextKey::ResetResultTitle),
                         e.to_string(),
-                        None,
+                        Some(format_command_spawn_error(&cmd_desc, &e)),
                     )),
                 }
             },
@@ -1397,7 +1439,7 @@ impl LogsActionController {
             async move {
                 if crate::git::validate::validate_git_ref_name(&branch_name).is_err() {
                     return LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::OperationFailedTitle),
+                        tr(lang, TextKey::CreateBranchResultTitle),
                         tr(lang, TextKey::InvalidRefName),
                         None,
                     ));
@@ -1406,7 +1448,7 @@ impl LogsActionController {
                     GitRepo::new(&wd).check_ref_name_conflict(&branch_name, RefTargetKind::Branch, None)
                 {
                     return LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::OperationFailedTitle),
+                        tr(lang, TextKey::CreateBranchResultTitle),
                         tr_ref_conflict(lang, &conflict),
                         None,
                     ));
@@ -1422,7 +1464,7 @@ impl LogsActionController {
                 match cmd.output() {
                     Ok(o) if o.status.success() => {
                         let result = ActionResultSummary::success(
-                            tr(lang, TextKey::ResultStatusSuccess),
+                            tr(lang, TextKey::CreateBranchResultTitle),
                             tr_branch_created(lang, &branch_name, switch_after_create),
                             Some(format_command_output(&cmd_desc, &o)),
                             false,
@@ -1437,36 +1479,31 @@ impl LogsActionController {
                         }
                     }
                     Ok(o) => {
-                        let err = format_git_command_error(
-                            &o,
-                            if switch_after_create {
-                                "git switch -c"
-                            } else {
-                                "git branch"
-                            },
-                        );
                         let stderr = String::from_utf8_lossy(&o.stderr);
                         let msg = if switch_after_create
                             && stderr.contains("would be overwritten by")
                         {
-                            format!(
-                                "{}\n\n{}",
-                                tr(lang, TextKey::SwitchOverwriteLocalChanges),
-                                err
-                            )
+                            tr(lang, TextKey::SwitchOverwriteLocalChanges).to_string()
                         } else {
-                            err
+                            summarize_git_error(
+                                &o,
+                                if switch_after_create {
+                                    "git switch -c"
+                                } else {
+                                    "git branch"
+                                },
+                            )
                         };
                         LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                            tr(lang, TextKey::OperationFailedTitle),
+                            tr(lang, TextKey::CreateBranchResultTitle),
                             msg,
                             Some(format_command_output(&cmd_desc, &o)),
                         ))
                     }
                     Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::OperationFailedTitle),
+                        tr(lang, TextKey::CreateBranchResultTitle),
                         e.to_string(),
-                        None,
+                        Some(format_command_spawn_error(&cmd_desc, &e)),
                     )),
                 }
             },
@@ -1528,7 +1565,7 @@ impl LogsActionController {
                         };
                         let push_fail = |detail: String| {
                             LogsActionOutcome::RefreshWithResult(ActionResultSummary {
-                                severity: ModalSeverity::Warning,
+                                status: ActionResultStatus::Partial,
                                 title: tr(lang, TextKey::CreateTagResultTitle).to_string(),
                                 summary_line: tr_tag_created_push_failed(lang, &tag_name, &remote),
                                 steps: vec![
@@ -1571,18 +1608,21 @@ impl LogsActionController {
                                 "{tag_log}\n\n{}",
                                 format_command_output(&push_cmd_desc, &po)
                             )),
-                            Err(e) => push_fail(format!("{tag_log}\n\n> {push_cmd_desc}\n{e}")),
+                            Err(e) => push_fail(format!(
+                                "{tag_log}\n\n{}",
+                                format_command_spawn_error(&push_cmd_desc, &e)
+                            )),
                         }
                     }
                     Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
                         tr(lang, TextKey::CreateTagResultTitle),
-                        format_git_command_error(&o, "git tag"),
+                        summarize_git_error(&o, "git tag"),
                         Some(format_command_output(&cmd_desc, &o)),
                     )),
                     Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
                         tr(lang, TextKey::CreateTagResultTitle),
                         e.to_string(),
-                        None,
+                        Some(format_command_spawn_error(&cmd_desc, &e)),
                     )),
                 }
             },
@@ -1609,21 +1649,21 @@ impl LogsActionController {
                 match out {
                     Ok(o) if o.status.success() => {
                         LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
-                            tr(lang, TextKey::ResultStatusSuccess),
+                            tr(lang, TextKey::DeleteTagResultTitle),
                             tr_tag_deleted(lang, &tag_name),
                             Some(format_command_output(&cmd_desc, &o)),
                             false,
                         ))
                     }
                     Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::OperationFailedTitle),
-                        format_git_command_error(&o, "git tag -d"),
+                        tr(lang, TextKey::DeleteTagResultTitle),
+                        summarize_git_error(&o, "git tag -d"),
                         Some(format_command_output(&cmd_desc, &o)),
                     )),
                     Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::OperationFailedTitle),
+                        tr(lang, TextKey::DeleteTagResultTitle),
                         e.to_string(),
-                        None,
+                        Some(format_command_spawn_error(&cmd_desc, &e)),
                     )),
                 }
             },
@@ -1652,21 +1692,21 @@ impl LogsActionController {
                 match cmd.output() {
                     Ok(o) if o.status.success() => {
                         LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
-                            tr(lang, TextKey::ResultStatusSuccess),
+                            tr(lang, TextKey::RestoreFilesResultTitle),
                             tr_restore_completed(lang, count, &newest_short_hash),
                             Some(format_command_output(&cmd_desc, &o)),
                             true,
                         ))
                     }
                     Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::OperationFailedTitle),
-                        format_git_command_error(&o, "git checkout"),
+                        tr(lang, TextKey::RestoreFilesResultTitle),
+                        summarize_git_error(&o, "git checkout"),
                         Some(format_command_output(&cmd_desc, &o)),
                     )),
                     Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::OperationFailedTitle),
+                        tr(lang, TextKey::RestoreFilesResultTitle),
                         e.to_string(),
-                        None,
+                        Some(format_command_spawn_error(&cmd_desc, &e)),
                     )),
                 }
             },
@@ -1692,14 +1732,14 @@ impl LogsActionController {
                 if let Some(tmp_dir) = tmp_path.parent()
                     && let Err(e) = std::fs::create_dir_all(tmp_dir) {
                         return LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                            tr(lang, TextKey::OperationFailedTitle),
+                            tr(lang, TextKey::EditMessageResultTitle),
                             e.to_string(),
                             None,
                         ));
                     }
                 if let Err(e) = std::fs::write(&tmp_path, new_message.as_bytes()) {
                     return LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::OperationFailedTitle),
+                        tr(lang, TextKey::EditMessageResultTitle),
                         e.to_string(),
                         None,
                     ));
@@ -1708,15 +1748,15 @@ impl LogsActionController {
                 let _ = std::fs::remove_file(&tmp_path);
                 match res {
                     Ok(detail) => LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
-                        tr(lang, TextKey::ResultStatusSuccess),
+                        tr(lang, TextKey::EditMessageResultTitle),
                         tr_edit_message_completed(lang, &short_hash),
                         Some(detail),
                         false,
                     )),
-                    Err(err) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::OperationFailedTitle),
-                        err,
-                        None,
+                    Err((summary, detail)) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::EditMessageResultTitle),
+                        summary,
+                        detail,
                     )),
                 }
             },
@@ -2157,7 +2197,7 @@ fn run_edit_message_sync(
     full_hash: &str,
     tmp_msg_path: &Path,
     lang: Lang,
-) -> Result<String, String> {
+) -> Result<String, (String, Option<String>)> {
     // 1. 現在の HEAD ハッシュを取得し、対象が HEAD 自身なら `commit --amend` で即座に更新する
     let head_hash = GitRepo::new(working_dir).command(false)
         .args(["rev-parse", "HEAD"])
@@ -2168,36 +2208,42 @@ fn run_edit_message_sync(
         .unwrap_or_default();
 
     if head_hash == full_hash {
+        let cmd_desc = "git commit --amend --only -F <msg>";
         let out = GitRepo::new(working_dir).command(false)
             .args(["commit", "--amend", "--only", "-F"])
             .arg(tmp_msg_path)
             .output()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| (e.to_string(), Some(format_command_spawn_error(cmd_desc, &e))))?;
         if !out.status.success() {
-            return Err(format_git_command_error(&out, "git commit --amend"));
+            return Err((
+                summarize_git_error(&out, "git commit --amend"),
+                Some(format_command_output(cmd_desc, &out)),
+            ));
         }
-        return Ok(format_command_output("git commit --amend --only -F <msg>", &out));
+        return Ok(format_command_output(cmd_desc, &out));
     }
 
     // 過去コミット編集時は未コミット変更があると rebase -i が失敗するため事前ブロックする
+    let status_cmd_desc = "git --no-optional-locks status --porcelain --untracked-files=no";
     let status_out = GitRepo::new(working_dir).command(false)
         .args(["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"])
         .output()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| (e.to_string(), Some(format_command_spawn_error(status_cmd_desc, &e))))?;
     if !String::from_utf8_lossy(&status_out.stdout).trim().is_empty() {
-        return Err(tr(lang, TextKey::EditMessageUncommittedBlocked).to_string());
+        return Err((tr(lang, TextKey::EditMessageUncommittedBlocked).to_string(), None));
     }
 
     // 対象範囲にマージコミットが含まれる場合は履歴破壊を防ぐためブロックする
+    let merges_cmd_desc = format!("git rev-list --merges {full_hash}..HEAD");
     let merges_out = GitRepo::new(working_dir).command(false)
         .args(["rev-list", "--merges", &format!("{full_hash}..HEAD")])
         .output()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| (e.to_string(), Some(format_command_spawn_error(&merges_cmd_desc, &e))))?;
     if !String::from_utf8_lossy(&merges_out.stdout).trim().is_empty() {
-        return Err(tr(lang, TextKey::EditMessageMergeCommitBlocked).to_string());
+        return Err((tr(lang, TextKey::EditMessageMergeCommitBlocked).to_string(), None));
     }
 
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe().map_err(|e| (e.to_string(), None))?;
     let exe_quoted = normalize_exe_for_git_sh(&exe);
 
     let has_parent = GitRepo::new(working_dir).command(false)
@@ -2221,7 +2267,9 @@ fn run_edit_message_sync(
         "git rebase -i --root".to_string()
     };
 
-    let out = cmd.output().map_err(|e| e.to_string())?;
+    let out = cmd
+        .output()
+        .map_err(|e| (e.to_string(), Some(format_command_spawn_error(&cmd_desc, &e))))?;
     if !out.status.success() {
         // フック等で失敗し rebase-merge が残留した場合は自動でロールバックする
         let has_rebase_merge = GitRepo::new(working_dir).git_dir()
@@ -2232,7 +2280,10 @@ fn run_edit_message_sync(
                 .args(["rebase", "--abort"])
                 .output();
         }
-        return Err(format_git_command_error(&out, "git rebase -i"));
+        return Err((
+            summarize_git_error(&out, "git rebase -i"),
+            Some(format_command_output(&cmd_desc, &out)),
+        ));
     }
 
     Ok(format_command_output(&cmd_desc, &out))

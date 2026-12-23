@@ -20,7 +20,7 @@ use crate::views::{
     lazy_info_tooltip,
 };
 
-use super::actions::ActionStepStatus;
+use super::actions::{ActionResultStatus, ActionStepStatus};
 use super::data::{CommitEntry, LogFileChange, RefBadge, SearchKind};
 use super::update::resolve_log_diff_revisions;
 use super::{
@@ -1462,38 +1462,39 @@ impl LogsViewApp {
     /// `modal_backdrop`（`ModalBlocker`）でラップすることで、背面 Logs 画面へのイベント貫通を遮断します。
     fn view_result_modal<'a>(&self, state: &'a ResultModalState) -> Element<'a, Message> {
         use crate::theme::{color, ColorKey};
-        use crate::views::ModalSeverity;
 
         let resolved = crate::theme::current_resolved_theme();
         let summary = &state.summary;
-        let (title_key, badge_bg, badge_icon, badge_text) = match summary.severity {
-            ModalSeverity::Success => (
+        let (title_key, badge_bg, badge_icon, badge_text) = match summary.status {
+            ActionResultStatus::Success => (
                 ColorKey::TextSuccess,
                 ColorKey::BadgeSuccessBg,
                 icons::CHECK,
                 TextKey::ResultStatusSuccess,
             ),
-            ModalSeverity::Warning => (
+            ActionResultStatus::Conflict => (
                 ColorKey::TextWarning,
                 ColorKey::BadgeWarningBg,
                 icons::WARNING,
-                if summary.offer_open_changes {
-                    TextKey::ResultStatusConflict
-                } else {
-                    TextKey::ResultStatusPartial
-                },
+                TextKey::ResultStatusConflict,
             ),
-            ModalSeverity::Error => (
+            ActionResultStatus::Partial => (
+                ColorKey::TextWarning,
+                ColorKey::BadgeWarningBg,
+                icons::WARNING,
+                TextKey::ResultStatusPartial,
+            ),
+            ActionResultStatus::Failed => (
                 ColorKey::TextError,
                 ColorKey::BadgeErrorBg,
                 icons::WARNING,
                 TextKey::ResultStatusFailed,
             ),
-            ModalSeverity::Info => (
+            ActionResultStatus::Info => (
                 ColorKey::TextPrimary,
                 ColorKey::BadgeInfoBg,
                 icons::INFO,
-                TextKey::ResultStatusSuccess,
+                TextKey::ResultStatusInfo,
             ),
         };
 

@@ -11,7 +11,7 @@ use crate::settings::DiffMergeToolKind;
 use crate::views::diff_view::{launch_external_diff, spawn_builtin_diff, DiffRequest};
 use crate::views::{load_last_cursor, store_last_cursor};
 
-use super::actions::{spawn_changes_window, ActionResultSummary, LogsActionOutcome};
+use super::actions::{spawn_changes_window, ActionResultStatus, ActionResultSummary, LogsActionOutcome};
 use super::data::{
     fetch_branch_divergence_sets, fetch_commit_file_changes, fetch_commit_logs,
     fetch_first_parent_hashes, fetch_logs_header_snapshot, fetch_merge_resolution_file_changes,
@@ -1154,7 +1154,7 @@ impl LogsViewApp {
                         );
                         crate::logger::log_line("ERROR", &log_msg);
                         self.result_modal = Some(ResultModalState::new(ActionResultSummary {
-                            severity: crate::views::ModalSeverity::Warning,
+                            status: ActionResultStatus::Partial,
                             title: tr(self.lang, TextKey::ExportResultTitle).to_string(),
                             summary_line: crate::i18n::tr_export_partial_failure(
                                 self.lang,
@@ -1169,7 +1169,7 @@ impl LogsViewApp {
                         }));
                     } else {
                         self.result_modal = Some(ResultModalState::new(ActionResultSummary {
-                            severity: crate::views::ModalSeverity::Success,
+                            status: ActionResultStatus::Success,
                             title: tr(self.lang, TextKey::ExportResultTitle).to_string(),
                             summary_line: crate::i18n::tr_export_completed(
                                 self.lang,

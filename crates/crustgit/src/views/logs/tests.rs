@@ -2136,7 +2136,7 @@ fn test_run_cherry_pick_sync_second_commit_non_conflict_failure() {
         panic!("expected RefreshWithResult, got {outcome:?}");
     };
 
-    assert_eq!(summary.severity, crate::views::ModalSeverity::Error);
+    assert_eq!(summary.status, ActionResultStatus::Failed);
     assert!(!summary.offer_open_changes);
     assert_eq!(summary.summary_line, crate::i18n::tr_cherry_pick_failed(Lang::En, 1, 3, 1));
     assert_eq!(summary.steps.len(), 3);
@@ -2226,7 +2226,7 @@ fn test_run_revert_sync_applies_m1_only_to_merge_commit() {
         panic!("expected RefreshWithResult, got {outcome:?}");
     };
 
-    assert_eq!(summary.severity, crate::views::ModalSeverity::Success);
+    assert_eq!(summary.status, ActionResultStatus::Success);
     assert_eq!(summary.steps.len(), 2);
     assert_eq!(summary.steps[0].status, ActionStepStatus::Succeeded);
     assert_eq!(summary.steps[1].status, ActionStepStatus::Succeeded);
@@ -2250,7 +2250,7 @@ fn test_run_revert_sync_applies_m1_only_to_merge_commit() {
 #[test]
 fn test_action_result_summary_to_clipboard_text() {
     let summary = ActionResultSummary {
-        severity: crate::views::ModalSeverity::Warning,
+        status: ActionResultStatus::Conflict,
         title: "Cherry-pick Result".to_string(),
         summary_line: "Stopped due to conflict".to_string(),
         steps: vec![
@@ -2275,4 +2275,76 @@ fn test_action_result_summary_to_clipboard_text() {
     assert!(text.contains("[Applied] 1111111 first"));
     assert!(text.contains("[Conflict] 2222222 second"));
     assert!(text.contains("> git cherry-pick -x\nCONFLICT"));
+}
+
+#[test]
+fn test_result_modal_state_initial_details_expanded() {
+    let step = ActionStepResult {
+        id: "1111111".to_string(),
+        label: "first".to_string(),
+        status: ActionStepStatus::Conflict,
+    };
+
+    let make = |status: ActionResultStatus, steps: Vec<ActionStepResult>, detail: Option<&str>| {
+        ResultModalState::new(ActionResultSummary {
+            status,
+            title: "Result".to_string(),
+            summary_line: "Summary".to_string(),
+            steps,
+            detail_output: detail.map(str::to_string),
+            offer_open_changes: false,
+        })
+    };
+
+    // Warning（Conflict / Partial）は steps の有無に関わらず非空 detail_output があれば初期展開する
+    assert!(make(ActionResultStatus::Conflict, vec![], Some("CONFLICT")).details_expanded);
+    assert!(
+        make(
+            ActionResultStatus::Conflict,
+            vec![step.clone()],
+            Some("CONFLICT")
+        )
+        .details_expanded
+    );
+    assert!(make(ActionResultStatus::Partial, vec![], Some("push failed")).details_expanded);
+    assert!(
+        make(ActionResultStatus::Partial, vec![step], Some("push failed")).details_expanded
+    );
+
+    // Error（Failed）も非空 detail_output があれば初期展開する
+    assert!(make(ActionResultStatus::Failed, vec![], Some("fatal: err")).details_expanded);
+
+    // Success / Info は詳細があっても既定で折りたたむ
+    assert!(!make(ActionResultStatus::Success, vec![], Some("> git tag")).details_expanded);
+    assert!(!make(ActionResultStatus::Info, vec![], Some("info detail")).details_expanded);
+
+    // None または空白のみの detail_output では常に折りたたむ
+    assert!(!make(ActionResultStatus::Failed, vec![], None).details_expanded);
+    assert!(!make(ActionResultStatus::Failed, vec![], Some("")).details_expanded);
+    assert!(!make(ActionResultStatus::Conflict, vec![], Some("   \n\t  ")).details_expanded);
+    assert!(!make(ActionResultStatus::Partial, vec![], Some("  \r\n")).details_expanded);
+}
+
+#[test]
+fn test_action_result_status_severity_mapping() {
+    assert_eq!(
+        ActionResultStatus::Success.severity(),
+        crate::views::ModalSeverity::Success
+    );
+    assert_eq!(
+        ActionResultStatus::Conflict.severity(),
+        crate::views::ModalSeverity::Warning
+    );
+    assert_eq!(
+        ActionResultStatus::Partial.severity(),
+        crate::views::ModalSeverity::Warning
+    );
+    assert_eq!(
+        ActionResultStatus::Failed.severity(),
+        crate::views::ModalSeverity::Error
+    );
+    assert_eq!(
+        ActionResultStatus::Info.severity(),
+        crate::views::ModalSeverity::Info
+    );
 }

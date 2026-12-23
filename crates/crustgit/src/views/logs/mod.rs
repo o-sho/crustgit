@@ -187,10 +187,15 @@ struct ResultModalState {
 
 impl ResultModalState {
     fn new(summary: ActionResultSummary) -> Self {
-        let details_expanded = summary.detail_output.is_some()
-            && (summary.severity == crate::views::ModalSeverity::Error
-                || (summary.severity != crate::views::ModalSeverity::Success
-                    && summary.steps.is_empty()));
+        let has_detail = summary
+            .detail_output
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        let details_expanded = has_detail
+            && matches!(
+                summary.status.severity(),
+                crate::views::ModalSeverity::Error | crate::views::ModalSeverity::Warning
+            );
         Self {
             summary,
             details_expanded,
