@@ -313,6 +313,21 @@ pub enum TextKey {
     ResolveAnywayButton,
     MergeTargetFileNotFound,
     UninitializedSubmoduleResolveCurrentError,
+    // Logs Action Results
+    ResultStatusSuccess,
+    ResultStatusApplied,
+    ResultStatusConflict,
+    ResultStatusPartial,
+    ResultStatusFailed,
+    ResultStatusPending,
+    ResultShowDetails,
+    ResultHideDetails,
+    CherryPickResultTitle,
+    RevertResultTitle,
+    CreateTagResultTitle,
+    ExportResultTitle,
+    StepCreateLocalTag,
+    StepPushTagToRemote,
 }
 
 pub fn tr(lang: Lang, key: TextKey) -> &'static str {
@@ -1128,6 +1143,35 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         }
         (Lang::Ja, TextKey::OperationFailedTitle) => "操作に失敗しました",
         (Lang::En, TextKey::OperationFailedTitle) => "Operation Failed",
+        // Logs Action Results
+        (Lang::Ja, TextKey::ResultStatusSuccess) => "成功",
+        (Lang::En, TextKey::ResultStatusSuccess) => "Success",
+        (Lang::Ja, TextKey::ResultStatusApplied) => "適用済み",
+        (Lang::En, TextKey::ResultStatusApplied) => "Applied",
+        (Lang::Ja, TextKey::ResultStatusConflict) => "コンフリクト",
+        (Lang::En, TextKey::ResultStatusConflict) => "Conflict",
+        (Lang::Ja, TextKey::ResultStatusPartial) => "一部完了",
+        (Lang::En, TextKey::ResultStatusPartial) => "Partial",
+        (Lang::Ja, TextKey::ResultStatusFailed) => "失敗",
+        (Lang::En, TextKey::ResultStatusFailed) => "Failed",
+        (Lang::Ja, TextKey::ResultStatusPending) => "未実行",
+        (Lang::En, TextKey::ResultStatusPending) => "Pending",
+        (Lang::Ja, TextKey::ResultShowDetails) => "詳細出力を表示",
+        (Lang::En, TextKey::ResultShowDetails) => "Show Details",
+        (Lang::Ja, TextKey::ResultHideDetails) => "詳細出力を隠す",
+        (Lang::En, TextKey::ResultHideDetails) => "Hide Details",
+        (Lang::Ja, TextKey::CherryPickResultTitle) => "チェリーピック結果",
+        (Lang::En, TextKey::CherryPickResultTitle) => "Cherry-pick Result",
+        (Lang::Ja, TextKey::RevertResultTitle) => "Revert 結果",
+        (Lang::En, TextKey::RevertResultTitle) => "Revert Result",
+        (Lang::Ja, TextKey::CreateTagResultTitle) => "タグ作成結果",
+        (Lang::En, TextKey::CreateTagResultTitle) => "Create Tag Result",
+        (Lang::Ja, TextKey::ExportResultTitle) => "エクスポート結果",
+        (Lang::En, TextKey::ExportResultTitle) => "Export Result",
+        (Lang::Ja, TextKey::StepCreateLocalTag) => "ローカルタグ作成",
+        (Lang::En, TextKey::StepCreateLocalTag) => "Create local tag",
+        (Lang::Ja, TextKey::StepPushTagToRemote) => "リモートへ Push",
+        (Lang::En, TextKey::StepPushTagToRemote) => "Push to remote",
         (Lang::Ja, TextKey::ConfirmResolveCurrentMarkersTitle) => {
             "コンフリクトマーカーが残っています"
         }
@@ -1369,5 +1413,116 @@ pub fn tr_restore_more_files(lang: Lang, count: usize) -> String {
     match lang {
         Lang::Ja => format!("  ... 他 {count} 件"),
         Lang::En => format!("  ... and {count} more"),
+    }
+}
+
+pub fn tr_cherry_pick_success(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::Ja => format!("{count} 件のコミットをチェリーピックしました。"),
+        Lang::En => format!("Cherry-picked {count} commit(s)."),
+    }
+}
+
+pub fn tr_cherry_pick_conflict(lang: Lang, applied: usize, total: usize, pending: usize) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "コンフリクトが発生し中断しました（適用済み: {applied}/{total}、未実行: {pending}）。Changes 画面で競合を解決してください。"
+        ),
+        Lang::En => format!(
+            "Stopped due to conflict (applied: {applied}/{total}, pending: {pending}). Resolve conflicts in Changes."
+        ),
+    }
+}
+
+pub fn tr_cherry_pick_failed(lang: Lang, applied: usize, total: usize, pending: usize) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "チェリーピックに失敗しました（適用済み: {applied}/{total}、未実行: {pending}）。"
+        ),
+        Lang::En => format!(
+            "Cherry-pick failed (applied: {applied}/{total}, pending: {pending})."
+        ),
+    }
+}
+
+pub fn tr_revert_success(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::Ja => format!("{count} 件のコミットを Revert しました。"),
+        Lang::En => format!("Reverted {count} commit(s)."),
+    }
+}
+
+pub fn tr_revert_conflict(lang: Lang, applied: usize, total: usize, pending: usize) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "コンフリクトが発生し中断しました（適用済み: {applied}/{total}、未実行: {pending}）。Changes 画面で競合を解決してください。"
+        ),
+        Lang::En => format!(
+            "Stopped due to conflict (applied: {applied}/{total}, pending: {pending}). Resolve conflicts in Changes."
+        ),
+    }
+}
+
+pub fn tr_revert_failed(lang: Lang, applied: usize, total: usize, pending: usize) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "Revert に失敗しました（適用済み: {applied}/{total}、未実行: {pending}）。"
+        ),
+        Lang::En => format!(
+            "Revert failed (applied: {applied}/{total}, pending: {pending})."
+        ),
+    }
+}
+
+pub fn tr_tag_created(lang: Lang, tag_name: &str, pushed_remote: Option<&str>) -> String {
+    match (lang, pushed_remote) {
+        (Lang::Ja, Some(remote)) => format!("タグ '{tag_name}' を作成し '{remote}' へ Push しました。"),
+        (Lang::En, Some(remote)) => format!("Created tag '{tag_name}' and pushed to '{remote}'."),
+        (Lang::Ja, None) => format!("ローカルタグ '{tag_name}' を作成しました。"),
+        (Lang::En, None) => format!("Created local tag '{tag_name}'."),
+    }
+}
+
+pub fn tr_tag_created_push_failed(lang: Lang, tag_name: &str, remote: &str) -> String {
+    match lang {
+        Lang::Ja => format!("ローカルタグ '{tag_name}' は作成されましたが、'{remote}' への Push に失敗しました。"),
+        Lang::En => format!("Created local tag '{tag_name}', but pushing to '{remote}' failed."),
+    }
+}
+
+pub fn tr_tag_deleted(lang: Lang, tag_name: &str) -> String {
+    match lang {
+        Lang::Ja => format!("ローカルタグ '{tag_name}' を削除しました。"),
+        Lang::En => format!("Deleted local tag '{tag_name}'."),
+    }
+}
+
+pub fn tr_branch_created(lang: Lang, branch_name: &str, switched: bool) -> String {
+    match (lang, switched) {
+        (Lang::Ja, true) => format!("ブランチ '{branch_name}' を作成して切り替えました。"),
+        (Lang::En, true) => format!("Created and switched to branch '{branch_name}'."),
+        (Lang::Ja, false) => format!("ブランチ '{branch_name}' を作成しました。"),
+        (Lang::En, false) => format!("Created branch '{branch_name}'."),
+    }
+}
+
+pub fn tr_reset_completed(lang: Lang, mode_flag: &str, short_hash: &str) -> String {
+    match lang {
+        Lang::Ja => format!("Reset ({mode_flag}) を {short_hash} へ実行しました。"),
+        Lang::En => format!("Reset ({mode_flag}) to {short_hash} completed."),
+    }
+}
+
+pub fn tr_edit_message_completed(lang: Lang, short_hash: &str) -> String {
+    match lang {
+        Lang::Ja => format!("コミットメッセージを更新しました ({short_hash})。"),
+        Lang::En => format!("Updated commit message ({short_hash})."),
+    }
+}
+
+pub fn tr_restore_completed(lang: Lang, count: usize, short_hash: &str) -> String {
+    match lang {
+        Lang::Ja => format!("{short_hash} から {count} 件のファイルを復元しました。"),
+        Lang::En => format!("Restored {count} file(s) from {short_hash}."),
     }
 }

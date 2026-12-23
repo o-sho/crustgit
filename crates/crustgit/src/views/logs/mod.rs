@@ -26,7 +26,7 @@ use crate::views::components::table_utils::{
     app_default_font, fit_text_with_ellipsis, FilesColTarget, FilesTableColumns,
 };
 
-use actions::{LogsActionController, LogsActionMessage};
+use actions::{ActionResultSummary, LogsActionController, LogsActionMessage};
 use data::{CommitEntry, LogFileChange, LogsHeaderSnapshot, MergedSubCommit, SearchKind};
 use update::{listen_events_dragging, listen_events_idle};
 use view::compute_target_dropdown_width;
@@ -178,6 +178,26 @@ pub struct ExportSummary {
     pub first_error: Option<String>,
 }
 
+/// ステップ別操作結果モーダルの表示状態。
+#[derive(Debug, Clone)]
+struct ResultModalState {
+    summary: ActionResultSummary,
+    details_expanded: bool,
+}
+
+impl ResultModalState {
+    fn new(summary: ActionResultSummary) -> Self {
+        let details_expanded = summary.detail_output.is_some()
+            && (summary.severity == crate::views::ModalSeverity::Error
+                || (summary.severity != crate::views::ModalSeverity::Success
+                    && summary.steps.is_empty()));
+        Self {
+            summary,
+            details_expanded,
+        }
+    }
+}
+
 /// Logs 画面で発生するすべての UI・非同期・キーボード・マウスイベント。
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -324,6 +344,14 @@ pub enum Message {
     BlameFinished(Result<(), String>),
     /// 履歴改変アクションコントローラ（`LogsActionController`）からのメッセージ。
     ActionMsg(LogsActionMessage),
+    /// 結果モーダル内の詳細出力表示を切り替える。
+    ToggleResultDetails,
+    /// 結果モーダルの内容（サマリー・ステップ・詳細出力）をクリップボードへコピー。
+    CopyResultSummary,
+    /// 結果モーダルから Changes 画面を起動する。
+    OpenChangesFromResult,
+    /// 結果モーダルを閉じる。
+    CloseResultModal,
     /// 通知ダイアログの本文をクリップボードへコピー。
     CopyNotice,
     /// 通知ダイアログを閉じる。
@@ -452,6 +480,8 @@ pub struct LogsViewApp {
     date_dialog: Option<DateRangeDialogState>,
     /// 表示中の通知・エラーダイアログメッセージ。
     notice_dialog: Option<String>,
+    /// 表示中のステップ別操作結果モーダル。
+    result_modal: Option<ResultModalState>,
     /// 現在のキーボード修飾キー状態。
     modifiers: Modifiers,
     /// ドラッグ中のスプリッター種別。
@@ -542,6 +572,7 @@ impl LogsViewApp {
             context_menu: None,
             date_dialog: None,
             notice_dialog: None,
+            result_modal: None,
             modifiers: Modifiers::default(),
             dragging: None,
             top_pane_height: 190.0,
@@ -680,10 +711,11 @@ impl LogsViewApp {
             .collect()
     }
 
-    /// いずれかのモーダルダイアログ（日付範囲・アクション・通知）が開いているかを返します。
+    /// いずれかのモーダルダイアログ（日付範囲・アクション・結果・通知）が開いているかを返します。
     fn has_open_modal(&self) -> bool {
         self.date_dialog.is_some()
             || self.action_ctrl.has_open_modal()
+            || self.result_modal.is_some()
             || self.notice_dialog.is_some()
     }
 }

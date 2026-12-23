@@ -13,15 +13,19 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Task};
 
 use crate::fonts::ICON_FONT;
-use crate::git::output::format_git_command_error;
+use crate::git::output::{decode_git_output, format_git_command_error};
 use crate::git::refs::RefTargetKind;
 use crate::git::repo::GitRepo;
 use crate::i18n::{
-    tr, tr_cherry_pick_desc, tr_delete_local_tag_confirm, tr_ref_conflict, tr_reset_branch_title,
-    tr_restore_files_desc, tr_restore_more_files, tr_revert_commits_desc, Lang, TextKey,
+    tr, tr_branch_created, tr_cherry_pick_conflict, tr_cherry_pick_desc, tr_cherry_pick_failed,
+    tr_cherry_pick_success, tr_delete_local_tag_confirm, tr_edit_message_completed,
+    tr_ref_conflict, tr_reset_branch_title, tr_reset_completed, tr_restore_completed,
+    tr_restore_files_desc, tr_restore_more_files, tr_revert_commits_desc, tr_revert_conflict,
+    tr_revert_failed, tr_revert_success, tr_tag_created, tr_tag_created_push_failed,
+    tr_tag_deleted, Lang, TextKey,
 };
 use crate::theme::{color, current_resolved_theme, ColorKey};
-use crate::views::{badge_container, filter_ascii_ref, info_tooltip};
+use crate::views::{badge_container, filter_ascii_ref, info_tooltip, ModalSeverity};
 use super::data::CommitEntry;
 
 const ICON_WARNING: &str = "\u{ea6c}";
@@ -90,17 +94,141 @@ impl ResetMode {
     }
 }
 
+/// 結果モーダルに表示するための対象コミット識別情報。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionCommitTarget {
+    pub full_hash: String,
+    pub short_hash: String,
+    pub subject: String,
+}
+
+impl From<&CommitEntry> for ActionCommitTarget {
+    fn from(entry: &CommitEntry) -> Self {
+        Self {
+            full_hash: entry.full_hash.clone(),
+            short_hash: entry.short_hash.clone(),
+            subject: entry.subject.clone(),
+        }
+    }
+}
+
+/// ステップ単位の実行ステータス（複数コミット操作・複合操作の結果表示用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionStepStatus {
+    /// 正常に完了した。
+    Succeeded,
+    /// コンフリクトが発生し中断した。
+    Conflict,
+    /// エラーが発生し失敗した。
+    Failed,
+    /// 前段の中断・失敗により未実行のまま残った。
+    Pending,
+}
+
+impl ActionStepStatus {
+    /// 画面表示・クリップボード出力用のラベルを返します。
+    pub fn label(self, lang: Lang) -> &'static str {
+        match self {
+            ActionStepStatus::Succeeded => tr(lang, TextKey::ResultStatusApplied),
+            ActionStepStatus::Conflict => tr(lang, TextKey::ResultStatusConflict),
+            ActionStepStatus::Failed => tr(lang, TextKey::ResultStatusFailed),
+            ActionStepStatus::Pending => tr(lang, TextKey::ResultStatusPending),
+        }
+    }
+}
+
+/// 結果モーダルに表示する個別ステップの記録。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionStepResult {
+    /// 短縮ハッシュやステップ識別子（例: `a1b2c3d`）。
+    pub id: String,
+    /// コミット件名やステップ名。
+    pub label: String,
+    /// 実行ステータス。
+    pub status: ActionStepStatus,
+}
+
+/// 構造化された操作結果サマリー（ステップ一覧＋詳細出力）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionResultSummary {
+    /// 重要度（成功 / 警告・コンフリクト・一部成功 / エラー）。
+    pub severity: ModalSeverity,
+    /// モーダルタイトル。
+    pub title: String,
+    /// 概要文（1〜2行）。
+    pub summary_line: String,
+    /// ステップごとの実行状態一覧。
+    pub steps: Vec<ActionStepResult>,
+    /// 実行コマンド・標準出力・標準エラーの詳細ログ。
+    pub detail_output: Option<String>,
+    /// `[Changes を開く]` ボタンを表示するか（コンフリクト発生時など）。
+    pub offer_open_changes: bool,
+}
+
+impl ActionResultSummary {
+    /// 単発成功モーダル用のサマリーを構築します（詳細出力は既定で折りたたみ表示）。
+    pub fn success(
+        title: impl Into<String>,
+        summary: impl Into<String>,
+        detail_output: Option<String>,
+        offer_open_changes: bool,
+    ) -> Self {
+        Self {
+            severity: ModalSeverity::Success,
+            title: title.into(),
+            summary_line: summary.into(),
+            steps: Vec::new(),
+            detail_output,
+            offer_open_changes,
+        }
+    }
+
+    /// エラー詳細モーダル用の簡易サマリーを構築します。
+    pub fn error(title: impl Into<String>, summary: impl Into<String>, detail: Option<String>) -> Self {
+        Self {
+            severity: ModalSeverity::Error,
+            title: title.into(),
+            summary_line: summary.into(),
+            steps: Vec::new(),
+            detail_output: detail,
+            offer_open_changes: false,
+        }
+    }
+
+    /// クリップボードコピー用のプレーンテキストへ整形します。
+    pub fn to_clipboard_text(&self, lang: Lang) -> String {
+        let mut out = format!("{}\n{}", self.title, self.summary_line);
+        if !self.steps.is_empty() {
+            out.push('\n');
+            for step in &self.steps {
+                let status = step.status.label(lang);
+                if step.id.is_empty() {
+                    out.push_str(&format!("\n[{status}] {}", step.label));
+                } else {
+                    out.push_str(&format!("\n[{status}] {} {}", step.id, step.label));
+                }
+            }
+        }
+        if let Some(detail) = self.detail_output.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            out.push_str("\n\n---\n");
+            out.push_str(detail);
+        }
+        out
+    }
+}
+
 /// アクション完了時の親画面への通知。
 #[derive(Debug, Clone)]
 pub enum LogsActionOutcome {
-    /// コミット一覧・ヘッダーの再取得が必要。
-    RefreshNeeded,
-    /// ブランチ切り替え後に Target を新ブランチへ変更して再取得が必要。
-    SwitchBranchAndRefresh(String),
-    /// コミット一覧・ヘッダーの再取得とエラーメッセージ表示の両方が必要。
-    RefreshWithError(String),
-    /// エラーメッセージの表示が必要。
-    Error(String),
+    /// ブランチ切り替え後に Target を新ブランチへ変更して再取得し、結果モーダルを表示する。
+    SwitchBranchAndRefresh {
+        branch: String,
+        result: ActionResultSummary,
+    },
+    /// コミット一覧・ヘッダーの再取得と結果モーダル表示の両方が必要。
+    RefreshWithResult(ActionResultSummary),
+    /// 結果モーダルの表示が必要（再取得不要）。
+    ShowResult(ActionResultSummary),
 }
 
 /// `LogsActionController` が扱うメッセージ（UI イベントおよび非同期処理完了通知）。
@@ -153,8 +281,8 @@ pub enum LogsActionMessage {
 enum LogsActionModal {
     /// コミット打ち消し（Revert）確認モーダル。
     Revert {
-        /// 新しい順（降順）に並べた対象コミットのフルハッシュ一覧。
-        commits_newest_first: Vec<String>,
+        /// 新しい順（降順）に並べた対象コミット一覧。
+        commits_newest_first: Vec<ActionCommitTarget>,
         /// 選択コミットにマージコミットが含まれるか（`-m 1` 付与判定用）。
         has_merge: bool,
         /// 確認ダイアログ表示用の短縮ハッシュ一覧（カンマ区切り）。
@@ -207,6 +335,8 @@ enum LogsActionModal {
     EditMessage {
         /// 対象コミットのフルハッシュ。
         full_hash: String,
+        /// 対象コミットの短縮ハッシュ。
+        short_hash: String,
         /// 事前整形済みのモーダルタイトル。
         title: String,
         /// 複数行テキストエディタの状態。
@@ -218,8 +348,8 @@ enum LogsActionModal {
     },
     /// コミット取り込み（Cherry-pick）確認モーダル。
     CherryPick {
-        /// 古い順（昇順・時系列順）に並べた対象コミットのフルハッシュ一覧。
-        commits_oldest_first: Vec<String>,
+        /// 古い順（昇順・時系列順）に並べた対象コミット一覧。
+        commits_oldest_first: Vec<ActionCommitTarget>,
         /// 事前整形済みの確認文。
         description: String,
     },
@@ -256,6 +386,7 @@ enum LogsActionModal {
 /// `Revert` 用にコミットを新しい順（降順）に並べ替えます。
 ///
 /// `selected_oldest_to_newest` は古い順（昇順）で渡されるため、逆順にして返します。
+#[cfg(test)]
 pub fn order_commits_for_revert(selected_oldest_to_newest: &[&CommitEntry]) -> Vec<String> {
     selected_oldest_to_newest
         .iter()
@@ -265,6 +396,7 @@ pub fn order_commits_for_revert(selected_oldest_to_newest: &[&CommitEntry]) -> V
 }
 
 /// `Cherry-pick` 用にコミットを古い順（昇順・時系列順）に並べ替えます。
+#[cfg(test)]
 pub fn order_commits_for_cherry_pick(selected_oldest_to_newest: &[&CommitEntry]) -> Vec<String> {
     selected_oldest_to_newest
         .iter()
@@ -401,8 +533,131 @@ pub fn compute_ancestor_cache(working_dir: &Path, key: &[String]) -> (bool, bool
     (all_ancestors, any_ancestor, false)
 }
 
+/// `git cherry-pick` 実行後に、対象コミット一覧と `CHERRY_PICK_HEAD` からステップ別の結果を分類します。
+///
+/// - `conflict_head` が `Some(hash)` で `targets` 内に一致するコミットが見つかった場合：
+///   それより前は `Succeeded`、該当コミットは `Conflict`、それ以降は `Pending` とします。
+/// - 一致するコミットが見つからない（または非コンフリクトエラー）場合：
+///   `fallback_status`（通常は `Failed`）で先頭をマークし、残りは `Pending` とします。
+pub fn classify_cherry_pick_steps(
+    targets: &[ActionCommitTarget],
+    conflict_head: Option<&str>,
+    fallback_status: ActionStepStatus,
+) -> (Vec<ActionStepResult>, usize, usize) {
+    if targets.is_empty() {
+        return (Vec::new(), 0, 0);
+    }
+
+    if let Some(conflict_hash) = conflict_head.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(conflict_idx) = targets
+            .iter()
+            .position(|t| t.full_hash.eq_ignore_ascii_case(conflict_hash))
+    {
+        let steps = targets
+            .iter()
+            .enumerate()
+            .map(|(i, t)| ActionStepResult {
+                id: t.short_hash.clone(),
+                label: t.subject.clone(),
+                status: if i < conflict_idx {
+                    ActionStepStatus::Succeeded
+                } else if i == conflict_idx {
+                    ActionStepStatus::Conflict
+                } else {
+                    ActionStepStatus::Pending
+                },
+            })
+            .collect();
+        let applied = conflict_idx;
+        let pending = targets.len().saturating_sub(conflict_idx + 1);
+        return (steps, applied, pending);
+    }
+
+    let steps = targets
+        .iter()
+        .enumerate()
+        .map(|(i, t)| ActionStepResult {
+            id: t.short_hash.clone(),
+            label: t.subject.clone(),
+            status: if i == 0 {
+                fallback_status
+            } else {
+                ActionStepStatus::Pending
+            },
+        })
+        .collect();
+    let pending = targets.len().saturating_sub(1);
+    (steps, 0, pending)
+}
+
+/// 実行コマンド文字列と `std::process::Output` から詳細出力ログを整形します。
+fn format_command_output(command_line: &str, output: &std::process::Output) -> String {
+    let mut parts = vec![format!("> {command_line}")];
+    let stdout = decode_git_output(&output.stdout);
+    if !stdout.trim().is_empty() {
+        parts.push(stdout.trim_end().to_string());
+    }
+    let stderr = decode_git_output(&output.stderr);
+    if !stderr.trim().is_empty() {
+        parts.push(stderr.trim_end().to_string());
+    }
+    parts.join("\n")
+}
+
+/// Revert 途中停止（コンフリクトまたはエラー）時のステップ別結果サマリーを構築します。
+#[allow(clippy::too_many_arguments)]
+fn build_revert_abort_outcome(
+    _working_dir: &Path,
+    targets: &[ActionCommitTarget],
+    failed_idx: usize,
+    applied: usize,
+    is_conflict: bool,
+    mut steps: Vec<ActionStepResult>,
+    detail_output: String,
+    lang: Lang,
+) -> LogsActionOutcome {
+    let total = targets.len();
+    let cur = &targets[failed_idx];
+    steps.push(ActionStepResult {
+        id: cur.short_hash.clone(),
+        label: cur.subject.clone(),
+        status: if is_conflict {
+            ActionStepStatus::Conflict
+        } else {
+            ActionStepStatus::Failed
+        },
+    });
+    for rem in &targets[failed_idx + 1..] {
+        steps.push(ActionStepResult {
+            id: rem.short_hash.clone(),
+            label: rem.subject.clone(),
+            status: ActionStepStatus::Pending,
+        });
+    }
+    let pending = total.saturating_sub(failed_idx + 1);
+    let (severity, summary_line) = if is_conflict {
+        (
+            ModalSeverity::Warning,
+            tr_revert_conflict(lang, applied, total, pending),
+        )
+    } else {
+        (
+            ModalSeverity::Error,
+            tr_revert_failed(lang, applied, total, pending),
+        )
+    };
+    LogsActionOutcome::RefreshWithResult(ActionResultSummary {
+        severity,
+        title: tr(lang, TextKey::RevertResultTitle).to_string(),
+        summary_line,
+        steps,
+        detail_output: Some(detail_output),
+        offer_open_changes: is_conflict,
+    })
+}
+
 /// `crustgit.exe changes <working_dir>` を別プロセスで起動します。
-fn spawn_changes_window(working_dir: &Path) {
+pub(super) fn spawn_changes_window(working_dir: &Path) {
     match std::env::current_exe() {
         Ok(exe) => {
             if let Err(e) = std::process::Command::new(exe)
@@ -525,7 +780,12 @@ impl LogsActionController {
 
     /// Revert 確認モーダルを開きます。
     pub fn open_revert(&mut self, selected: &[&CommitEntry], current_branch: &str, lang: Lang) {
-        let commits_newest_first = order_commits_for_revert(selected);
+        let commits_newest_first: Vec<ActionCommitTarget> = selected
+            .iter()
+            .rev()
+            .copied()
+            .map(ActionCommitTarget::from)
+            .collect();
         let has_merge = selected.iter().any(|c| c.is_merge());
         let short_list = selected
             .iter()
@@ -564,7 +824,11 @@ impl LogsActionController {
 
     /// Cherry-pick 確認モーダルを開きます。
     pub fn open_cherry_pick(&mut self, selected: &[&CommitEntry], current_branch: &str, lang: Lang) {
-        let commits_oldest_first = order_commits_for_cherry_pick(selected);
+        let commits_oldest_first: Vec<ActionCommitTarget> = selected
+            .iter()
+            .copied()
+            .map(ActionCommitTarget::from)
+            .collect();
         let description = tr_cherry_pick_desc(lang, commits_oldest_first.len(), current_branch);
         self.modal = Some(LogsActionModal::CherryPick {
             commits_oldest_first,
@@ -597,6 +861,7 @@ impl LogsActionController {
         });
         self.modal = Some(LogsActionModal::EditMessage {
             full_hash: entry.full_hash.clone(),
+            short_hash: entry.short_hash.clone(),
             title: format!("Edit Message ({})", entry.short_hash),
             message: text_editor::Content::with_text(&full_msg),
             is_pushed,
@@ -685,7 +950,7 @@ impl LogsActionController {
                 }) = self.modal.take()
                 {
                     return (
-                        self.spawn_revert(working_dir, commits_newest_first, has_merge),
+                        self.spawn_revert(working_dir, commits_newest_first, has_merge, lang),
                         None,
                     );
                 }
@@ -700,10 +965,16 @@ impl LogsActionController {
             }
             LogsActionMessage::ConfirmReset => {
                 if let Some(LogsActionModal::Reset {
-                    full_hash, mode, ..
+                    full_hash,
+                    short_hash,
+                    mode,
+                    ..
                 }) = self.modal.take()
                 {
-                    return (self.spawn_reset(working_dir, full_hash, mode), None);
+                    return (
+                        self.spawn_reset(working_dir, full_hash, short_hash, mode, lang),
+                        None,
+                    );
                 }
                 (Task::none(), None)
             }
@@ -756,7 +1027,7 @@ impl LogsActionController {
             }
             LogsActionMessage::ConfirmDeleteTagSingle => {
                 if let Some(LogsActionModal::DeleteTagSingle { tag_name, .. }) = self.modal.take() {
-                    return (self.spawn_delete_tag(working_dir, tag_name), None);
+                    return (self.spawn_delete_tag(working_dir, tag_name, lang), None);
                 }
                 (Task::none(), None)
             }
@@ -771,7 +1042,7 @@ impl LogsActionController {
                 if let Some(LogsActionModal::DeleteTagSelect { tags, selected_idx }) =
                     self.modal.take()
                     && let Some(tag_name) = tags.get(selected_idx).cloned() {
-                        return (self.spawn_delete_tag(working_dir, tag_name), None);
+                        return (self.spawn_delete_tag(working_dir, tag_name, lang), None);
                     }
                 (Task::none(), None)
             }
@@ -783,13 +1054,22 @@ impl LogsActionController {
             }
             LogsActionMessage::ConfirmEditMessage => {
                 if let Some(LogsActionModal::EditMessage {
-                    full_hash, message, ..
+                    full_hash,
+                    short_hash,
+                    message,
+                    ..
                 }) = self.modal.take()
                 {
                     let trimmed = message.text().trim().to_string();
                     if !trimmed.is_empty() {
                         return (
-                            self.spawn_edit_message(working_dir, full_hash, trimmed, lang),
+                            self.spawn_edit_message(
+                                working_dir,
+                                full_hash,
+                                short_hash,
+                                trimmed,
+                                lang,
+                            ),
                             None,
                         );
                     }
@@ -803,7 +1083,7 @@ impl LogsActionController {
                 }) = self.modal.take()
                 {
                     return (
-                        self.spawn_cherry_pick(working_dir, commits_oldest_first),
+                        self.spawn_cherry_pick(working_dir, commits_oldest_first, lang),
                         None,
                     );
                 }
@@ -812,12 +1092,19 @@ impl LogsActionController {
             LogsActionMessage::ConfirmRestoreFiles => {
                 if let Some(LogsActionModal::RestoreFiles {
                     newest_full_hash,
+                    newest_short_hash,
                     paths,
                     ..
                 }) = self.modal.take()
                 {
                     return (
-                        self.spawn_restore_files(working_dir, newest_full_hash, paths),
+                        self.spawn_restore_files(
+                            working_dir,
+                            newest_full_hash,
+                            newest_short_hash,
+                            paths,
+                            lang,
+                        ),
                         None,
                     );
                 }
@@ -866,40 +1153,93 @@ impl LogsActionController {
         }
     }
 
-    /// `git revert` を非同期実行します。コンフリクト停止時は Changes 画面を起動します。
+    /// `git revert` を非同期実行します。コンフリクト停止時は Changes 画面を起動し、ステップ別結果モーダルを返します。
     fn spawn_revert(
         &mut self,
         working_dir: &Path,
-        commits_newest_first: Vec<String>,
+        commits_newest_first: Vec<ActionCommitTarget>,
         has_merge: bool,
+        lang: Lang,
     ) -> Task<LogsActionMessage> {
         self.is_busy = true;
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
-                for hash in &commits_newest_first {
+                let total = commits_newest_first.len();
+                let mut steps: Vec<ActionStepResult> = Vec::with_capacity(total);
+                let mut log_chunks: Vec<String> = Vec::new();
+                let mut applied = 0usize;
+
+                for (idx, target) in commits_newest_first.iter().enumerate() {
                     let mut cmd = GitRepo::new(&wd).command(false);
                     cmd.args(["revert", "--no-edit"]);
-                    // マージコミット単一選択時は第 1 親を本線として指定
+                    let mut cmd_desc = String::from("git revert --no-edit");
                     if has_merge {
                         cmd.args(["-m", "1"]);
+                        cmd_desc.push_str(" -m 1");
                     }
-                    cmd.args(["--", hash]);
+                    cmd.args(["--", &target.full_hash]);
+                    cmd_desc.push_str(&format!(" -- {}", target.short_hash));
+
                     match cmd.output() {
-                        Ok(o) if o.status.success() => {}
-                        Ok(o) => {
-                            if GitRepo::new(&wd).git_dir().is_some_and(|d| d.join("REVERT_HEAD").exists())
-                            {
-                                spawn_changes_window(&wd);
-                                return LogsActionOutcome::RefreshNeeded;
-                            }
-                            let err = format_git_command_error(&o, "git revert");
-                            return LogsActionOutcome::RefreshWithError(err);
+                        Ok(o) if o.status.success() => {
+                            applied += 1;
+                            log_chunks.push(format_command_output(&cmd_desc, &o));
+                            steps.push(ActionStepResult {
+                                id: target.short_hash.clone(),
+                                label: target.subject.clone(),
+                                status: ActionStepStatus::Succeeded,
+                            });
                         }
-                        Err(e) => return LogsActionOutcome::RefreshWithError(e.to_string()),
+                        Ok(o) => {
+                            let is_conflict = GitRepo::new(&wd)
+                                .git_dir()
+                                .is_some_and(|d| d.join("REVERT_HEAD").exists());
+                            log_chunks.push(format_command_output(&cmd_desc, &o));
+                            return build_revert_abort_outcome(
+                                &wd,
+                                &commits_newest_first,
+                                idx,
+                                applied,
+                                is_conflict,
+                                steps,
+                                log_chunks.join("\n\n"),
+                                lang,
+                            );
+                        }
+                        Err(e) => {
+                            log_chunks.push(format!("> {cmd_desc}\n{e}"));
+                            return build_revert_abort_outcome(
+                                &wd,
+                                &commits_newest_first,
+                                idx,
+                                applied,
+                                false,
+                                steps,
+                                log_chunks.join("\n\n"),
+                                lang,
+                            );
+                        }
                     }
                 }
-                LogsActionOutcome::RefreshNeeded
+
+                if total == 1 {
+                    LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
+                        tr(lang, TextKey::RevertResultTitle),
+                        tr_revert_success(lang, total),
+                        Some(log_chunks.join("\n\n")),
+                        false,
+                    ))
+                } else {
+                    LogsActionOutcome::RefreshWithResult(ActionResultSummary {
+                        severity: ModalSeverity::Success,
+                        title: tr(lang, TextKey::RevertResultTitle).to_string(),
+                        summary_line: tr_revert_success(lang, total),
+                        steps,
+                        detail_output: Some(log_chunks.join("\n\n")),
+                        offer_open_changes: false,
+                    })
+                }
             },
             LogsActionMessage::ActionCompleted,
         )
@@ -910,59 +1250,149 @@ impl LogsActionController {
         &mut self,
         working_dir: &Path,
         full_hash: String,
+        short_hash: String,
         mode: ResetMode,
+        lang: Lang,
     ) -> Task<LogsActionMessage> {
         self.is_busy = true;
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
                 if let Err(e) = crate::git::validate::validate_revision_arg(&full_hash) {
-                    return LogsActionOutcome::Error(e.to_string());
+                    return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::OperationFailedTitle),
+                        e.to_string(),
+                        None,
+                    ));
                 }
-                let out = GitRepo::new(&wd).command(false)
+                let cmd_desc = format!("git reset {} {short_hash}", mode.as_flag());
+                let out = GitRepo::new(&wd)
+                    .command(false)
                     .args(["reset", mode.as_flag(), &full_hash])
                     .output();
                 match out {
                     Ok(o) if o.status.success() => {
-                        if matches!(mode, ResetMode::Soft | ResetMode::Mixed) {
-                            spawn_changes_window(&wd);
-                        }
-                        LogsActionOutcome::RefreshNeeded
+                        let offer_changes = matches!(mode, ResetMode::Soft | ResetMode::Mixed);
+                        LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
+                            tr(lang, TextKey::ResultStatusSuccess),
+                            tr_reset_completed(lang, mode.as_flag(), &short_hash),
+                            Some(format_command_output(&cmd_desc, &o)),
+                            offer_changes,
+                        ))
                     }
-                    Ok(o) => LogsActionOutcome::Error(format_git_command_error(&o, "git reset")),
-                    Err(e) => LogsActionOutcome::Error(e.to_string()),
+                    Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::OperationFailedTitle),
+                        format_git_command_error(&o, "git reset"),
+                        Some(format_command_output(&cmd_desc, &o)),
+                    )),
+                    Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::OperationFailedTitle),
+                        e.to_string(),
+                        None,
+                    )),
                 }
             },
             LogsActionMessage::ActionCompleted,
         )
     }
 
-    /// `git cherry-pick -x` を非同期実行します。コンフリクト停止時は Changes 画面を起動します。
+    /// `git cherry-pick -x` を非同期実行します。コンフリクト停止時は Changes 画面を起動し、ステップ別結果モーダルを返します。
     fn spawn_cherry_pick(
         &mut self,
         working_dir: &Path,
-        commits_oldest_first: Vec<String>,
+        commits_oldest_first: Vec<ActionCommitTarget>,
+        lang: Lang,
     ) -> Task<LogsActionMessage> {
         self.is_busy = true;
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
+                let total = commits_oldest_first.len();
                 let mut cmd = GitRepo::new(&wd).command(false);
                 cmd.args(["cherry-pick", "-x", "--"]);
-                cmd.args(&commits_oldest_first);
+                for t in &commits_oldest_first {
+                    cmd.arg(&t.full_hash);
+                }
+                let short_args = commits_oldest_first
+                    .iter()
+                    .map(|t| t.short_hash.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let cmd_desc = format!("git cherry-pick -x -- {short_args}");
+
                 match cmd.output() {
-                    Ok(o) if o.status.success() => LogsActionOutcome::RefreshNeeded,
-                    Ok(o) => {
-                        if GitRepo::new(&wd).git_dir()
-                            .is_some_and(|d| d.join("CHERRY_PICK_HEAD").exists())
-                        {
-                            spawn_changes_window(&wd);
-                            return LogsActionOutcome::RefreshNeeded;
+                    Ok(o) if o.status.success() => {
+                        if total == 1 {
+                            LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
+                                tr(lang, TextKey::CherryPickResultTitle),
+                                tr_cherry_pick_success(lang, total),
+                                Some(format_command_output(&cmd_desc, &o)),
+                                false,
+                            ))
+                        } else {
+                            let steps = commits_oldest_first
+                                .iter()
+                                .map(|t| ActionStepResult {
+                                    id: t.short_hash.clone(),
+                                    label: t.subject.clone(),
+                                    status: ActionStepStatus::Succeeded,
+                                })
+                                .collect();
+                            LogsActionOutcome::RefreshWithResult(ActionResultSummary {
+                                severity: ModalSeverity::Success,
+                                title: tr(lang, TextKey::CherryPickResultTitle).to_string(),
+                                summary_line: tr_cherry_pick_success(lang, total),
+                                steps,
+                                detail_output: Some(format_command_output(&cmd_desc, &o)),
+                                offer_open_changes: false,
+                            })
                         }
-                        let err = format_git_command_error(&o, "git cherry-pick");
-                        LogsActionOutcome::RefreshWithError(err)
                     }
-                    Err(e) => LogsActionOutcome::Error(e.to_string()),
+                    Ok(o) => {
+                        let cp_head_path =
+                            GitRepo::new(&wd).git_dir().map(|d| d.join("CHERRY_PICK_HEAD"));
+                        let conflict_head = cp_head_path
+                            .as_deref()
+                            .filter(|p| p.exists())
+                            .and_then(|p| std::fs::read_to_string(p).ok());
+                        let is_conflict = cp_head_path.as_deref().is_some_and(|p| p.exists());
+                        let detail = format_command_output(&cmd_desc, &o);
+
+                        if is_conflict {
+                            let (steps, applied, pending) = classify_cherry_pick_steps(
+                                &commits_oldest_first,
+                                conflict_head.as_deref(),
+                                ActionStepStatus::Conflict,
+                            );
+                            return LogsActionOutcome::RefreshWithResult(ActionResultSummary {
+                                severity: ModalSeverity::Warning,
+                                title: tr(lang, TextKey::CherryPickResultTitle).to_string(),
+                                summary_line: tr_cherry_pick_conflict(lang, applied, total, pending),
+                                steps,
+                                detail_output: Some(detail),
+                                offer_open_changes: true,
+                            });
+                        }
+
+                        let (steps, applied, pending) = classify_cherry_pick_steps(
+                            &commits_oldest_first,
+                            None,
+                            ActionStepStatus::Failed,
+                        );
+                        LogsActionOutcome::RefreshWithResult(ActionResultSummary {
+                            severity: ModalSeverity::Error,
+                            title: tr(lang, TextKey::CherryPickResultTitle).to_string(),
+                            summary_line: tr_cherry_pick_failed(lang, applied, total, pending),
+                            steps,
+                            detail_output: Some(detail),
+                            offer_open_changes: false,
+                        })
+                    }
+                    Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::CherryPickResultTitle),
+                        e.to_string(),
+                        Some(format!("> {cmd_desc}\n{e}")),
+                    )),
                 }
             },
             LogsActionMessage::ActionCompleted,
@@ -983,25 +1413,44 @@ impl LogsActionController {
         Task::perform(
             async move {
                 if crate::git::validate::validate_git_ref_name(&branch_name).is_err() {
-                    return LogsActionOutcome::Error(tr(lang, TextKey::InvalidRefName).to_string());
+                    return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::OperationFailedTitle),
+                        tr(lang, TextKey::InvalidRefName),
+                        None,
+                    ));
                 }
                 if let Err(conflict) =
                     GitRepo::new(&wd).check_ref_name_conflict(&branch_name, RefTargetKind::Branch, None)
                 {
-                    return LogsActionOutcome::Error(tr_ref_conflict(lang, &conflict));
+                    return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::OperationFailedTitle),
+                        tr_ref_conflict(lang, &conflict),
+                        None,
+                    ));
                 }
                 let mut cmd = GitRepo::new(&wd).command(false);
-                if switch_after_create {
+                let cmd_desc = if switch_after_create {
                     cmd.args(["switch", "-c", &branch_name, "--", &base_rev]);
+                    format!("git switch -c {branch_name} -- {base_rev}")
                 } else {
                     cmd.args(["branch", "--", &branch_name, &base_rev]);
-                }
+                    format!("git branch -- {branch_name} {base_rev}")
+                };
                 match cmd.output() {
                     Ok(o) if o.status.success() => {
+                        let result = ActionResultSummary::success(
+                            tr(lang, TextKey::ResultStatusSuccess),
+                            tr_branch_created(lang, &branch_name, switch_after_create),
+                            Some(format_command_output(&cmd_desc, &o)),
+                            false,
+                        );
                         if switch_after_create {
-                            LogsActionOutcome::SwitchBranchAndRefresh(branch_name)
+                            LogsActionOutcome::SwitchBranchAndRefresh {
+                                branch: branch_name,
+                                result,
+                            }
                         } else {
-                            LogsActionOutcome::RefreshNeeded
+                            LogsActionOutcome::RefreshWithResult(result)
                         }
                     }
                     Ok(o) => {
@@ -1025,9 +1474,17 @@ impl LogsActionController {
                         } else {
                             err
                         };
-                        LogsActionOutcome::Error(msg)
+                        LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                            tr(lang, TextKey::OperationFailedTitle),
+                            msg,
+                            Some(format_command_output(&cmd_desc, &o)),
+                        ))
                     }
-                    Err(e) => LogsActionOutcome::Error(e.to_string()),
+                    Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::OperationFailedTitle),
+                        e.to_string(),
+                        None,
+                    )),
                 }
             },
             LogsActionMessage::ActionCompleted,
@@ -1049,44 +1506,101 @@ impl LogsActionController {
         Task::perform(
             async move {
                 if let Err(e) = crate::git::validate::validate_git_ref_name(&tag_name) {
-                    return LogsActionOutcome::Error(e.to_string());
+                    return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::CreateTagResultTitle),
+                        e.to_string(),
+                        None,
+                    ));
                 }
                 if let Err(conflict) =
                     GitRepo::new(&wd).check_ref_name_conflict(&tag_name, RefTargetKind::Tag, None)
                 {
-                    return LogsActionOutcome::Error(tr_ref_conflict(lang, &conflict));
+                    return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::CreateTagResultTitle),
+                        tr_ref_conflict(lang, &conflict),
+                        None,
+                    ));
                 }
                 let mut cmd = GitRepo::new(&wd).command(false);
                 cmd.arg("tag");
-                if !annotation.is_empty() {
+                let cmd_desc = if !annotation.is_empty() {
                     cmd.args(["-a", "-m", &annotation, "--", &tag_name, &full_hash]);
+                    format!("git tag -a -m ... -- {tag_name} {full_hash}")
                 } else {
                     cmd.args(["--", &tag_name, &full_hash]);
-                }
+                    format!("git tag -- {tag_name} {full_hash}")
+                };
                 match cmd.output() {
                     Ok(o) if o.status.success() => {
-                        if let Some(remote) = push_remote {
-                            if let Err(e) = crate::git::validate::validate_remote_name(&remote) {
-                                return LogsActionOutcome::RefreshWithError(e.to_string());
-                            }
-                            let push_out = GitRepo::new(&wd).command_with_askpass(false)
-                                .args(["push", "--", &remote, &format!("refs/tags/{tag_name}")])
-                                .output();
-                            match push_out {
-                                Ok(po) if po.status.success() => {
-                                    LogsActionOutcome::RefreshNeeded
-                                }
-                                Ok(po) => LogsActionOutcome::RefreshWithError(
-                                    format_git_command_error(&po, "git push"),
+                        let tag_log = format_command_output(&cmd_desc, &o);
+                        let Some(remote) = push_remote else {
+                            return LogsActionOutcome::RefreshWithResult(
+                                ActionResultSummary::success(
+                                    tr(lang, TextKey::CreateTagResultTitle),
+                                    tr_tag_created(lang, &tag_name, None),
+                                    Some(tag_log),
+                                    false,
                                 ),
-                                Err(e) => LogsActionOutcome::RefreshWithError(e.to_string()),
-                            }
-                        } else {
-                            LogsActionOutcome::RefreshNeeded
+                            );
+                        };
+                        let push_fail = |detail: String| {
+                            LogsActionOutcome::RefreshWithResult(ActionResultSummary {
+                                severity: ModalSeverity::Warning,
+                                title: tr(lang, TextKey::CreateTagResultTitle).to_string(),
+                                summary_line: tr_tag_created_push_failed(lang, &tag_name, &remote),
+                                steps: vec![
+                                    ActionStepResult {
+                                        id: String::new(),
+                                        label: tr(lang, TextKey::StepCreateLocalTag).to_string(),
+                                        status: ActionStepStatus::Succeeded,
+                                    },
+                                    ActionStepResult {
+                                        id: remote.clone(),
+                                        label: tr(lang, TextKey::StepPushTagToRemote).to_string(),
+                                        status: ActionStepStatus::Failed,
+                                    },
+                                ],
+                                detail_output: Some(detail),
+                                offer_open_changes: false,
+                            })
+                        };
+                        if let Err(e) = crate::git::validate::validate_remote_name(&remote) {
+                            return push_fail(format!("{tag_log}\n\n{e}"));
+                        }
+                        let push_cmd_desc = format!("git push -- {remote} refs/tags/{tag_name}");
+                        let push_out = GitRepo::new(&wd)
+                            .command_with_askpass(false)
+                            .args(["push", "--", &remote, &format!("refs/tags/{tag_name}")])
+                            .output();
+                        match push_out {
+                            Ok(po) if po.status.success() => LogsActionOutcome::RefreshWithResult(
+                                ActionResultSummary::success(
+                                    tr(lang, TextKey::CreateTagResultTitle),
+                                    tr_tag_created(lang, &tag_name, Some(&remote)),
+                                    Some(format!(
+                                        "{tag_log}\n\n{}",
+                                        format_command_output(&push_cmd_desc, &po)
+                                    )),
+                                    false,
+                                ),
+                            ),
+                            Ok(po) => push_fail(format!(
+                                "{tag_log}\n\n{}",
+                                format_command_output(&push_cmd_desc, &po)
+                            )),
+                            Err(e) => push_fail(format!("{tag_log}\n\n> {push_cmd_desc}\n{e}")),
                         }
                     }
-                    Ok(o) => LogsActionOutcome::Error(format_git_command_error(&o, "git tag")),
-                    Err(e) => LogsActionOutcome::Error(e.to_string()),
+                    Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::CreateTagResultTitle),
+                        format_git_command_error(&o, "git tag"),
+                        Some(format_command_output(&cmd_desc, &o)),
+                    )),
+                    Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::CreateTagResultTitle),
+                        e.to_string(),
+                        None,
+                    )),
                 }
             },
             LogsActionMessage::ActionCompleted,
@@ -1094,18 +1608,40 @@ impl LogsActionController {
     }
 
     /// ローカルタグ削除（`git tag -d`）を非同期実行します。
-    fn spawn_delete_tag(&mut self, working_dir: &Path, tag_name: String) -> Task<LogsActionMessage> {
+    fn spawn_delete_tag(
+        &mut self,
+        working_dir: &Path,
+        tag_name: String,
+        lang: Lang,
+    ) -> Task<LogsActionMessage> {
         self.is_busy = true;
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
-                let out = GitRepo::new(&wd).command(false)
+                let cmd_desc = format!("git tag -d -- {tag_name}");
+                let out = GitRepo::new(&wd)
+                    .command(false)
                     .args(["tag", "-d", "--", &tag_name])
                     .output();
                 match out {
-                    Ok(o) if o.status.success() => LogsActionOutcome::RefreshNeeded,
-                    Ok(o) => LogsActionOutcome::Error(format_git_command_error(&o, "git tag -d")),
-                    Err(e) => LogsActionOutcome::Error(e.to_string()),
+                    Ok(o) if o.status.success() => {
+                        LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
+                            tr(lang, TextKey::ResultStatusSuccess),
+                            tr_tag_deleted(lang, &tag_name),
+                            Some(format_command_output(&cmd_desc, &o)),
+                            false,
+                        ))
+                    }
+                    Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::OperationFailedTitle),
+                        format_git_command_error(&o, "git tag -d"),
+                        Some(format_command_output(&cmd_desc, &o)),
+                    )),
+                    Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::OperationFailedTitle),
+                        e.to_string(),
+                        None,
+                    )),
                 }
             },
             LogsActionMessage::ActionCompleted,
@@ -1117,24 +1653,38 @@ impl LogsActionController {
         &mut self,
         working_dir: &Path,
         newest_full_hash: String,
+        newest_short_hash: String,
         paths: Vec<String>,
+        lang: Lang,
     ) -> Task<LogsActionMessage> {
         self.is_busy = true;
         let wd = working_dir.to_path_buf();
+        let count = paths.len();
         Task::perform(
             async move {
                 let mut cmd = GitRepo::new(&wd).command(false);
                 cmd.args(["checkout", &newest_full_hash, "--"]);
                 cmd.args(&paths);
+                let cmd_desc = format!("git checkout {newest_short_hash} -- <{count} file(s)>");
                 match cmd.output() {
                     Ok(o) if o.status.success() => {
-                        spawn_changes_window(&wd);
-                        LogsActionOutcome::RefreshNeeded
+                        LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
+                            tr(lang, TextKey::ResultStatusSuccess),
+                            tr_restore_completed(lang, count, &newest_short_hash),
+                            Some(format_command_output(&cmd_desc, &o)),
+                            true,
+                        ))
                     }
-                    Ok(o) => {
-                        LogsActionOutcome::Error(format_git_command_error(&o, "git checkout"))
-                    }
-                    Err(e) => LogsActionOutcome::Error(e.to_string()),
+                    Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::OperationFailedTitle),
+                        format_git_command_error(&o, "git checkout"),
+                        Some(format_command_output(&cmd_desc, &o)),
+                    )),
+                    Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::OperationFailedTitle),
+                        e.to_string(),
+                        None,
+                    )),
                 }
             },
             LogsActionMessage::ActionCompleted,
@@ -1146,6 +1696,7 @@ impl LogsActionController {
         &mut self,
         working_dir: &Path,
         full_hash: String,
+        short_hash: String,
         new_message: String,
         lang: Lang,
     ) -> Task<LogsActionMessage> {
@@ -1157,16 +1708,33 @@ impl LogsActionController {
                 let tmp_path = crate::temp_files::edit_msg_temp_path(std::process::id(), seq);
                 if let Some(tmp_dir) = tmp_path.parent()
                     && let Err(e) = std::fs::create_dir_all(tmp_dir) {
-                        return LogsActionOutcome::Error(e.to_string());
+                        return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                            tr(lang, TextKey::OperationFailedTitle),
+                            e.to_string(),
+                            None,
+                        ));
                     }
                 if let Err(e) = std::fs::write(&tmp_path, new_message.as_bytes()) {
-                    return LogsActionOutcome::Error(e.to_string());
+                    return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::OperationFailedTitle),
+                        e.to_string(),
+                        None,
+                    ));
                 }
                 let res = run_edit_message_sync(&wd, &full_hash, &tmp_path, lang);
                 let _ = std::fs::remove_file(&tmp_path);
                 match res {
-                    Ok(()) => LogsActionOutcome::RefreshNeeded,
-                    Err(err) => LogsActionOutcome::Error(err),
+                    Ok(detail) => LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
+                        tr(lang, TextKey::ResultStatusSuccess),
+                        tr_edit_message_completed(lang, &short_hash),
+                        Some(detail),
+                        false,
+                    )),
+                    Err(err) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                        tr(lang, TextKey::OperationFailedTitle),
+                        err,
+                        None,
+                    )),
                 }
             },
             LogsActionMessage::ActionCompleted,
@@ -1606,7 +2174,7 @@ fn run_edit_message_sync(
     full_hash: &str,
     tmp_msg_path: &Path,
     lang: Lang,
-) -> Result<(), String> {
+) -> Result<String, String> {
     // 1. 現在の HEAD ハッシュを取得し、対象が HEAD 自身なら `commit --amend` で即座に更新する
     let head_hash = GitRepo::new(working_dir).command(false)
         .args(["rev-parse", "HEAD"])
@@ -1625,7 +2193,7 @@ fn run_edit_message_sync(
         if !out.status.success() {
             return Err(format_git_command_error(&out, "git commit --amend"));
         }
-        return Ok(());
+        return Ok(format_command_output("git commit --amend --only -F <msg>", &out));
     }
 
     // 過去コミット編集時は未コミット変更があると rebase -i が失敗するため事前ブロックする
@@ -1662,11 +2230,13 @@ fn run_edit_message_sync(
         format!("{exe_quoted} --internal-reword-todo"),
     );
     cmd.env("GIT_EDITOR", format!("{exe_quoted} --internal-apply-msg"));
-    if has_parent {
+    let cmd_desc = if has_parent {
         cmd.args(["rebase", "-i", &format!("{full_hash}^")]);
+        format!("git rebase -i {full_hash}^")
     } else {
         cmd.args(["rebase", "-i", "--root"]);
-    }
+        "git rebase -i --root".to_string()
+    };
 
     let out = cmd.output().map_err(|e| e.to_string())?;
     if !out.status.success() {
@@ -1682,7 +2252,7 @@ fn run_edit_message_sync(
         return Err(format_git_command_error(&out, "git rebase -i"));
     }
 
-    Ok(())
+    Ok(format_command_output(&cmd_desc, &out))
 }
 
 /// 対象コミットの作成者が現在の Git ユーザーと異なる場合、表示用の作成者名を返します。

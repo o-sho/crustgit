@@ -11,7 +11,7 @@ use crate::settings::DiffMergeToolKind;
 use crate::views::diff_view::{launch_external_diff, spawn_builtin_diff, DiffRequest};
 use crate::views::{load_last_cursor, store_last_cursor};
 
-use super::actions::LogsActionOutcome;
+use super::actions::{spawn_changes_window, ActionResultSummary, LogsActionOutcome};
 use super::data::{
     fetch_branch_divergence_sets, fetch_commit_file_changes, fetch_commit_logs,
     fetch_first_parent_hashes, fetch_logs_header_snapshot, fetch_merge_resolution_file_changes,
@@ -21,7 +21,8 @@ use super::data::{
 use super::{
     CommitSyncStatus, ContextMenuState, DatePickerState, DatePickerTarget, DateRangeDialogState,
     DragTarget, ExportSummary, FileSortColumn, LogsLoadRestore, LogsViewApp, Message,
-    SavedLogFilters, SortDirection, SpecialViewMode, COMMIT_ROW_HEIGHT, DEFAULT_LIMIT,
+    ResultModalState, SavedLogFilters, SortDirection, SpecialViewMode, COMMIT_ROW_HEIGHT,
+    DEFAULT_LIMIT,
 };
 use super::view::{parse_ymd, today_ym};
 
@@ -1140,37 +1141,54 @@ impl LogsViewApp {
             }
             Message::ExportFinished(result) => match result {
                 Ok(summary) => {
+                    let dest_str = summary.dest_dir.display().to_string();
                     if summary.failed_count > 0 {
                         let detail = summary
                             .first_error
                             .as_deref()
                             .unwrap_or("Unknown error");
-                        let dest_str = summary.dest_dir.display().to_string();
                         let log_msg = format!(
                             "Exported {} file(s) to {dest_str}.\nFailed: {} file(s).\nFirst error: {detail}",
                             summary.exported_count,
                             summary.failed_count,
                         );
                         crate::logger::log_line("ERROR", &log_msg);
-                        self.notice_dialog = Some(crate::i18n::tr_export_partial_failure(
-                            self.lang,
-                            summary.exported_count,
-                            &dest_str,
-                            summary.failed_count,
-                            detail,
-                        ));
+                        self.result_modal = Some(ResultModalState::new(ActionResultSummary {
+                            severity: crate::views::ModalSeverity::Warning,
+                            title: tr(self.lang, TextKey::ExportResultTitle).to_string(),
+                            summary_line: crate::i18n::tr_export_partial_failure(
+                                self.lang,
+                                summary.exported_count,
+                                &dest_str,
+                                summary.failed_count,
+                                detail,
+                            ),
+                            steps: Vec::new(),
+                            detail_output: Some(log_msg),
+                            offer_open_changes: false,
+                        }));
                     } else {
-                        let dest_str = summary.dest_dir.display().to_string();
-                        self.notice_dialog = Some(crate::i18n::tr_export_completed(
-                            self.lang,
-                            summary.exported_count,
-                            &dest_str,
-                        ));
+                        self.result_modal = Some(ResultModalState::new(ActionResultSummary {
+                            severity: crate::views::ModalSeverity::Success,
+                            title: tr(self.lang, TextKey::ExportResultTitle).to_string(),
+                            summary_line: crate::i18n::tr_export_completed(
+                                self.lang,
+                                summary.exported_count,
+                                &dest_str,
+                            ),
+                            steps: Vec::new(),
+                            detail_output: None,
+                            offer_open_changes: false,
+                        }));
                     }
                 }
                 Err(err) => {
                     crate::logger::log_line("ERROR", &err);
-                    self.notice_dialog = Some(err);
+                    self.result_modal = Some(ResultModalState::new(ActionResultSummary::error(
+                        tr(self.lang, TextKey::ExportResultTitle),
+                        err,
+                        None,
+                    )));
                 }
             },
             Message::OpenContainingFolder => {
@@ -1248,23 +1266,37 @@ impl LogsViewApp {
                 let mut tasks = vec![task.map(Message::ActionMsg)];
                 if let Some(out) = outcome {
                     match out {
-                        LogsActionOutcome::RefreshNeeded => {
+                        LogsActionOutcome::SwitchBranchAndRefresh { branch, result } => {
+                            self.target_ref = branch;
+                            self.result_modal = Some(ResultModalState::new(result));
                             tasks.push(self.trigger_refresh_all());
                         }
-                        LogsActionOutcome::SwitchBranchAndRefresh(br) => {
-                            self.target_ref = br;
+                        LogsActionOutcome::RefreshWithResult(summary) => {
+                            self.result_modal = Some(ResultModalState::new(summary));
                             tasks.push(self.trigger_refresh_all());
                         }
-                        LogsActionOutcome::RefreshWithError(err) => {
-                            self.notice_dialog = Some(err);
-                            tasks.push(self.trigger_refresh_all());
-                        }
-                        LogsActionOutcome::Error(err) => {
-                            self.notice_dialog = Some(err);
+                        LogsActionOutcome::ShowResult(summary) => {
+                            self.result_modal = Some(ResultModalState::new(summary));
                         }
                     }
                 }
                 return Task::batch(tasks);
+            }
+            Message::ToggleResultDetails => {
+                if let Some(modal) = &mut self.result_modal {
+                    modal.details_expanded = !modal.details_expanded;
+                }
+            }
+            Message::CopyResultSummary => {
+                if let Some(modal) = &self.result_modal {
+                    return iced::clipboard::write(modal.summary.to_clipboard_text(self.lang));
+                }
+            }
+            Message::OpenChangesFromResult => {
+                spawn_changes_window(&self.working_dir);
+            }
+            Message::CloseResultModal => {
+                self.result_modal = None;
             }
             // --- 通知ダイアログ・修飾キー・スプリッタードラッグ・リサイズ ---
             Message::CopyNotice => {
@@ -1278,6 +1310,8 @@ impl LogsViewApp {
             Message::EscapePressed => {
                 if self.notice_dialog.is_some() {
                     self.notice_dialog = None;
+                } else if self.result_modal.is_some() {
+                    self.result_modal = None;
                 } else if self.action_ctrl.has_open_modal() {
                     self.action_ctrl.close_modal();
                 } else if let Some(d) = &mut self.date_dialog {

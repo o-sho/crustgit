@@ -15,6 +15,8 @@ use crate::theme::ColorKey;
 pub enum ModalSeverity {
     /// 通常情報（タイトル色: `TextPrimary`、コピーボタン非表示）。
     Info,
+    /// 成功（タイトル色: `TextSuccess`）。
+    Success,
     /// 警告（タイトル色: `TextWarning`）。
     Warning,
     /// エラー（タイトル色: `TextError`）。
@@ -237,6 +239,7 @@ pub fn message_modal<'a, Message: Clone + 'a>(
 ) -> Element<'a, Message> {
     let title_color_key = match severity {
         ModalSeverity::Info => ColorKey::TextPrimary,
+        ModalSeverity::Success => ColorKey::TextSuccess,
         ModalSeverity::Warning => ColorKey::TextWarning,
         ModalSeverity::Error => ColorKey::TextError,
     };

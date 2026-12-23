@@ -428,12 +428,12 @@
 | `Show surrounding commits` | ON | OFF | ON | ・検索・日付制限を一時退避・初期化する。<br>・選択コミット前後 50 件（計最大 101 件）を取得して自動選択表示する。<br>・`絞り込み解除` / `Exit Focused View` 時に元の検索・日付条件を復元する。 |
 | `Show merged commits` | マージのみ | OFF | ON | ・検索・日付制限を一時退避・初期化する。<br>・選択マージコミットを先頭に、取り込まれた子コミット群（本線外アイコン）をその下に並べた一覧へコミットリストを切り替え表示する。<br>・詳細プレビューペインの `Merged Commits (N)` は従来通り子コミットのみを列挙する。<br>・`絞り込み解除` / `Exit Focused View` 時に元の検索・日付条件を復元する。 |
 | `Move to Parent` / `Mainline Parent` / `Merged Parent` | 親ありのみ | OFF | ON | ・通常コミットは `Move to Parent (<hash>)`、マージコミットは `Move to Mainline Parent (<hash>)`（第 1 親）・`Move to Merged Parent (<hash>)`（第 2 親以降）を表示する。<br>・親が現在の一覧内にあれば直接選択＆スクロール移動し、一覧外の場合は `Show surrounding commits` へフォールバックする。 |
-| `Revert` | `Target` が `HEAD` または現在ブランチ閲覧時 かつ `HEAD` の祖先のみ | 通常コミットのみ ON（同条件、マージ含む複数選択は OFF） | OFF | ・別ブランチ閲覧時・未 Pull コミットは非活性。<br>・通常コミット複数時は新しい順に 1 件ずつ実行する。<br>・マージコミットは単一選択のみ有効（適用先ブランチ名を明記して `-m 1` 実行、個別取り消しは `Show merged commits` から実行）。<br>・コンフリクト時は Changes 画面へ誘導する。 |
-| `Reset (Soft/Mixed/Hard)` | `Target` が `HEAD` または現在ブランチ閲覧時 かつ `HEAD` と第 1 親履歴（本線）上で直線的に繋がっているコミットのみ（過去方向・分岐していない前方方向の双方可） | OFF | OFF | ・非同期実行後に自動 Refresh する。<br>・マージ流入コミットや分岐・本線外のコミットは誤操作防止のため非活性（確認ダイアログに現在ブランチと移動先ハッシュ明記）。<br>・過去方向への移動かつ Push 済み時は改変警告を表示する。<br>・`--soft` / `--mixed` は Changes 画面を起動する。 |
+| `Revert` | `Target` が `HEAD` または現在ブランチ閲覧時 かつ `HEAD` の祖先のみ | 通常コミットのみ ON（同条件、マージ含む複数選択は OFF） | OFF | ・別ブランチ閲覧時・未 Pull コミットは非活性。<br>・通常コミット複数時は新しい順に 1 件ずつ実行する。<br>・マージコミットは単一選択のみ有効（適用先ブランチ名を明記して `-m 1` 実行、個別取り消しは `Show merged commits` から実行）。<br>・実行結果は結果モーダルへ統一して表示し、複数件・コンフリクト・失敗時はコミット別ステータスと詳細出力を表示する（コンフリクト時は自動起動せず、モーダル上の `[Changes を開く]` ボタンから起動）。 |
+| `Reset (Soft/Mixed/Hard)` | `Target` が `HEAD` または現在ブランチ閲覧時 かつ `HEAD` と第 1 親履歴（本線）上で直線的に繋がっているコミットのみ（過去方向・分岐していない前方方向の双方可） | OFF | OFF | ・非同期実行後に自動 Refresh し、結果モーダル（詳細出力付き）を表示する。<br>・マージ流入コミットや分岐・本線外のコミットは誤操作防止のため非活性（確認ダイアログに現在ブランチと移動先ハッシュ明記）。<br>・過去方向への移動かつ Push 済み時は改変警告を表示する。<br>・`--soft` / `--mixed` は自動起動せず、結果モーダル上の `[Changes を開く]` ボタンから起動する。 |
 | `Create Tag` | ON | OFF | ON | タグ名・注釈・Push 有無ダイアログを表示する（リモート未登録時は Push チェック非活性）。 |
 | `Delete Tag` | タグありのみ | OFF | ON | `git tag -d` を実行する（1 件なら確認ダイアログ、複数件ならサブウィンドウまたはモーダルで選択削除）。 |
 | `Edit Message` | `Target` が `HEAD` または現在ブランチ閲覧時のみ（かつ `HEAD` の祖先・第 1 親履歴（本線）上・非マージ） | OFF | OFF | ・モーダルで編集する（空欄時 `[Save]` 非活性、別 Author 時は注意バッジ、Push 済み時は改変警告）。<br>・`HEAD` は `commit --amend --only -F` を実行する。<br>・過去コミットは `CRUSTGIT_EDIT_MSG_FILE` ＋自動 `reword` リベースを実行する（途中失敗時は自動 `rebase --abort`）。 |
-| `Cherry-pick` | 非マージかつ `HEAD` 非祖先のみ | 非マージかつ `HEAD` 非祖先のみ（`HEAD` 祖先を 1 件でも含む場合は不可） | OFF | ・現在ブランチ（HEAD）へ適用する。<br>・マージコミットを含む場合、および閲覧ブランチを問わず `HEAD` の祖先を 1 件でも含む場合は非活性（非表示）とする。<br>・複数選択時は古い順に `git cherry-pick -x` で実行し `(cherry picked from commit <hash>)` を自動記録する。<br>・コンフリクト時は Changes 画面へ誘導する。 |
+| `Cherry-pick` | 非マージかつ `HEAD` 非祖先のみ | 非マージかつ `HEAD` 非祖先のみ（`HEAD` 祖先を 1 件でも含む場合は不可） | OFF | ・現在ブランチ（HEAD）へ適用する。<br>・マージコミットを含む場合、および閲覧ブランチを問わず `HEAD` の祖先を 1 件でも含む場合は非活性（非表示）とする。<br>・複数選択時は古い順に `git cherry-pick -x` で一括実行し `(cherry picked from commit <hash>)` を自動記録する。<br>・実行結果は結果モーダルへ統一して表示し、複数件・コンフリクト・失敗時はコミット別ステータス（適用済み／コンフリクト／失敗／未実行）と詳細出力を表示する（コンフリクト時は自動起動せず、モーダル上の `[Changes を開く]` ボタンから起動）。 |
 | `Create new branch...` | ON | OFF | OFF | ・選択コミット（フルハッシュ）を起点に新規ブランチを作成する（`Detached HEAD` 時も可）。<br>・「作成後に切り替える」ON 時は `git switch -c <branch> <hash>` を実行し、`Target` を新ブランチへ切り替えてリフレッシュする（OFF 時は `git branch <branch> <hash>`）。 |
 | `Copy Hash` / `Copy Details` | ON | ON | ON | クリップボードへコピーする（`Copy Details` は Commit / Author / Date / Message / Files を整形してコピーし、複数選択時は `---` で連結）。 |
 
@@ -443,7 +443,7 @@
 |---|---|---|---|
 | `Diff`（ダブルクリック可） | ON | OFF | ・内蔵ビューア時はバイナリ不可（外部ツール時は起動可）。<br>・複数コミット選択時は `<oldest>^` vs `<newest>` を表示する。<br>・「マージ時の手動修正のみ表示」ON 時は、内蔵ビューア・外部ツールともに `git show --remerge-diff` による自動マージ結果とマージ結果 `<hash>` の差分を表示する。<br>・Submodule は専用画面を起動する。 |
 | `Export` | ON | ON | ・削除ファイル `D`・Submodule は対象外（不可）。<br>・OS ネイティブのフォルダ選択ダイアログでユーザが保存先フォルダを選択する（キャンセル時は中断）。<br>・最新選択コミット（`<newest>`）時点のファイルを `working_dir` からの相対ディレクトリ構造を維持して非同期でエクスポートする。<br>・`..` や絶対パス要素を含む相対パスはパストラバーサル防止のため拒否する。<br>・Windows では `\\?\` 拡張長パス対応および `MAX_PATH`・予約デバイス名・禁止文字・大文字/小文字衝突・ロック/権限エラーの判別を実施する。<br>・完了後にエクスポート結果（件数・保存先パス・失敗時は詳細）のメッセージダイアログを表示する。 |
-| `Restore` | ON | ON | ・削除ファイル `D`・Submodule・特殊状態時は対象外（不可）。<br>・`git checkout <newest> -- <file>` を実行し、完了後に `Changes` 画面を起動する。 |
+| `Restore` | ON | ON | ・削除ファイル `D`・Submodule・特殊状態時は対象外（不可）。<br>・`git checkout <newest> -- <file>` を実行し、完了後は結果モーダル（詳細出力・`[Changes を開く]` ボタン付き）を表示する。 |
 | `Copy Relative Path` / `Copy Full Path` | ON | ON | クリップボードへコピーする。 |
 | `Log` | ON | OFF | 対象ファイル単体の履歴へ絞り込む。 |
 | `Blame` | ON | OFF | ・削除ファイル `D`・Submodule は対象外（不可）。<br>・選択コミット（複数コミット選択時は `<newest>`）時点のファイル内容を `git cat-file -p` で取得して文字コード（UTF-8 / Shift-JIS / UTF-16LE / UTF-16BE）を事前判定する。<br>・`-c gui.encoding=<...>` を付与して `git gui blame <hash> <file>` を起動する（`git gui blame` のパーサ不具合回避のため `--` は付与しない）。 |

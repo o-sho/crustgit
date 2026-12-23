@@ -445,15 +445,15 @@ enum ViewState<T> {
   - **`Reset`（`--soft` / `--mixed` / `--hard`）**:
     - 有効条件: 単一選択・特殊状態外・`Target` が `HEAD` または現在ブランチ・選択コミットが `HEAD` と第 1 親履歴（本線）上で直線的に繋がっていること（`HEAD` の第 1 親祖先、または分岐なしで `HEAD` を第 1 親祖先に持つ前方コミット）。マージで取り込まれた子コミットや分岐・別ブランチ上のコミットは非活性。
     - 確認ダイアログに現在ブランチと移動先を明記し、過去方向への移動かつ Push 済み時は改変警告を表示する。
-    - `--soft` / `--mixed` 完了時は `crustgit.exe changes <working_dir>` を別プロセス起動する。
+    - `--soft` / `--mixed` 完了時は自動起動せず、結果モーダル上の `[Changes を開く]` ボタンから明示的に起動する。
   - **`Cherry-pick`**:
-    - 複数選択時は古い順に **`git cherry-pick -x`** を実行し、`(cherry picked from commit <hash>)` を自動記録する。
-    - 完了時またはコンフリクト停止（`CHERRY_PICK_HEAD` 存在）時は Changes 画面を別プロセス起動する（コンフリクト時はエラーダイアログを出さない）。
+    - 複数選択時は古い順に **`git cherry-pick -x`** を一括実行し、`(cherry picked from commit <hash>)` を自動記録する。
+    - 実行結果（単発成功・複数件成功・コンフリクト停止・エラー）はいずれも結果モーダルへ統一して表示する。単発成功時は簡潔な成功モーダル（タイトル・成功バッジ・1 行メッセージ）、複数件実行時やコンフリクト停止（`CHERRY_PICK_HEAD` 存在）・エラー時は `CHERRY_PICK_HEAD` と対象一覧の照合によりコミット別の状態（`Applied` / `Conflict` / `Failed` / `Pending`）と実行コマンド／生出力（折りたたみ可能）を表示する。コンフリクト停止時は Changes 画面を自動起動せず、モーダル上の `[Changes を開く]` ボタンから明示的に起動する。
   - **`Revert`**:
     - 前提条件: `Target` が `HEAD` または現在ブランチ、かつ選択コミットがすべて `HEAD` の祖先（カレント外ブランチ閲覧時や未 Pull のリモート側コミットは非活性）。
     - 通常コミットのみ選択時: 単一・複数ともに有効。複数選択時は新しい順に**1 コミットずつ** `git revert --no-edit <hash>` を実行する。
     - マージコミット選択時: **単一選択時のみ有効**（確認ダイアログにマージ全体の取り消しである旨と適用先ブランチ名を明記し `git revert --no-edit -m 1 <hash>` を実行）。**マージコミットを含む複数選択時は非活性**（個別コミットは `Show merged commits` から実行）。
-    - 確認ダイアログに適用先ブランチ（`HEAD` / detached HEAD）を明記し、完了時またはコンフリクト停止（`REVERT_HEAD` 存在）時は Changes 画面を別プロセス起動する。
+    - 確認ダイアログに適用先ブランチ（`HEAD` / detached HEAD）を明記する。実行結果はいずれも結果モーダルへ統一して表示し、複数件実行時やコンフリクト停止（`REVERT_HEAD` 存在）・エラー時はコミット別ステータスと詳細出力を表示する（コンフリクト停止時は自動起動せず、モーダル上の `[Changes を開く]` ボタンから明示的に起動する）。
   - **`Edit Message`**:
     - 有効条件: `Target` が `HEAD` または現在ブランチ（カレント外ブランチ閲覧時は非活性）かつ `HEAD` の祖先・非マージ。
     - 空欄時は `[Save]` 非活性、別 Author 時はアンバー注意バッジを表示する。
@@ -474,7 +474,7 @@ enum ViewState<T> {
       - 相対パスに `..` や絶対パス要素が含まれる場合はパストラバーサル防止のため拒否する。
       - Windows 環境では `\\?\` 拡張長パスによる `MAX_PATH` 回避、および `MAX_PATH`/予約デバイス名/禁止文字/大文字・小文字衝突/ロック・権限エラー等の詳細ハンドリングを実施する。
       - 完了後にエクスポート先フォルダを OS 標準ファイラで開く。
-    - `Restore to this commit`: `git checkout <hash> -- <file>` 完了後、`Changes` 画面を別プロセス起動する。
+    - `Restore to this commit`: `git checkout <hash> -- <file>` 完了時は自動起動せず、結果モーダル上の `[Changes を開く]` ボタンから明示的に起動する。
     - `Blame`: `git::query::launch_git_gui_blame` を shell 版と共用し、削除ファイル `D`・Submodule 以外の単一ファイル選択時に `<newest>` 時点の内容を `git cat-file -p` で取得して文字コード判定のうえ `git gui blame <hash> <file>` を起動する（`git gui blame` のパーサ不具合回避のため `--` なし）。
     - `Diff`: `<oldest>^` vs `<newest>` を起動する（「マージ時の手動修正のみ表示」ON 時はマージ元先端 `<hash>^2` vs マージ結果 `<hash>`、Submodule は `--internal-submodule-diff`）。
 

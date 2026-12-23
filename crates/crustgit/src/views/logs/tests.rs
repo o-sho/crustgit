@@ -832,6 +832,11 @@ fn test_escape_closes_overlays_in_priority_order_and_blocks_refresh() {
     let _ = app.update(Message::OpenDateDialog);
     let _ = app.update(Message::DatePickerOpen(DatePickerTarget::Start));
     app.action_ctrl.open_delete_tag(vec!["v1.0.0".to_string()], app.lang);
+    app.result_modal = Some(ResultModalState::new(ActionResultSummary::error(
+        "Cherry-pick Result",
+        "Conflict",
+        None,
+    )));
     app.notice_dialog = Some("notice".to_string());
 
     // モーダル表示中は Refresh (F5) が抑止されること
@@ -842,9 +847,14 @@ fn test_escape_closes_overlays_in_priority_order_and_blocks_refresh() {
     // 1. notice_dialog が最初に閉じる
     let _ = app.update(Message::EscapePressed);
     assert!(app.notice_dialog.is_none());
+    assert!(app.result_modal.is_some());
+
+    // 2. result_modal が閉じる
+    let _ = app.update(Message::EscapePressed);
+    assert!(app.result_modal.is_none());
     assert!(app.action_ctrl.has_open_modal());
 
-    // 2. action_ctrl モーダルが閉じる
+    // 3. action_ctrl モーダルが閉じる
     let _ = app.update(Message::EscapePressed);
     assert!(!app.action_ctrl.has_open_modal());
     assert!(app.date_dialog.as_ref().and_then(|d| d.picker.as_ref()).is_some());
@@ -2060,4 +2070,75 @@ fn test_fetch_logs_header_snapshot_branches_with_same_name_tag() {
     );
 
     let _ = std::fs::remove_dir_all(&repo_dir);
+}
+
+#[test]
+fn test_classify_cherry_pick_steps_conflict_and_fallback() {
+    let targets = vec![
+        ActionCommitTarget {
+            full_hash: "1111111111111111111111111111111111111111".to_string(),
+            short_hash: "1111111".to_string(),
+            subject: "first".to_string(),
+        },
+        ActionCommitTarget {
+            full_hash: "2222222222222222222222222222222222222222".to_string(),
+            short_hash: "2222222".to_string(),
+            subject: "second".to_string(),
+        },
+        ActionCommitTarget {
+            full_hash: "3333333333333333333333333333333333333333".to_string(),
+            short_hash: "3333333".to_string(),
+            subject: "third".to_string(),
+        },
+    ];
+
+    let (steps, applied, pending) = classify_cherry_pick_steps(
+        &targets,
+        Some("2222222222222222222222222222222222222222\n"),
+        ActionStepStatus::Conflict,
+    );
+    assert_eq!(applied, 1);
+    assert_eq!(pending, 1);
+    assert_eq!(steps[0].status, ActionStepStatus::Succeeded);
+    assert_eq!(steps[1].status, ActionStepStatus::Conflict);
+    assert_eq!(steps[2].status, ActionStepStatus::Pending);
+
+    // 非コンフリクトエラー時は先頭を Failed、残りを Pending とする
+    let (steps_err, applied_err, pending_err) =
+        classify_cherry_pick_steps(&targets, None, ActionStepStatus::Failed);
+    assert_eq!(applied_err, 0);
+    assert_eq!(pending_err, 2);
+    assert_eq!(steps_err[0].status, ActionStepStatus::Failed);
+    assert_eq!(steps_err[1].status, ActionStepStatus::Pending);
+    assert_eq!(steps_err[2].status, ActionStepStatus::Pending);
+}
+
+#[test]
+fn test_action_result_summary_to_clipboard_text() {
+    let summary = ActionResultSummary {
+        severity: crate::views::ModalSeverity::Warning,
+        title: "Cherry-pick Result".to_string(),
+        summary_line: "Stopped due to conflict".to_string(),
+        steps: vec![
+            ActionStepResult {
+                id: "1111111".to_string(),
+                label: "first".to_string(),
+                status: ActionStepStatus::Succeeded,
+            },
+            ActionStepResult {
+                id: "2222222".to_string(),
+                label: "second".to_string(),
+                status: ActionStepStatus::Conflict,
+            },
+        ],
+        detail_output: Some("> git cherry-pick -x\nCONFLICT".to_string()),
+        offer_open_changes: true,
+    };
+
+    let text = summary.to_clipboard_text(Lang::En);
+    assert!(text.contains("Cherry-pick Result"));
+    assert!(text.contains("Stopped due to conflict"));
+    assert!(text.contains("[Applied] 1111111 first"));
+    assert!(text.contains("[Conflict] 2222222 second"));
+    assert!(text.contains("> git cherry-pick -x\nCONFLICT"));
 }
