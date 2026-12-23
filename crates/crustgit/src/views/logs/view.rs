@@ -17,6 +17,7 @@ use crate::views::components::table_utils::{
 };
 use crate::views::{
     badge_container, compute_fixed_virtual_window, icon_menu_button, info_tooltip,
+    lazy_info_tooltip,
 };
 
 use super::actions::ActionStepStatus;
@@ -1513,11 +1514,33 @@ impl LogsViewApp {
         .spacing(8)
         .align_y(Alignment::Center);
 
+        let modal_width = (self.window_width - 48.0).clamp(360.0, 520.0);
+        let summary_box = container(
+            scrollable(
+                container(
+                    text(summary.summary_line.as_str())
+                        .size(13)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                )
+                .width(Length::Fill)
+                .padding(iced::Padding {
+                    top: 0.0,
+                    right: 12.0,
+                    bottom: 2.0,
+                    left: 0.0,
+                }),
+            )
+            .width(Length::Fill)
+            .height(Length::Shrink),
+        )
+        .width(Length::Fill)
+        .max_height(140.0);
+
         let mut body = Column::new()
             .spacing(10)
-            .width(Length::Fixed(520.0))
+            .width(Length::Fixed(modal_width))
             .push(title_row)
-            .push(text(summary.summary_line.as_str()).size(13));
+            .push(summary_box);
 
         if !summary.steps.is_empty() {
             body = body.push(self.view_result_steps(&summary.steps));
@@ -1565,7 +1588,15 @@ impl LogsViewApp {
         use crate::theme::{color, ColorKey};
 
         let resolved = crate::theme::current_resolved_theme();
-        let mut step_list = Column::new().spacing(4).padding(8);
+        let mut step_list = Column::new()
+            .spacing(4)
+            .padding(iced::Padding {
+                top: 8.0,
+                right: 14.0,
+                bottom: 8.0,
+                left: 8.0,
+            })
+            .width(Length::Fill);
         for step in steps {
             let (bg_key, fg_key) = match step.status {
                 ActionStepStatus::Succeeded => (ColorKey::BadgeSuccessBg, ColorKey::TextPrimary),
@@ -1573,14 +1604,18 @@ impl LogsViewApp {
                 ActionStepStatus::Failed => (ColorKey::BadgeErrorBg, ColorKey::TextPrimary),
                 ActionStepStatus::Pending => (ColorKey::BadgeNeutralBg, ColorKey::TextMuted),
             };
-            let mut r = Row::new().spacing(8).align_y(Alignment::Center).push(
-                badge_container(
-                    text(step.status.label(self.lang)).size(11),
-                    color(resolved, bg_key),
-                )
-                .width(Length::Fixed(82.0))
-                .center_x(Length::Fixed(82.0)),
-            );
+            let mut r = Row::new()
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .width(Length::Fill)
+                .push(
+                    badge_container(
+                        text(step.status.label(self.lang)).size(11),
+                        color(resolved, bg_key),
+                    )
+                    .width(Length::Fixed(82.0))
+                    .center_x(Length::Fixed(82.0)),
+                );
             if !step.id.is_empty() {
                 r = r.push(
                     text(step.id.as_str())
@@ -1589,15 +1624,14 @@ impl LogsViewApp {
                         .color(color(resolved, fg_key)),
                 );
             }
-            r = r.push(
-                text(step.label.as_str())
-                    .size(12)
-                    .wrapping(text::Wrapping::None)
-                    .color(color(resolved, fg_key)),
-            );
+            let label_text = ellipsized_text(step.label.as_str())
+                .size(12.0)
+                .width(Length::Fill)
+                .color(color(resolved, fg_key));
+            r = r.push(lazy_info_tooltip(label_text, step.label.as_str()));
             step_list = step_list.push(r);
         }
-        container(scrollable(step_list).height(Length::Shrink))
+        container(scrollable(step_list).width(Length::Fill).height(Length::Shrink))
             .width(Length::Fill)
             .max_height(180.0)
             .style(crate::views::panel_container_style)
