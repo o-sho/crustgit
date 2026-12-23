@@ -14,7 +14,7 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length, Task};
 
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
-use crate::git_runner::new_git_command;
+use crate::git::repo::GitRepo;
 use crate::i18n::{tr, Lang, TextKey};
 use crate::settings::AppSettings;
 use crate::theme::{color as theme_color, current_resolved_theme, ColorKey};
@@ -63,7 +63,7 @@ fn icon_file() -> &'static str {
 
 /// 指定された作業ディレクトリで実行する `git` コマンドを構築する。
 fn git_command(working_dir: &Path, args: &[&str]) -> std::process::Command {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(args);
     cmd
 }
@@ -1117,8 +1117,8 @@ fn load_sparse_state(working_dir: &Path) -> SparseLoadResult {
     };
 
     if !ls_out.status.success() {
-        let stderr = crate::git_runner::sanitize_display_text(
-            &crate::git_runner::decode_git_output(&ls_out.stderr),
+        let stderr = crate::git::output::sanitize_display_text(
+            &crate::git::output::decode_git_output(&ls_out.stderr),
         )
         .trim()
         .to_string();

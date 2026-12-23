@@ -4,16 +4,16 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::process::Stdio;
 
-use crate::git_runner::{
-    new_git_command, resolve_git_dir, suppress_askpass_git_env, validate_remote_name,
-};
+use crate::git::command::suppress_askpass_git_env;
+use crate::git::repo::GitRepo;
+use crate::git::validate::validate_remote_name;
 
 use super::{BranchTagSnapshot, RefItem};
 
 /// 指定参照が指すコミット情報（フルハッシュ・日時・コミッター・件名1行目）を取得して整形します。
 /// タグ参照の場合でも peeled commit を対象に取得します。
 pub(super) fn fetch_commit_info(working_dir: &Path, full_ref: &str) -> Result<String, String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args([
         "log",
         "-1",
@@ -27,7 +27,7 @@ pub(super) fn fetch_commit_info(working_dir: &Path, full_ref: &str) -> Result<St
         .output()
         .map_err(|e| format!("Failed to execute git log -1: {e}"))?;
     if !out.status.success() {
-        return Err(crate::git_runner::format_git_command_error(
+        return Err(crate::git::output::format_git_command_error(
             &out,
             &format!("git log -1 {full_ref}"),
         ));
@@ -56,7 +56,7 @@ pub(super) const BASE_TOOLTIP_MSG_MAX_CHARS: usize = 80;
 
 /// 指定参照が指すコミット情報（Author / フルハッシュ / 日時 / 件名1行目）をツールチップ用に取得します。
 pub(super) fn fetch_commit_tooltip(working_dir: &Path, full_ref: &str) -> Option<String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args([
         "log",
         "-1",
@@ -78,14 +78,14 @@ pub(super) fn fetch_commit_tooltip(working_dir: &Path, full_ref: &str) -> Option
 pub(super) fn format_commit_tooltip(output: &str) -> Option<String> {
     let line = output.trim_matches(|c| c == '\r' || c == '\n');
     let mut parts = line.split('\x1f');
-    let author = crate::git_runner::sanitize_display_text(parts.next()?).replace('\n', " ");
+    let author = crate::git::output::sanitize_display_text(parts.next()?).replace('\n', " ");
     let full_hash = parts.next()?.trim();
     if full_hash.is_empty() {
         return None;
     }
     let date = parts.next()?.trim();
     let subject =
-        crate::git_runner::sanitize_display_text(parts.next().unwrap_or("")).replace('\n', " ");
+        crate::git::output::sanitize_display_text(parts.next().unwrap_or("")).replace('\n', " ");
     let truncated_subject: String = if subject.chars().count() > BASE_TOOLTIP_MSG_MAX_CHARS {
         let s: String = subject.chars().take(BASE_TOOLTIP_MSG_MAX_CHARS).collect();
         format!("{s}...")
@@ -99,7 +99,7 @@ pub(super) fn format_commit_tooltip(output: &str) -> Option<String> {
 
 /// デフォルトリモート名を取得します（`origin` 優先、なければ先頭リモート）。
 fn default_remote_name(working_dir: &Path) -> Option<String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.arg("remote");
     let out = cmd.output().ok()?;
     if !out.status.success() {
@@ -119,7 +119,7 @@ fn default_remote_name(working_dir: &Path) -> Option<String> {
 
 /// リモートリポジトリ上のタグ一覧を取得します（未プッシュタグ判定用）。
 pub(super) fn fetch_remote_tags(working_dir: &Path, remote: &str) -> Option<HashSet<String>> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     suppress_askpass_git_env(&mut cmd);
     cmd.args(["ls-remote", "--tags", "--", remote])
         .stdin(Stdio::null());
@@ -141,7 +141,7 @@ pub(super) fn fetch_remote_tags(working_dir: &Path, remote: &str) -> Option<Hash
 
 /// `git for-each-ref` 等を実行して参照一覧スナップショットを構築します。
 pub fn load_branch_tag_snapshot(working_dir: &Path) -> Result<BranchTagSnapshot, String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args([
         "for-each-ref",
         "--sort=refname",
@@ -155,7 +155,7 @@ pub fn load_branch_tag_snapshot(working_dir: &Path) -> Result<BranchTagSnapshot,
         .output()
         .map_err(|e| format!("Failed to execute git for-each-ref: {e}"))?;
     if !out.status.success() {
-        return Err(crate::git_runner::format_git_command_error(
+        return Err(crate::git::output::format_git_command_error(
             &out,
             "git for-each-ref",
         ));
@@ -174,7 +174,7 @@ pub fn load_branch_tag_snapshot(working_dir: &Path) -> Result<BranchTagSnapshot,
 
 /// `.git` ディレクトリ内の状態ファイルを確認し、マージ/リベース等の進行中ステータスを検出します。
 fn detect_repo_warning(working_dir: &Path) -> Option<&'static str> {
-    let git_dir = resolve_git_dir(working_dir)?;
+    let git_dir = GitRepo::new(working_dir).git_dir()?;
     if git_dir.join("MERGE_HEAD").exists() {
         Some("MERGING")
     } else if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
@@ -193,7 +193,7 @@ fn detect_detached_head(working_dir: &Path, snap: &BranchTagSnapshot) -> Option<
     if snap.local.iter().any(|b| b.is_current) {
         return None;
     }
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["rev-parse", "--short", "HEAD"]);
     let out = cmd.output().ok()?;
     if !out.status.success() {
@@ -216,13 +216,13 @@ pub(super) fn detect_single_branch_remote(working_dir: &Path, remote: Option<&st
         return None;
     }
     let fetch_key = format!("remote.{remote}.fetch");
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["config", "--get-all", &fetch_key]);
     let out = cmd.output().ok()?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() || stdout.trim().is_empty() {
         let url_key = format!("remote.{remote}.url");
-        let mut url_cmd = new_git_command(working_dir, false);
+        let mut url_cmd = GitRepo::new(working_dir).command(false);
         url_cmd.args(["config", "--get", &url_key]);
         let url_out = url_cmd.output().ok()?;
         if !url_out.status.success() {
@@ -265,7 +265,7 @@ pub(super) fn is_single_branch_fetch_spec(output: &str) -> bool {
 
 /// `git config --get init.defaultBranch` からデフォルトブランチ名を取得します。
 fn read_init_default_branch(working_dir: &Path) -> Option<String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["config", "--get", "init.defaultBranch"]);
     let out = cmd.output().ok()?;
     if !out.status.success() {
@@ -577,5 +577,5 @@ pub(super) fn format_git_failure_message(
     stderr: &[u8],
     exit_code: Option<i32>,
 ) -> String {
-    crate::git_runner::format_git_output_error(stderr, stdout, exit_code, cmd_str)
+    crate::git::output::format_git_output_error(stderr, stdout, exit_code, cmd_str)
 }

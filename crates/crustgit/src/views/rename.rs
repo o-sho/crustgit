@@ -13,7 +13,8 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Subscription, Task};
 
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
-use crate::git_runner::{new_git_command, strip_unc_prefix};
+use crate::git::command::strip_unc_prefix;
+use crate::git::repo::GitRepo;
 use crate::i18n::{tr, TextKey};
 use crate::views::badge_container;
 
@@ -162,12 +163,12 @@ impl RenameView {
 
         let is_tracked = is_path_tracked(&self.working_dir, &self.old_rel_path);
         let res = if is_tracked {
-            let mut cmd = new_git_command(&self.working_dir, false);
+            let mut cmd = GitRepo::new(&self.working_dir).command(false);
             cmd.args(["mv", "-f", "--", &self.old_rel_path, &target])
                 .stdin(Stdio::null());
             match cmd.output() {
                 Ok(out) if out.status.success() => Ok(()),
-                Ok(out) => Err(crate::git_runner::format_git_command_error(&out, "git mv")),
+                Ok(out) => Err(crate::git::output::format_git_command_error(&out, "git mv")),
                 Err(e) => Err(format!("Failed to run git mv: {e}")),
             }
         } else {
@@ -317,7 +318,7 @@ fn truncate_middle(s: &str, max_chars: usize) -> String {
 
 /// 指定パスが Git のインデックスで追跡されているかを `git ls-files --error-unmatch` で判定します。
 fn is_path_tracked(working_dir: &Path, rel_path: &str) -> bool {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["ls-files", "--error-unmatch", "--", rel_path])
         .stdin(Stdio::null())
         .stdout(Stdio::null())

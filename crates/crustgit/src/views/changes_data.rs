@@ -9,32 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use crate::encoding::detect_and_decode;
-use crate::git_runner::{new_git_command, resolve_git_dir};
-
-/// Git リポジトリの特殊状態（マージ中、チェリーピック中等）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpecialStatus {
-    /// マージ実行中（`MERGE_HEAD` 存在）。
-    Merging,
-    /// チェリーピック実行中（`CHERRY_PICK_HEAD` 存在）。
-    CherryPicking,
-    /// リバート実行中（`REVERT_HEAD` 存在）。
-    Reverting,
-    /// リベース実行中（`rebase-merge` / `rebase-apply` 存在）。
-    Rebasing,
-}
-
-impl SpecialStatus {
-    /// 特殊状態の中断（Abort）用 Git 引数を取得します。
-    pub fn abort_args(self) -> &'static [&'static str] {
-        match self {
-            SpecialStatus::Merging => &["merge", "--abort"],
-            SpecialStatus::CherryPicking => &["cherry-pick", "--abort"],
-            SpecialStatus::Reverting => &["revert", "--abort"],
-            SpecialStatus::Rebasing => &["rebase", "--abort"],
-        }
-    }
-}
+use crate::git::output::format_git_command_error;
+use crate::git::repo::GitRepo;
+use crate::git::status::{detect_special_status, index_lock_path_in_git_dir, SpecialStatus};
 
 /// Submodule（gitlink）の差分・状態サマリー。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,17 +105,15 @@ pub fn load_changes_snapshot(
     working_dir: &Path,
     show_ignored: bool,
 ) -> Result<ChangesSnapshot, String> {
-    let git_dir = resolve_git_dir(working_dir);
+    let repo = GitRepo::new(working_dir);
+    let git_dir = repo.git_dir();
     let special_status = git_dir.as_deref().and_then(detect_special_status);
-    let index_lock_path = git_dir.as_deref().and_then(|gd| {
-        let p = gd.join("index.lock");
-        if p.exists() { Some(p) } else { None }
-    });
+    let index_lock_path = git_dir.as_deref().and_then(index_lock_path_in_git_dir);
 
     let (stashes, status_out) = std::thread::scope(|s| {
         let h_stashes = s.spawn(|| load_stash_list(working_dir));
         let h_status = s.spawn(|| {
-            let mut cmd = new_git_command(working_dir, false);
+            let mut cmd = repo.command(false);
             cmd.args(["--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "-uall"]);
             if show_ignored {
                 cmd.arg("--ignored");
@@ -157,7 +132,7 @@ pub fn load_changes_snapshot(
 
     let out = status_out?;
     if !out.status.success() {
-        let stderr = crate::git_runner::format_git_command_error(&out, "git status");
+        let stderr = format_git_command_error(&out, "git status");
         if stderr.to_ascii_lowercase().contains("dubious ownership") {
             let lang = crate::settings::AppSettings::load().language;
             let hint = crate::i18n::tr_dubious_ownership_hint(
@@ -221,23 +196,6 @@ pub fn load_changes_snapshot(
     })
 }
 
-/// `.git` ディレクトリ内の状態ファイルから特殊状態（Merging / CherryPicking / Reverting / Rebasing）を検出します。
-fn detect_special_status(git_dir: &Path) -> Option<SpecialStatus> {
-    if git_dir.join("MERGE_HEAD").exists() {
-        return Some(SpecialStatus::Merging);
-    }
-    if git_dir.join("CHERRY_PICK_HEAD").exists() {
-        return Some(SpecialStatus::CherryPicking);
-    }
-    if git_dir.join("REVERT_HEAD").exists() {
-        return Some(SpecialStatus::Reverting);
-    }
-    if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
-        return Some(SpecialStatus::Rebasing);
-    }
-    None
-}
-
 /// 特殊状態中または `git merge --squash` 後の既定コミットメッセージ（`MERGE_MSG`, `rebase-merge/message`, `SQUASH_MSG` 等）から `#` コメント行を除去して読み込みます。
 fn read_special_commit_message(
     git_dir: &Path,
@@ -271,7 +229,7 @@ fn read_special_commit_message(
 /// `git config --path --get commit.template` からテンプレートファイルを取得して読み込みます。
 /// 相対パスの場合は `working_dir` 基準で解決し、未設定・存在しない・読み込み失敗時は `None` を返します。
 fn load_commit_template(working_dir: &Path) -> Option<String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["config", "--path", "--get", "commit.template"]);
     cmd.stdin(Stdio::null());
     let out = cmd.output().ok()?;
@@ -290,12 +248,12 @@ fn load_commit_template(working_dir: &Path) -> Option<String> {
     };
     fs::read_to_string(&resolved)
         .ok()
-        .map(|s| crate::git_runner::sanitize_display_text(&s))
+        .map(|s| crate::git::output::sanitize_display_text(&s))
 }
 
 /// `.git/MERGE_MSG` 等の内容を整形します（`into <current_branch>` 補完および `# Conflicts:` セクションの保持）。
 pub fn clean_merge_msg(content: &str, current_branch: Option<&str>) -> Option<String> {
-    let sanitized = crate::git_runner::sanitize_display_text(content);
+    let sanitized = crate::git::output::sanitize_display_text(content);
     let mut out_lines: Vec<String> = Vec::new();
     let mut in_conflicts = false;
 
@@ -341,7 +299,8 @@ pub fn clean_merge_msg(content: &str, current_branch: Option<&str>) -> Option<St
 
 /// Detached HEAD 時の表示ラベル（タグ完全一致、または短縮コミットハッシュ）を取得します。
 fn resolve_detached_label(working_dir: &Path) -> String {
-    let mut tag_cmd = new_git_command(working_dir, false);
+    let repo = GitRepo::new(working_dir);
+    let mut tag_cmd = repo.command(false);
     tag_cmd
         .args(["describe", "--tags", "--exact-match", "HEAD"])
         .stdin(Stdio::null());
@@ -353,7 +312,7 @@ fn resolve_detached_label(working_dir: &Path) -> String {
             }
         }
 
-    let mut hash_cmd = new_git_command(working_dir, false);
+    let mut hash_cmd = repo.command(false);
     hash_cmd
         .args(["rev-parse", "--short", "HEAD"])
         .stdin(Stdio::null());
@@ -365,7 +324,7 @@ fn resolve_detached_label(working_dir: &Path) -> String {
 
 /// `git stash list` を実行して `StashEntry` の一覧を取得します。
 fn load_stash_list(working_dir: &Path) -> Vec<StashEntry> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["stash", "list", "--format=%gd|%s"])
         .stdin(Stdio::null());
     let Ok(out) = cmd.output() else {
@@ -388,7 +347,7 @@ fn load_stash_list(working_dir: &Path) -> Vec<StashEntry> {
 
 /// 直前のコミットメッセージ（`git log -1 --pretty=%B`）を取得します。
 pub fn load_last_commit_message(working_dir: &Path) -> Option<String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["log", "-1", "--pretty=%B"]).stdin(Stdio::null());
     let out = cmd.output().ok()?;
     if !out.status.success() {
@@ -413,7 +372,8 @@ pub fn is_file_binary(path: &Path) -> bool {
 /// 指定リビジョン（例: `":0"`, `"HEAD"`）のファイルがバイナリかを判定します（先頭8KBチェック）。
 pub fn is_revision_binary(working_dir: &Path, rev: &str, rel_path: &str) -> bool {
     let spec = format!("{rev}:{rel_path}");
-    let Ok(out) = new_git_command(working_dir, false)
+    let Ok(out) = GitRepo::new(working_dir)
+        .command(false)
         .args(["cat-file", "-p", "--", &spec])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -644,6 +604,7 @@ pub fn parse_porcelain_v2_z(
 }
 
 /// `git status --porcelain -z` のヌル終端バイナリ出力をパースし、(unmerged, staged, unstaged, ignored) に分類します。
+#[cfg(test)]
 pub fn parse_porcelain_z(
     raw: &[u8],
 ) -> (
@@ -677,7 +638,7 @@ pub fn parse_porcelain_z(
         };
 
         let code = format!("{x}{y}");
-        let is_conflicted = matches!(code.as_str(), "UU" | "AA" | "DD" | "AU" | "UA" | "DU" | "UD");
+        let is_conflicted = crate::git::status::is_conflicted_porcelain_code(&code);
         if is_conflicted {
             unmerged.push(FileChange {
                 status_code: code,
@@ -812,7 +773,7 @@ fn enrich_submodule_info(
 
 /// `git ls-files -s -z` からモード `160000` のパスとコミットハッシュを収集します。
 fn collect_gitlinks_from_index(working_dir: &Path) -> std::collections::HashMap<String, String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["ls-files", "-s", "-z"]).stdin(Stdio::null());
     let Ok(out) = cmd.output() else {
         return std::collections::HashMap::new();
@@ -825,7 +786,7 @@ fn collect_gitlinks_from_index(working_dir: &Path) -> std::collections::HashMap<
 
 /// `git ls-tree -r -z HEAD` からモード `160000` のパスとコミットハッシュを収集します。
 fn collect_gitlinks_from_head(working_dir: &Path) -> std::collections::HashMap<String, String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["ls-tree", "-r", "-z", "HEAD"])
         .stdin(Stdio::null());
     let Ok(out) = cmd.output() else {
@@ -867,8 +828,9 @@ fn read_submodule_worktree_state(submod_dir: &Path) -> (Option<String>, bool, bo
         return (None, false, false);
     }
 
+    let submod_repo = GitRepo::new(submod_dir);
     let new_commit = {
-        let mut cmd = new_git_command(submod_dir, false);
+        let mut cmd = submod_repo.command(false);
         cmd.args(["rev-parse", "HEAD"]).stdin(Stdio::null());
         cmd.output().ok().and_then(|o| {
             if o.status.success() {
@@ -881,7 +843,7 @@ fn read_submodule_worktree_state(submod_dir: &Path) -> (Option<String>, bool, bo
     };
 
     let (mut has_modified, mut has_untracked) = (false, false);
-    let mut cmd = new_git_command(submod_dir, false);
+    let mut cmd = submod_repo.command(false);
     cmd.args(["--no-optional-locks", "status", "--porcelain"]).stdin(Stdio::null());
     if let Ok(out) = cmd.output()
         && out.status.success() {

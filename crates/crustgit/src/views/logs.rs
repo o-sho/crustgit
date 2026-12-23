@@ -1810,7 +1810,7 @@ impl LogsViewApp {
                         .map(|f| f.path.clone())
                         .collect();
                     if !paths.is_empty() {
-                        let initial_dir = crate::git_runner::strip_unc_prefix(&self.working_dir);
+                        let initial_dir = crate::git::command::strip_unc_prefix(&self.working_dir);
                         let title = tr(self.lang, TextKey::ExportSelectFolderTitle).to_string();
                         let full_hash = newest.full_hash.clone();
                         return Task::perform(
@@ -1930,7 +1930,7 @@ impl LogsViewApp {
                     let full_hash = newest.full_hash.clone();
                     return Task::perform(
                         async move {
-                            crate::git_runner::launch_git_gui_blame(&wd, &rel_path, Some(&full_hash))
+                            crate::git::repo::GitRepo::new(&wd).launch_blame(&rel_path, Some(&full_hash))
                         },
                         Message::BlameFinished,
                     );
@@ -2710,7 +2710,7 @@ impl LogsViewApp {
             } else {
                 format!("{}\n\n{}", c.subject, c.body.trim_end())
             };
-            let full_msg = crate::git_runner::sanitize_display_text(&full_msg_raw);
+            let full_msg = crate::git::output::sanitize_display_text(&full_msg_raw);
             col = col.push(text(full_msg).size(13));
 
             if c.is_merge() && !self.merged_sub_commits.is_empty() {
@@ -3562,7 +3562,7 @@ fn resolve_log_diff_revisions(
                 .parents
                 .first()
                 .cloned()
-                .unwrap_or_else(|| crate::views::EMPTY_TREE_HASH.to_string()),
+                .unwrap_or_else(|| crate::git::constants::EMPTY_TREE_HASH.to_string()),
             oldest
                 .parents
                 .first()
@@ -3720,7 +3720,7 @@ fn to_windows_fs_path(path: &std::path::Path) -> PathBuf {
     } else {
         path.to_path_buf()
     };
-    let clean = crate::git_runner::strip_unc_prefix(&abs);
+    let clean = crate::git::command::strip_unc_prefix(&abs);
     PathBuf::from(format_windows_long_path_str(&clean.to_string_lossy()))
 }
 
@@ -3798,7 +3798,7 @@ fn export_commit_files_sync(
         }
     };
 
-    let clean_dest_dir = crate::git_runner::strip_unc_prefix(dest_dir);
+    let clean_dest_dir = crate::git::command::strip_unc_prefix(dest_dir);
 
     for rel in paths {
         let target_path = match resolve_export_target_path(&clean_dest_dir, rel) {
@@ -3833,7 +3833,8 @@ fn export_commit_files_sync(
             let _ = &mut seen_paths_ci;
         }
 
-        let out = match crate::git_runner::new_git_command(working_dir, false)
+        let out = match crate::git::repo::GitRepo::new(working_dir)
+            .command(false)
             .args(["show", &format!("{full_hash}:{rel}")])
             .output()
         {
@@ -3845,7 +3846,7 @@ fn export_commit_files_sync(
         };
 
         if !out.status.success() {
-            let err = crate::git_runner::format_git_command_error(&out, "git show");
+            let err = crate::git::output::format_git_command_error(&out, "git show");
             record_error(rel, err);
             continue;
         }
@@ -3887,7 +3888,7 @@ fn export_commit_files_sync(
 fn open_in_explorer(path: &std::path::Path, select_file: bool) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
-        let clean = crate::git_runner::strip_unc_prefix(path);
+        let clean = crate::git::command::strip_unc_prefix(path);
         let normalized = clean.to_string_lossy().replace('/', "\\");
         let mut cmd = std::process::Command::new("explorer.exe");
         if select_file {
@@ -4242,7 +4243,8 @@ mod tests {
         std::fs::create_dir_all(repo_dir.join("sub/dir")).unwrap();
 
         let run_git = |args: &[&str]| -> String {
-            let out = crate::git_runner::new_git_command(&repo_dir, false)
+            let out = crate::git::repo::GitRepo::new(&repo_dir)
+                .command(false)
                 .args(args)
                 .output()
                 .unwrap();
@@ -4360,7 +4362,7 @@ mod tests {
         let root = make_test_commit("1111111aaaaaaaa", vec![]);
         for include_parent in [false, true] {
             let res = resolve_log_diff_revisions(&[&root], false, include_parent).unwrap();
-            assert_eq!(res.left_rev, crate::views::EMPTY_TREE_HASH);
+            assert_eq!(res.left_rev, crate::git::constants::EMPTY_TREE_HASH);
             assert_eq!(res.right_rev, "1111111aaaaaaaa");
             assert_eq!(res.left_label, "(Empty)");
             assert_eq!(res.right_label, "1111111");
@@ -4412,7 +4414,7 @@ mod tests {
         assert!(!res.remerge_diff);
 
         let res = resolve_log_diff_revisions(&[&root, &c2], false, true).unwrap();
-        assert_eq!(res.left_rev, crate::views::EMPTY_TREE_HASH);
+        assert_eq!(res.left_rev, crate::git::constants::EMPTY_TREE_HASH);
         assert_eq!(res.right_rev, "2222222bbbbbbbb");
         assert_eq!(res.left_label, "(Empty)");
         assert_eq!(res.right_label, "2222222");

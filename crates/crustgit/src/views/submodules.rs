@@ -15,7 +15,7 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Size, Subscription, Task};
 
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
-use crate::git_runner::new_git_command;
+use crate::git::repo::GitRepo;
 use crate::i18n::{tr, tr_selected_count, Lang, TextKey};
 use crate::logger;
 use crate::selection::SelectionState;
@@ -767,7 +767,7 @@ impl SubmodulesView {
             layers.push(crate::views::message_modal(
                 crate::views::ModalSeverity::Error,
                 "Operation Failed",
-                scrollable(text(crate::git_runner::sanitize_display_text(err_msg)).size(13))
+                scrollable(text(crate::git::output::sanitize_display_text(err_msg)).size(13))
                     .height(Length::Fixed(120.0)),
                 460.0,
                 Some(crate::views::ModalCopy {
@@ -841,14 +841,14 @@ fn menu_item<'a>(
 /// `git submodule status` および `.gitmodules` からサブモジュール一覧を取得します。
 pub fn load_submodules(working_dir: &Path) -> Result<Vec<SubmoduleEntry>, String> {
     // `git submodule status` を実行して全サブモジュールの状態・ハッシュ・パスを取得
-    let out = new_git_command(working_dir, false)
+    let out = GitRepo::new(working_dir).command(false)
         .args(["submodule", "status"])
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("Failed to run git submodule status: {e}"))?;
 
     if !out.status.success() {
-        return Err(crate::git_runner::format_git_command_error(
+        return Err(crate::git::output::format_git_command_error(
             &out,
             "git submodule status",
         ));
@@ -918,7 +918,7 @@ fn load_gitmodules_branches(working_dir: &Path) -> HashMap<String, String> {
         return HashMap::new();
     }
     // `git config --file .gitmodules --get-regexp` で path と branch を一括取得
-    let Ok(out) = new_git_command(working_dir, false)
+    let Ok(out) = GitRepo::new(working_dir).command(false)
         .args([
             "config",
             "--file",
@@ -969,7 +969,7 @@ fn load_gitmodules_branches(working_dir: &Path) -> HashMap<String, String> {
 /// 初期化済みサブモジュールの指定コミットからホバー用ツールチップ文字列を生成します。
 fn load_submodule_commit_tooltip(sub_dir: &Path, hash: &str) -> Option<String> {
     // ユニットセパレータ（`\x1f`）区切りで Author / Full Hash / Date / Subject を取得
-    let out = new_git_command(sub_dir, false)
+    let out = GitRepo::new(sub_dir).command(false)
         .args([
             "log",
             "-1",
@@ -985,11 +985,11 @@ fn load_submodule_commit_tooltip(sub_dir: &Path, hash: &str) -> Option<String> {
     }
     let line = String::from_utf8_lossy(&out.stdout);
     let mut parts = line.trim_end().split('\x1f');
-    let author = crate::git_runner::sanitize_display_text(parts.next()?).replace('\n', " ");
+    let author = crate::git::output::sanitize_display_text(parts.next()?).replace('\n', " ");
     let full_hash = parts.next()?;
     let date = parts.next()?;
     let subject =
-        crate::git_runner::sanitize_display_text(parts.next().unwrap_or("")).replace('\n', " ");
+        crate::git::output::sanitize_display_text(parts.next().unwrap_or("")).replace('\n', " ");
     // コミットメッセージが長すぎる場合は最大文字数で切り詰める
     let truncated_subject: String = if subject.chars().count() > TOOLTIP_MSG_MAX_CHARS {
         let s: String = subject.chars().take(TOOLTIP_MSG_MAX_CHARS).collect();

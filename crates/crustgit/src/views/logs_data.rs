@@ -7,12 +7,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Stdio;
 
-use crate::git_runner::{
-    decode_git_output, format_git_command_error, new_git_command, resolve_git_dir,
-    sanitize_display_text,
-};
-use crate::views::changes_data::SpecialStatus;
-use crate::views::diff_view::EMPTY_TREE_HASH;
+use crate::git::constants::EMPTY_TREE_HASH;
+use crate::git::output::{decode_git_output, format_git_command_error, sanitize_display_text};
+use crate::git::repo::GitRepo;
+use crate::git::status::SpecialStatus;
 
 /// コミット検索の種別。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,23 +215,14 @@ pub fn parse_commit_log_output(raw: &[u8]) -> Vec<CommitEntry> {
 
 /// Logs 画面ヘッダー用のリポジトリ状態スナップショットを取得します。
 pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
-    let mut snap = LogsHeaderSnapshot::default();
-
-    // 特殊状態の検知（MERGE_HEAD 等）
-    if let Some(git_dir) = resolve_git_dir(working_dir) {
-        if git_dir.join("MERGE_HEAD").exists() {
-            snap.special_status = Some(SpecialStatus::Merging);
-        } else if git_dir.join("CHERRY_PICK_HEAD").exists() {
-            snap.special_status = Some(SpecialStatus::CherryPicking);
-        } else if git_dir.join("REVERT_HEAD").exists() {
-            snap.special_status = Some(SpecialStatus::Reverting);
-        } else if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
-            snap.special_status = Some(SpecialStatus::Rebasing);
-        }
-    }
+    let repo = GitRepo::new(working_dir);
+    let mut snap = LogsHeaderSnapshot {
+        special_status: repo.special_status(),
+        ..Default::default()
+    };
 
     // 現在のブランチ名 / Detached HEAD 状態
-    let branch_out = new_git_command(working_dir, false)
+    let branch_out = repo.command(false)
         .args(["symbolic-ref", "--short", "HEAD"])
         .output();
     if let Ok(out) = branch_out {
@@ -242,7 +231,7 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
             snap.is_detached = false;
         } else {
             snap.is_detached = true;
-            if let Ok(rev_out) = new_git_command(working_dir, false)
+            if let Ok(rev_out) = repo.command(false)
                 .args(["rev-parse", "--short", "HEAD"])
                 .output()
             {
@@ -261,7 +250,7 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
 
     // 上流追跡ブランチ名と Ahead / Behind 数（上流ブランチが存在する場合）
     if !snap.is_detached {
-        if let Ok(up_out) = new_git_command(working_dir, false)
+        if let Ok(up_out) = repo.command(false)
             .args(["rev-parse", "--symbolic-full-name", "@{upstream}"])
             .output()
             && up_out.status.success() {
@@ -275,7 +264,7 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
                     snap.upstream_branch = Some(up.to_string());
                 }
             }
-        if let Ok(ab_out) = new_git_command(working_dir, false)
+        if let Ok(ab_out) = repo.command(false)
             .args(["rev-list", "--left-right", "--count", "@{upstream}...HEAD"])
             .output()
             && ab_out.status.success() {
@@ -289,7 +278,7 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
     }
 
     // 選択可能なブランチ一覧（ローカル + リモート、シンボリックRef除外）
-    if let Ok(refs_out) = new_git_command(working_dir, false)
+    if let Ok(refs_out) = repo.command(false)
         .args([
             "for-each-ref",
             "--format=%(refname)%09%(symref)",
@@ -338,7 +327,7 @@ pub(crate) fn resolve_branch_full_ref(working_dir: &Path, target_ref: &str) -> S
         return target.to_string();
     }
     let head_ref = format!("refs/heads/{target}");
-    if new_git_command(working_dir, false)
+    if GitRepo::new(working_dir).command(false)
         .args(["rev-parse", "--verify", "--quiet", &head_ref])
         .output()
         .is_ok_and(|o| o.status.success())
@@ -346,7 +335,7 @@ pub(crate) fn resolve_branch_full_ref(working_dir: &Path, target_ref: &str) -> S
         return head_ref;
     }
     let remote_ref = format!("refs/remotes/{target}");
-    if new_git_command(working_dir, false)
+    if GitRepo::new(working_dir).command(false)
         .args(["rev-parse", "--verify", "--quiet", &remote_ref])
         .output()
         .is_ok_and(|o| o.status.success())
@@ -359,10 +348,10 @@ pub(crate) fn resolve_branch_full_ref(working_dir: &Path, target_ref: &str) -> S
 /// 指定された `target_ref` のフルハッシュを解決します。
 pub fn resolve_ref_full_hash(working_dir: &Path, target_ref: &str) -> Option<String> {
     let r = resolve_branch_full_ref(working_dir, target_ref);
-    if crate::git_runner::validate_revision_arg(&r).is_err() {
+    if crate::git::validate::validate_revision_arg(&r).is_err() {
         return None;
     }
-    new_git_command(working_dir, false)
+    GitRepo::new(working_dir).command(false)
         .args(["rev-parse", "--verify", &r])
         .output()
         .ok()
@@ -386,7 +375,7 @@ pub fn is_remote_ref(working_dir: &Path, target_ref: &str) -> bool {
     } else {
         format!("refs/remotes/{target}")
     };
-    new_git_command(working_dir, false)
+    GitRepo::new(working_dir).command(false)
         .args(["rev-parse", "--verify", "--quiet", &ref_path])
         .output()
         .map(|o| o.status.success())
@@ -421,7 +410,7 @@ pub fn resolve_upstream_branch(working_dir: &Path, target_ref: &str) -> Option<S
     } else {
         format!("{resolved}@{{upstream}}")
     };
-    new_git_command(working_dir, false)
+    GitRepo::new(working_dir).command(false)
         .args(["rev-parse", "--symbolic-full-name", &query])
         .output()
         .ok()
@@ -456,7 +445,7 @@ pub fn fetch_branch_divergence_sets(
     let up_ref = resolve_branch_full_ref(working_dir, up);
 
     let collect_rev_list = |range: &str| -> HashSet<String> {
-        new_git_command(working_dir, false)
+        GitRepo::new(working_dir).command(false)
             .args(["rev-list", range])
             .output()
             .ok()
@@ -483,10 +472,10 @@ pub fn fetch_first_parent_hashes(
     limit: Option<usize>,
 ) -> HashSet<String> {
     let target = resolve_branch_full_ref(working_dir, target_ref);
-    if crate::git_runner::validate_revision_arg(&target).is_err() {
+    if crate::git::validate::validate_revision_arg(&target).is_err() {
         return HashSet::new();
     }
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["rev-list", "--first-parent"]);
     if let Some(n) = limit {
         cmd.args(["-n", &n.to_string()]);
@@ -514,7 +503,7 @@ fn resolve_commit_hash_prefix(working_dir: &Path, needle_lower: &str) -> Option<
         return None;
     }
     let spec = format!("{needle_lower}^{{commit}}");
-    new_git_command(working_dir, false)
+    GitRepo::new(working_dir).command(false)
         .args(["rev-parse", "--verify", "--quiet", &spec])
         .output()
         .ok()
@@ -525,7 +514,7 @@ fn resolve_commit_hash_prefix(working_dir: &Path, needle_lower: &str) -> Option<
 
 /// `commit_hash` が `branch_ref` の履歴（祖先）に含まれているかを判定します。
 fn is_commit_ancestor_of(working_dir: &Path, commit_hash: &str, branch_ref: &str) -> bool {
-    new_git_command(working_dir, false)
+    GitRepo::new(working_dir).command(false)
         .args(["merge-base", "--is-ancestor", commit_hash, branch_ref])
         .output()
         .map(|o| o.status.success())
@@ -541,7 +530,7 @@ fn fetch_single_commit_log_with_filters(
     show_out_of_scope: bool,
     rel_anchor_path: Option<&str>,
 ) -> Result<Vec<CommitEntry>, String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args([
         "log",
         "-z",
@@ -596,7 +585,7 @@ pub fn fetch_commit_logs(
     } else {
         target_ref.trim()
     };
-    if let Err(e) = crate::git_runner::validate_revision_arg(raw_target) {
+    if let Err(e) = crate::git::validate::validate_revision_arg(raw_target) {
         return Err(e.to_string());
     }
     let target = resolve_branch_full_ref(working_dir, raw_target);
@@ -633,7 +622,7 @@ pub fn fetch_commit_logs(
         }
     }
 
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args([
         "log",
         "-z",
@@ -707,17 +696,17 @@ pub fn fetch_surrounding_commits(
     center_full_hash: &str,
 ) -> Result<(Vec<CommitEntry>, Option<usize>), String> {
     let target = resolve_branch_full_ref(working_dir, target_ref);
-    if let Err(e) = crate::git_runner::validate_revision_arg(&target) {
+    if let Err(e) = crate::git::validate::validate_revision_arg(&target) {
         return Err(e.to_string());
     }
-    if let Err(e) = crate::git_runner::validate_revision_arg(center_full_hash) {
+    if let Err(e) = crate::git::validate::validate_revision_arg(center_full_hash) {
         return Err(e.to_string());
     }
 
     // 新しい側（最大 50 件）。center_full_hash が target_ref の祖先にない等で失敗した場合は空として扱う。
     let range = format!("{center_full_hash}..{target}");
     let mut newer_entries = Vec::new();
-    if let Ok(out) = new_git_command(working_dir, false)
+    if let Ok(out) = GitRepo::new(working_dir).command(false)
         .args([
             "log",
             "-z",
@@ -737,7 +726,7 @@ pub fn fetch_surrounding_commits(
         }
 
     // 該当コミット＋古い側（最大 51 件）
-    let older_out = new_git_command(working_dir, false)
+    let older_out = GitRepo::new(working_dir).command(false)
         .args([
             "log",
             "-z",
@@ -784,7 +773,7 @@ pub fn fetch_merged_subcommits(
 ) -> Result<Vec<MergedSubCommit>, String> {
     // <hash>^1..<hash> により、第1親側になく第2親以降で取り込まれたコミットのみを抽出する
     let range = format!("{merge_full_hash}^1..{merge_full_hash}");
-    let out = new_git_command(working_dir, false)
+    let out = GitRepo::new(working_dir).command(false)
         .args([
             "log",
             "-z",
@@ -835,7 +824,7 @@ pub fn fetch_merged_commit_entries(
 ) -> Result<Vec<CommitEntry>, String> {
     // <hash>^1..<hash> により、マージで取り込まれたコミット群のみを抽出する
     let range = format!("{merge_full_hash}^1..{merge_full_hash}");
-    let out = new_git_command(working_dir, false)
+    let out = GitRepo::new(working_dir).command(false)
         .args([
             "log",
             "-z",
@@ -869,16 +858,16 @@ pub fn fetch_commit_file_changes(
         return Ok(Vec::new());
     }
 
-    let mut name_status_cmd = new_git_command(working_dir, false);
-    let mut numstat_cmd = new_git_command(working_dir, false);
-    let mut raw_cmd = new_git_command(working_dir, false);
+    let mut name_status_cmd = GitRepo::new(working_dir).command(false);
+    let mut numstat_cmd = GitRepo::new(working_dir).command(false);
+    let mut raw_cmd = GitRepo::new(working_dir).command(false);
 
     let oldest = &selected_oldest_to_newest[0];
     let newest = &selected_oldest_to_newest[selected_oldest_to_newest.len() - 1];
 
     let base = if selected_oldest_to_newest.len() == 1 || include_oldest_parent {
         // oldest に第1親があるか確認し、初回コミット（親なし）の場合は EMPTY_TREE_HASH へフォールバックする
-        let has_parent = new_git_command(working_dir, false)
+        let has_parent = GitRepo::new(working_dir).command(false)
             .args(["rev-parse", "--verify", &format!("{oldest}^1")])
             .output()
             .map(|o| o.status.success())
@@ -964,7 +953,7 @@ pub fn fetch_merge_resolution_file_changes(
 ) -> Result<Vec<LogFileChange>, String> {
     let (ns_res, num_res, raw_res) = std::thread::scope(|s| {
         let h_ns = s.spawn(|| {
-            new_git_command(working_dir, false)
+            GitRepo::new(working_dir).command(false)
                 .args([
                     "show",
                     "--remerge-diff",
@@ -977,7 +966,7 @@ pub fn fetch_merge_resolution_file_changes(
                 .output()
         });
         let h_num = s.spawn(|| {
-            new_git_command(working_dir, false)
+            GitRepo::new(working_dir).command(false)
                 .args([
                     "show",
                     "--remerge-diff",
@@ -990,7 +979,7 @@ pub fn fetch_merge_resolution_file_changes(
                 .output()
         });
         let h_raw = s.spawn(|| {
-            new_git_command(working_dir, false)
+            GitRepo::new(working_dir).command(false)
                 .args([
                     "show",
                     "--remerge-diff",
@@ -1395,7 +1384,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
 
         let git = |args: &[&str]| {
-            let out = new_git_command(&base, false)
+            let out = GitRepo::new(&base).command(false)
                 .args(args)
                 .stdin(Stdio::null())
                 .output()
@@ -1427,7 +1416,7 @@ mod tests {
         std::fs::write(base.join("conflict.txt"), "a\nb-main\nc\n").unwrap();
         git(&["commit", "-am", "main"]);
 
-        let _ = new_git_command(&base, false)
+        let _ = GitRepo::new(&base).command(false)
             .args(["merge", "side"])
             .stdin(Stdio::null())
             .output()
@@ -1637,7 +1626,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let run_git = |args: &[&str]| {
-            let out = crate::git_runner::new_bare_git_command()
+            let out = crate::git::command::new_bare_git_command()
                 .current_dir(&repo_dir)
                 .args(args)
                 .output()
@@ -1693,7 +1682,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let run_git = |args: &[&str]| {
-            let out = crate::git_runner::new_bare_git_command()
+            let out = crate::git::command::new_bare_git_command()
                 .current_dir(&repo_dir)
                 .args(args)
                 .output()
@@ -1726,7 +1715,7 @@ mod tests {
         run_git(&["commit", "-m", "main edit"]);
 
         // コンフリクトを発生させて手動解消してコミットする
-        let merge_out = crate::git_runner::new_bare_git_command()
+        let merge_out = crate::git::command::new_bare_git_command()
             .current_dir(&repo_dir)
             .args(["merge", "--no-ff", "feat"])
             .output()
@@ -1760,7 +1749,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let run_git = |args: &[&str]| {
-            let out = crate::git_runner::new_bare_git_command()
+            let out = crate::git::command::new_bare_git_command()
                 .current_dir(&repo_dir)
                 .args(args)
                 .output()
@@ -1820,7 +1809,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let run_git = |args: &[&str]| {
-            let out = crate::git_runner::new_bare_git_command()
+            let out = crate::git::command::new_bare_git_command()
                 .current_dir(&repo_dir)
                 .args(args)
                 .output()
@@ -1880,7 +1869,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let run_git = |args: &[&str]| {
-            let out = crate::git_runner::new_bare_git_command()
+            let out = crate::git::command::new_bare_git_command()
                 .current_dir(&repo_dir)
                 .args(args)
                 .output()
@@ -2015,7 +2004,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let run_git = |args: &[&str]| {
-            let out = crate::git_runner::new_bare_git_command()
+            let out = crate::git::command::new_bare_git_command()
                 .current_dir(&repo_dir)
                 .args(args)
                 .output()
@@ -2097,7 +2086,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let run_git = |args: &[&str]| {
-            let out = crate::git_runner::new_bare_git_command()
+            let out = crate::git::command::new_bare_git_command()
                 .current_dir(&repo_dir)
                 .args(args)
                 .output()
@@ -2147,7 +2136,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let run_git = |cwd: &Path, args: &[&str]| {
-            let out = crate::git_runner::new_bare_git_command()
+            let out = crate::git::command::new_bare_git_command()
                 .current_dir(cwd)
                 .args(args)
                 .output()
@@ -2211,7 +2200,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let run_git = |args: &[&str]| {
-            let out = crate::git_runner::new_bare_git_command()
+            let out = crate::git::command::new_bare_git_command()
                 .current_dir(&repo_dir)
                 .args(args)
                 .output()

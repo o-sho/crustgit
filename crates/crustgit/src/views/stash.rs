@@ -15,18 +15,15 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Element, Length, Point, Size, Task};
 
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
-use crate::git_runner::{
-    check_ref_name_conflict, decode_git_output, format_git_command_error, new_git_command,
-    strip_unc_prefix, RefTargetKind,
-};
+use crate::git::command::strip_unc_prefix;
+use crate::git::constants::EMPTY_TREE_HASH;
+use crate::git::output::{decode_git_output, format_git_command_error};
+use crate::git::refs::RefTargetKind;
+use crate::git::repo::GitRepo;
 use crate::i18n::{tr, tr_ref_conflict, Lang, TextKey};
 use crate::logger;
 use crate::settings::{detect_external_tools, AppSettings, DetectedTools, DiffMergeToolKind};
-use crate::views::changes_data::parse_porcelain_z;
 use crate::views::{badge_container, icon_menu_button};
-
-/// Git の空ツリーオブジェクトハッシュ（`-u` 未追跡ファイルの Diff 比較元として使用）。
-const EMPTY_TREE_HASH: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// Stash Manager 画面のデフォルトウィンドウ幅。
 const DEFAULT_WINDOW_WIDTH: f32 = 780.0;
@@ -806,7 +803,7 @@ impl StashManagerState {
                 if let Some(dlg) = &self.create_branch_dialog {
                     let branch = dlg.branch_name.trim().to_string();
                     if !branch.is_empty() {
-                        if crate::git_runner::validate_git_ref_name(&branch).is_err() {
+                        if crate::git::validate::validate_git_ref_name(&branch).is_err() {
                             return (
                                 Task::none(),
                                 StashManagerOutcome::ShowError(
@@ -814,9 +811,7 @@ impl StashManagerState {
                                 ),
                             );
                         }
-                        if let Err(conflict) = check_ref_name_conflict(
-                            &self.working_dir,
-                            &branch,
+                        if let Err(conflict) = GitRepo::new(&self.working_dir).check_ref_name_conflict(&branch,
                             RefTargetKind::Branch,
                             None,
                         ) {
@@ -1688,7 +1683,7 @@ fn list_row_container_style(
 fn run_git_stash_push(working_dir: &Path, args: &[String]) -> Result<bool, String> {
     let cmd_str = format!("git {}", args.join(" "));
     logger::log_line("STASH_ACT", &format!("cwd={:?} cmd={cmd_str}", working_dir));
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(args).stdin(Stdio::null());
     let out = cmd
         .output()
@@ -1716,7 +1711,7 @@ pub fn is_no_local_changes_output(stdout: &[u8], stderr: &[u8]) -> bool {
 fn run_git_simple(working_dir: &Path, args: &[String]) -> Result<(), String> {
     let cmd_str = format!("git {}", args.join(" "));
     logger::log_line("STASH_ACT", &format!("cwd={:?} cmd={cmd_str}", working_dir));
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(args).stdin(Stdio::null());
     let out = cmd
         .output()
@@ -1738,7 +1733,7 @@ fn run_stash_apply_or_pop(
     let args = ["stash", subcmd, "--", selector];
     let cmd_str = format!("git {}", args.join(" "));
     logger::log_line("STASH_ACT", &format!("cwd={:?} cmd={cmd_str}", working_dir));
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(args).stdin(Stdio::null());
     let out = cmd
         .output()
@@ -1747,7 +1742,7 @@ fn run_stash_apply_or_pop(
         return Ok(ApplyOutcome::Success);
     }
 
-    if has_unmerged_files(working_dir) {
+    if GitRepo::new(working_dir).has_unmerged_files() {
         logger::log_line(
             "STASH_CONFLICT",
             &format!("`{cmd_str}` produced unmerged files"),
@@ -1760,25 +1755,9 @@ fn run_stash_apply_or_pop(
     Err(msg)
 }
 
-/// 作業ツリーに未マージ（コンフリクト）ファイルが存在するかを確認します。
-fn has_unmerged_files(working_dir: &Path) -> bool {
-    let mut cmd = new_git_command(working_dir, false);
-    cmd.args(["--no-optional-locks", "status", "--porcelain", "-z"])
-        .stdin(Stdio::null());
-    let Ok(out) = cmd.output() else {
-        return false;
-    };
-    if !out.status.success() {
-        return false;
-    }
-    let (unmerged, _, _, _) = parse_porcelain_z(&out.stdout);
-    !unmerged.is_empty()
-}
-
-
 /// `git stash list -z` を実行して詳細 Stash 一覧を取得します。
 pub fn load_stash_detail_list(working_dir: &Path) -> Result<Vec<StashDetailEntry>, String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["stash", "list", "-z", "--format=%gd%x1f%H%x1f%gs%x1f%ci"])
         .stdin(Stdio::null());
     let out = cmd
@@ -1795,7 +1774,7 @@ pub fn load_stash_files(
     working_dir: &Path,
     selector: &str,
 ) -> Result<Vec<StashChangedFile>, String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["stash", "show", "-u", "--name-status", "-z", "--", selector])
         .stdin(Stdio::null());
     let out = cmd
@@ -1811,7 +1790,7 @@ pub fn load_stash_files(
     // `^3` ツリーが存在する場合のみ未追跡ファイル一覧を取得する
     let mut untracked_set = HashSet::new();
     let third_parent = format!("{selector}^3");
-    let mut verify_cmd = new_git_command(working_dir, false);
+    let mut verify_cmd = GitRepo::new(working_dir).command(false);
     verify_cmd
         .args(["rev-parse", "--verify", "-q", &third_parent])
         .stdin(Stdio::null());
@@ -1819,7 +1798,7 @@ pub fn load_stash_files(
         .output()
         .is_ok_and(|v| v.status.success())
     {
-        let mut ls_cmd = new_git_command(working_dir, false);
+        let mut ls_cmd = GitRepo::new(working_dir).command(false);
         ls_cmd
             .args(["ls-tree", "-r", "--name-only", "-z", &third_parent])
             .stdin(Stdio::null());
@@ -1848,7 +1827,7 @@ fn collect_gitlink_paths_from_diff_tree(
     left_rev: &str,
     right_rev: &str,
 ) -> HashSet<String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args([
         "diff-tree",
         "--no-commit-id",

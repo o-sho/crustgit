@@ -13,10 +13,9 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Task};
 
 use crate::fonts::ICON_FONT;
-use crate::git_runner::{
-    check_ref_name_conflict, format_git_command_error, new_git_command,
-    new_git_command_with_askpass, resolve_default_remote, resolve_git_dir, RefTargetKind,
-};
+use crate::git::output::format_git_command_error;
+use crate::git::refs::RefTargetKind;
+use crate::git::repo::GitRepo;
 use crate::i18n::{
     tr, tr_cherry_pick_desc, tr_delete_local_tag_confirm, tr_ref_conflict, tr_reset_branch_title,
     tr_restore_files_desc, tr_restore_more_files, tr_revert_commits_desc, Lang, TextKey,
@@ -282,10 +281,10 @@ pub fn normalize_exe_for_git_sh(exe: &Path) -> String {
 
 /// 指定コミットがリモート追跡ブランチへ Push 済みかを判定します。
 fn is_pushed_to_remote(working_dir: &Path, full_hash: &str) -> bool {
-    if crate::git_runner::validate_revision_arg(full_hash).is_err() {
+    if crate::git::validate::validate_revision_arg(full_hash).is_err() {
         return false;
     }
-    new_git_command(working_dir, false)
+    GitRepo::new(working_dir).command(false)
         .args(["branch", "-r", &format!("--contains={full_hash}")])
         .output()
         .map(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty())
@@ -294,7 +293,7 @@ fn is_pushed_to_remote(working_dir: &Path, full_hash: &str) -> bool {
 
 /// 指定コミットが `descendant` の祖先かどうかを判定します。
 fn is_ancestor_of(working_dir: &Path, ancestor: &str, descendant: &str) -> bool {
-    new_git_command(working_dir, false)
+    GitRepo::new(working_dir).command(false)
         .args(["merge-base", "--is-ancestor", "--", ancestor, descendant])
         .output()
         .map(|o| o.status.success())
@@ -312,7 +311,7 @@ pub fn is_ancestor_of_head(working_dir: &Path, full_hash: &str) -> bool {
 /// 確認した上で呼び出してください。
 fn is_first_parent_ancestor(working_dir: &Path, ancestor: &str, descendant: &str) -> bool {
     let range = format!("{ancestor}..{descendant}");
-    let rev_list_out = match new_git_command(working_dir, false)
+    let rev_list_out = match GitRepo::new(working_dir).command(false)
         .args(["rev-list", "--first-parent", "--format=%P", &range])
         .output()
     {
@@ -329,7 +328,7 @@ fn is_first_parent_ancestor(working_dir: &Path, ancestor: &str, descendant: &str
 
 /// 現在の `HEAD` のフルハッシュを取得します。
 fn resolve_head_hash(working_dir: &Path) -> Option<String> {
-    let head_out = new_git_command(working_dir, false)
+    let head_out = GitRepo::new(working_dir).command(false)
         .args(["rev-parse", "--verify", "HEAD"])
         .output()
         .ok()?;
@@ -607,7 +606,7 @@ impl LogsActionController {
 
     /// タグ作成モーダルを開きます。
     pub fn open_create_tag(&mut self, working_dir: &Path, entry: &CommitEntry, lang: Lang) {
-        let remote_name = resolve_default_remote(working_dir);
+        let remote_name = GitRepo::new(working_dir).default_remote();
         let push_label = match &remote_name {
             Some(remote) => crate::i18n::tr_push_tag_to_remote(lang, remote),
             None => tr(lang, TextKey::CreateTagPushNoRemote).to_string(),
@@ -879,7 +878,7 @@ impl LogsActionController {
         Task::perform(
             async move {
                 for hash in &commits_newest_first {
-                    let mut cmd = new_git_command(&wd, false);
+                    let mut cmd = GitRepo::new(&wd).command(false);
                     cmd.args(["revert", "--no-edit"]);
                     // マージコミット単一選択時は第 1 親を本線として指定
                     if has_merge {
@@ -889,7 +888,7 @@ impl LogsActionController {
                     match cmd.output() {
                         Ok(o) if o.status.success() => {}
                         Ok(o) => {
-                            if resolve_git_dir(&wd).is_some_and(|d| d.join("REVERT_HEAD").exists())
+                            if GitRepo::new(&wd).git_dir().is_some_and(|d| d.join("REVERT_HEAD").exists())
                             {
                                 spawn_changes_window(&wd);
                                 return LogsActionOutcome::RefreshNeeded;
@@ -917,10 +916,10 @@ impl LogsActionController {
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
-                if let Err(e) = crate::git_runner::validate_revision_arg(&full_hash) {
+                if let Err(e) = crate::git::validate::validate_revision_arg(&full_hash) {
                     return LogsActionOutcome::Error(e.to_string());
                 }
-                let out = new_git_command(&wd, false)
+                let out = GitRepo::new(&wd).command(false)
                     .args(["reset", mode.as_flag(), &full_hash])
                     .output();
                 match out {
@@ -948,13 +947,13 @@ impl LogsActionController {
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
-                let mut cmd = new_git_command(&wd, false);
+                let mut cmd = GitRepo::new(&wd).command(false);
                 cmd.args(["cherry-pick", "-x", "--"]);
                 cmd.args(&commits_oldest_first);
                 match cmd.output() {
                     Ok(o) if o.status.success() => LogsActionOutcome::RefreshNeeded,
                     Ok(o) => {
-                        if resolve_git_dir(&wd)
+                        if GitRepo::new(&wd).git_dir()
                             .is_some_and(|d| d.join("CHERRY_PICK_HEAD").exists())
                         {
                             spawn_changes_window(&wd);
@@ -983,15 +982,15 @@ impl LogsActionController {
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
-                if crate::git_runner::validate_git_ref_name(&branch_name).is_err() {
+                if crate::git::validate::validate_git_ref_name(&branch_name).is_err() {
                     return LogsActionOutcome::Error(tr(lang, TextKey::InvalidRefName).to_string());
                 }
                 if let Err(conflict) =
-                    check_ref_name_conflict(&wd, &branch_name, RefTargetKind::Branch, None)
+                    GitRepo::new(&wd).check_ref_name_conflict(&branch_name, RefTargetKind::Branch, None)
                 {
                     return LogsActionOutcome::Error(tr_ref_conflict(lang, &conflict));
                 }
-                let mut cmd = new_git_command(&wd, false);
+                let mut cmd = GitRepo::new(&wd).command(false);
                 if switch_after_create {
                     cmd.args(["switch", "-c", &branch_name, "--", &base_rev]);
                 } else {
@@ -1049,15 +1048,15 @@ impl LogsActionController {
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
-                if let Err(e) = crate::git_runner::validate_git_ref_name(&tag_name) {
+                if let Err(e) = crate::git::validate::validate_git_ref_name(&tag_name) {
                     return LogsActionOutcome::Error(e.to_string());
                 }
                 if let Err(conflict) =
-                    check_ref_name_conflict(&wd, &tag_name, RefTargetKind::Tag, None)
+                    GitRepo::new(&wd).check_ref_name_conflict(&tag_name, RefTargetKind::Tag, None)
                 {
                     return LogsActionOutcome::Error(tr_ref_conflict(lang, &conflict));
                 }
-                let mut cmd = new_git_command(&wd, false);
+                let mut cmd = GitRepo::new(&wd).command(false);
                 cmd.arg("tag");
                 if !annotation.is_empty() {
                     cmd.args(["-a", "-m", &annotation, "--", &tag_name, &full_hash]);
@@ -1067,10 +1066,10 @@ impl LogsActionController {
                 match cmd.output() {
                     Ok(o) if o.status.success() => {
                         if let Some(remote) = push_remote {
-                            if let Err(e) = crate::git_runner::validate_remote_name(&remote) {
+                            if let Err(e) = crate::git::validate::validate_remote_name(&remote) {
                                 return LogsActionOutcome::RefreshWithError(e.to_string());
                             }
-                            let push_out = new_git_command_with_askpass(&wd, false)
+                            let push_out = GitRepo::new(&wd).command_with_askpass(false)
                                 .args(["push", "--", &remote, &format!("refs/tags/{tag_name}")])
                                 .output();
                             match push_out {
@@ -1100,7 +1099,7 @@ impl LogsActionController {
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
-                let out = new_git_command(&wd, false)
+                let out = GitRepo::new(&wd).command(false)
                     .args(["tag", "-d", "--", &tag_name])
                     .output();
                 match out {
@@ -1124,7 +1123,7 @@ impl LogsActionController {
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
-                let mut cmd = new_git_command(&wd, false);
+                let mut cmd = GitRepo::new(&wd).command(false);
                 cmd.args(["checkout", &newest_full_hash, "--"]);
                 cmd.args(&paths);
                 match cmd.output() {
@@ -1609,7 +1608,7 @@ fn run_edit_message_sync(
     lang: Lang,
 ) -> Result<(), String> {
     // 1. 現在の HEAD ハッシュを取得し、対象が HEAD 自身なら `commit --amend` で即座に更新する
-    let head_hash = new_git_command(working_dir, false)
+    let head_hash = GitRepo::new(working_dir).command(false)
         .args(["rev-parse", "HEAD"])
         .output()
         .ok()
@@ -1618,7 +1617,7 @@ fn run_edit_message_sync(
         .unwrap_or_default();
 
     if head_hash == full_hash {
-        let out = new_git_command(working_dir, false)
+        let out = GitRepo::new(working_dir).command(false)
             .args(["commit", "--amend", "--only", "-F"])
             .arg(tmp_msg_path)
             .output()
@@ -1630,7 +1629,7 @@ fn run_edit_message_sync(
     }
 
     // 過去コミット編集時は未コミット変更があると rebase -i が失敗するため事前ブロックする
-    let status_out = new_git_command(working_dir, false)
+    let status_out = GitRepo::new(working_dir).command(false)
         .args(["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"])
         .output()
         .map_err(|e| e.to_string())?;
@@ -1639,7 +1638,7 @@ fn run_edit_message_sync(
     }
 
     // 対象範囲にマージコミットが含まれる場合は履歴破壊を防ぐためブロックする
-    let merges_out = new_git_command(working_dir, false)
+    let merges_out = GitRepo::new(working_dir).command(false)
         .args(["rev-list", "--merges", &format!("{full_hash}..HEAD")])
         .output()
         .map_err(|e| e.to_string())?;
@@ -1650,13 +1649,13 @@ fn run_edit_message_sync(
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe_quoted = normalize_exe_for_git_sh(&exe);
 
-    let has_parent = new_git_command(working_dir, false)
+    let has_parent = GitRepo::new(working_dir).command(false)
         .args(["rev-parse", "--verify", &format!("{full_hash}^")])
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
 
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.env("CRUSTGIT_EDIT_MSG_FILE", tmp_msg_path);
     cmd.env(
         "GIT_SEQUENCE_EDITOR",
@@ -1672,11 +1671,11 @@ fn run_edit_message_sync(
     let out = cmd.output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         // フック等で失敗し rebase-merge が残留した場合は自動でロールバックする
-        let has_rebase_merge = resolve_git_dir(working_dir)
+        let has_rebase_merge = GitRepo::new(working_dir).git_dir()
             .map(|d| d.join("rebase-merge").exists())
             .unwrap_or(false);
         if has_rebase_merge {
-            let _ = new_git_command(working_dir, false)
+            let _ = GitRepo::new(working_dir).command(false)
                 .args(["rebase", "--abort"])
                 .output();
         }
@@ -1689,7 +1688,7 @@ fn run_edit_message_sync(
 /// 対象コミットの作成者が現在の Git ユーザーと異なる場合、表示用の作成者名を返します。
 #[allow(dead_code)]
 fn check_other_author(working_dir: &Path, commit: &CommitEntry) -> Option<String> {
-    let git_email = new_git_command(working_dir, false)
+    let git_email = GitRepo::new(working_dir).command(false)
         .args(["config", "user.email"])
         .output()
         .ok()
@@ -1703,7 +1702,7 @@ fn check_other_author(working_dir: &Path, commit: &CommitEntry) -> Option<String
         return Some(format!("{} <{}>", commit.author_name, commit.author_email));
     }
 
-    let git_name = new_git_command(working_dir, false)
+    let git_name = GitRepo::new(working_dir).command(false)
         .args(["config", "user.name"])
         .output()
         .ok()
@@ -1776,7 +1775,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let run = |args: &[&str]| -> String {
-            let out = new_git_command(&dir, false)
+            let out = GitRepo::new(&dir).command(false)
                 .args(args)
                 .output()
                 .expect("git command failed");
@@ -1838,7 +1837,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let run = |args: &[&str]| -> String {
-            let out = new_git_command(&dir, false)
+            let out = GitRepo::new(&dir).command(false)
                 .args(args)
                 .output()
                 .expect("git command failed");

@@ -18,7 +18,9 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Size, Task};
 
 use crate::encoding::{detect_and_decode, FileFormat, LineEnding};
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
-use crate::git_runner::{format_git_command_error, new_git_command, strip_unc_prefix};
+use crate::git::command::strip_unc_prefix;
+use crate::git::output::format_git_command_error;
+use crate::git::repo::GitRepo;
 use crate::i18n::{tr, Lang, TextKey};
 use crate::logger;
 use crate::settings::AppSettings;
@@ -460,7 +462,7 @@ impl MergeViewApp {
 
     /// `git checkout --conflict=zdiff3 -- <rel_path>` を実行して Base 付きで再読込します。
     fn reload_with_zdiff3(&mut self) {
-        let mut cmd = new_git_command(&self.working_dir, false);
+        let mut cmd = GitRepo::new(&self.working_dir).command(false);
         cmd.args(["checkout", "--conflict=zdiff3", "--", &self.rel_path])
             .stdin(Stdio::null());
         match cmd.output() {
@@ -500,7 +502,7 @@ impl MergeViewApp {
             return false;
         }
 
-        let mut cmd = new_git_command(&self.working_dir, false);
+        let mut cmd = GitRepo::new(&self.working_dir).command(false);
         cmd.args(["add", "--", &self.rel_path]).stdin(Stdio::null());
         match cmd.output() {
             Ok(out) if out.status.success() => {
@@ -1046,7 +1048,7 @@ impl MergeViewApp {
             return Some(crate::views::message_modal(
                 crate::views::ModalSeverity::Error,
                 "Operation Failed",
-                scrollable(text(crate::git_runner::sanitize_display_text(err)).size(13))
+                scrollable(text(crate::git::output::sanitize_display_text(err)).size(13))
                     .height(100),
                 460.0,
                 Some(crate::views::ModalCopy {

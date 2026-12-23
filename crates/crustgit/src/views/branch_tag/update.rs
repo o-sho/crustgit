@@ -5,7 +5,9 @@ use std::thread;
 use iced::futures::channel::oneshot;
 use iced::{Point, Task};
 
-use crate::git_runner::{check_ref_name_conflict, validate_git_ref_name, RefTargetKind};
+use crate::git::refs::RefTargetKind;
+use crate::git::repo::GitRepo;
+use crate::git::validate::validate_git_ref_name;
 use crate::i18n::{tr, tr_ref_conflict, TextKey};
 use crate::views::filter_ascii_ref;
 
@@ -243,16 +245,16 @@ impl BranchTagView {
                 if let Some(item) = self.snapshot.local.iter().find(|b| b.name == name)
                     && let Some(up) = &item.upstream
                         && let Some((remote, remote_branch)) = up.split_once('/') {
-                            if let Err(e) = crate::git_runner::validate_remote_name(remote) {
+                            if let Err(e) = crate::git::validate::validate_remote_name(remote) {
                                 self.error_dialog = Some(e.to_string());
                                 return Task::none();
                             }
-                            if let Err(e) = crate::git_runner::validate_git_ref_name(remote_branch)
+                            if let Err(e) = crate::git::validate::validate_git_ref_name(remote_branch)
                             {
                                 self.error_dialog = Some(e.to_string());
                                 return Task::none();
                             }
-                            if let Err(e) = crate::git_runner::validate_git_ref_name(&name) {
+                            if let Err(e) = crate::git::validate::validate_git_ref_name(&name) {
                                 self.error_dialog = Some(e.to_string());
                                 return Task::none();
                             }
@@ -351,9 +353,7 @@ impl BranchTagView {
                             Some(tr(self.lang, TextKey::InvalidRefName).to_string());
                         return Task::none();
                     }
-                    if let Err(conflict) = check_ref_name_conflict(
-                        &self.working_dir,
-                        local_short,
+                    if let Err(conflict) = GitRepo::new(&self.working_dir).check_ref_name_conflict(local_short,
                         RefTargetKind::Branch,
                         None,
                     ) {
@@ -375,9 +375,7 @@ impl BranchTagView {
                     self.error_dialog = Some(tr(self.lang, TextKey::InvalidRefName).to_string());
                     return Task::none();
                 }
-                if let Err(conflict) = check_ref_name_conflict(
-                    &self.working_dir,
-                    &local_short,
+                if let Err(conflict) = GitRepo::new(&self.working_dir).check_ref_name_conflict(&local_short,
                     RefTargetKind::Branch,
                     None,
                 ) {
@@ -467,9 +465,7 @@ impl BranchTagView {
                         .as_ref()
                         .map(|d| d.name.trim().to_string())
                         .unwrap_or_default();
-                    if let Err(conflict) = check_ref_name_conflict(
-                        &self.working_dir,
-                        &name,
+                    if let Err(conflict) = GitRepo::new(&self.working_dir).check_ref_name_conflict(&name,
                         RefTargetKind::Branch,
                         None,
                     ) {
@@ -542,9 +538,7 @@ impl BranchTagView {
                 if valid {
                     if let Some(d) = self.rename_dialog.as_ref() {
                         let new_name = d.new_name.trim();
-                        if let Err(conflict) = check_ref_name_conflict(
-                            &self.working_dir,
-                            new_name,
+                        if let Err(conflict) = GitRepo::new(&self.working_dir).check_ref_name_conflict(new_name,
                             RefTargetKind::Branch,
                             Some(&d.old_name),
                         ) {

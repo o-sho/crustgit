@@ -8,7 +8,7 @@
 mod cli;
 mod encoding;
 mod fonts;
-mod git_runner;
+mod git;
 mod i18n;
 mod logger;
 mod selection;
@@ -366,7 +366,7 @@ fn build_window_settings(size: Size, min_size: Option<Size>) -> iced::window::Se
 /// 指定ファイルに対して `git gui blame` をバックグラウンドで起動します。
 fn run_blame(working_dir: &std::path::Path, anchor_path: &std::path::Path) {
     let target = relative_repo_path(working_dir, anchor_path);
-    if let Err(msg) = git_runner::launch_git_gui_blame(working_dir, &target, None) {
+    if let Err(msg) = git::repo::GitRepo::new(working_dir).launch_blame(&target, None) {
         logger::log_line("ERROR", &msg);
         show_error_dialog("CrustGit - Blame Error", msg);
     }

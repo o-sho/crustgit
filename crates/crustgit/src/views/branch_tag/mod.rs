@@ -20,9 +20,8 @@ use iced::widget::scrollable;
 use iced::{Point, Size, Task};
 
 use crate::fonts::load_app_fonts_with_default;
-use crate::git_runner::{
-    new_git_command, new_git_command_with_askpass, validate_remote_name,
-};
+use crate::git::repo::GitRepo;
+use crate::git::validate::validate_remote_name;
 use crate::i18n::{tr, Lang, TextKey};
 use crate::logger;
 use crate::settings::AppSettings;
@@ -515,16 +514,16 @@ impl BranchTagView {
                     let cmd_str = format!("git {}", args.join(" "));
                     logger::log_line("BRANCH_TAG_ACT", &format!("cwd={:?} cmd={cmd_str}", dir));
                     let mut cmd = if use_askpass {
-                        new_git_command_with_askpass(&dir, false)
+                        GitRepo::new(&dir).command_with_askpass(false)
                     } else {
-                        new_git_command(&dir, false)
+                        GitRepo::new(&dir).command(false)
                     };
                     cmd.args(&args).stdin(Stdio::null());
                     let result = match cmd.output() {
                         Ok(out) if out.status.success() => Ok(()),
                         Ok(out) => {
                             let msg =
-                                crate::git_runner::format_git_command_error(&out, &cmd_str);
+                                crate::git::output::format_git_command_error(&out, &cmd_str);
                             logger::log_line("ERROR", &msg);
                             Err(msg)
                         }
@@ -569,12 +568,12 @@ impl BranchTagView {
                 let (tx, rx) = oneshot::channel();
                 let branch_c = branch.clone();
                 thread::spawn(move || {
-                    let mut cmd = new_git_command(&dir, false);
+                    let mut cmd = GitRepo::new(&dir).command(false);
                     cmd.args(["branch", "-d", "--", &branch_c])
                         .stdin(Stdio::null());
                     let result = match cmd.output() {
                         Ok(out) if out.status.success() => Ok(()),
-                        Ok(out) => Err(crate::git_runner::format_git_command_error(
+                        Ok(out) => Err(crate::git::output::format_git_command_error(
                             &out,
                             &format!("git branch -d {branch_c}"),
                         )),
@@ -610,11 +609,11 @@ impl BranchTagView {
                         "BRANCH_TAG_ACT",
                         &format!("cwd={:?} cmd=git {}", dir, args.join(" ")),
                     );
-                    let mut cmd = new_git_command(&dir, false);
+                    let mut cmd = GitRepo::new(&dir).command(false);
                     cmd.args(args).stdin(Stdio::null());
                     let result = match cmd.output() {
                         Ok(out) if out.status.success() => Ok(()),
-                        Ok(out) => Err(crate::git_runner::format_git_command_error(
+                        Ok(out) => Err(crate::git::output::format_git_command_error(
                             &out,
                             &format!("git config --replace-all {key}"),
                         )),
@@ -644,13 +643,13 @@ impl BranchTagView {
                         "BRANCH_TAG_ACT",
                         &format!("cwd={:?} cmd={push_cmd_str}", dir),
                     );
-                    let mut push_cmd = new_git_command_with_askpass(&dir, false);
+                    let mut push_cmd = GitRepo::new(&dir).command_with_askpass(false);
                     push_cmd.args(push_args).stdin(Stdio::null());
                     let result = match push_cmd.output() {
                         Ok(out) if out.status.success() => {
                             let del_args = ["tag", "-d", "--", &tag];
                             let del_cmd_str = format!("git {}", del_args.join(" "));
-                            let mut del_cmd = new_git_command(&dir, false);
+                            let mut del_cmd = GitRepo::new(&dir).command(false);
                             del_cmd.args(del_args).stdin(Stdio::null());
                             match del_cmd.output() {
                                 Ok(del_out) if del_out.status.success() => Ok(()),

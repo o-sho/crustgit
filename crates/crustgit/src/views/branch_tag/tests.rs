@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use iced::Size;
 
 use crate::fonts::icons;
-use crate::git_runner::new_git_command;
+use crate::git::repo::GitRepo;
 use crate::i18n::Lang;
 
 use super::data::{
@@ -141,7 +141,7 @@ fn test_detect_single_branch_remote_with_git_repo() {
     std::fs::create_dir_all(&repo_dir).unwrap();
 
     let run_git = |args: &[&str]| {
-        let mut cmd = new_git_command(&repo_dir, false);
+        let mut cmd = GitRepo::new(&repo_dir).command(false);
         cmd.args(args);
         let out = cmd.output().expect("git command should run");
         assert!(

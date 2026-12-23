@@ -2,6 +2,7 @@
 
 // 未移行ビュー（段階的移行中）
 pub mod about;
+pub mod ansi;
 pub mod askpass;
 pub mod branch_tag;
 pub mod changes;
@@ -20,9 +21,6 @@ pub mod stash;
 pub mod submodule_diff;
 pub mod submodules;
 pub mod table_utils;
-
-/// 空ツリーオブジェクトハッシュ（新規ファイルや Unborn HEAD 時の比較元）。
-pub const EMPTY_TREE_HASH: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// 作業ツリー上のファイルを直接読み込むための特別リビジョン識別子。
 pub const WORKING_TREE_REV: &str = "WORKING_TREE";

@@ -16,13 +16,15 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Subscription, 
 
 use crate::cli::Action;
 use crate::fonts::{icons, ICON_FONT};
-use crate::git_runner::{
-    ahead_commit_count, check_ref_name_conflict, has_uncommitted_changes,
-    has_unpushed_merge_commits, has_upstream_branch, index_lock_path, infer_line_fallback_color,
-    new_git_command, parse_ansi_line, sanitize_dir_name_input, sanitize_url_input,
-    spawn_streaming_git_sequence_with_stdin, strip_ansi, validate_clone_dir_name,
-    validate_git_ref_name, validate_git_url, validate_remote_name, GitStreamEvent, RefTargetKind,
+use crate::git::output::strip_ansi;
+use crate::git::refs::RefTargetKind;
+use crate::git::repo::GitRepo;
+use crate::git::stream::{spawn_streaming_git_sequence_with_stdin, GitStreamEvent};
+use crate::git::validate::{
+    sanitize_dir_name_input, sanitize_url_input, validate_clone_dir_name, validate_git_ref_name,
+    validate_git_url, validate_remote_name,
 };
+use crate::views::ansi::{infer_line_fallback_color, parse_ansi_line};
 use crate::i18n::{
     tr, tr_failed_remove_index_lock, tr_pull_unpushed_banner, tr_push_no_upstream, tr_ref_conflict,
     Lang, TextKey,
@@ -325,21 +327,25 @@ impl ConsoleView {
                 prune_tags: false,
                 recurse_submodules: false,
             },
-            Action::Pull => ConsoleMode::Pull {
-                ff_only: true,
-                rebase: false,
-                autostash: false,
-                recurse_submodules: false,
-                has_uncommitted: has_uncommitted_changes(&working_dir),
-                ahead_count: ahead_commit_count(&working_dir),
-                has_unpushed_merges: has_unpushed_merge_commits(&working_dir),
-            },
+            Action::Pull => {
+                let repo = GitRepo::new(&working_dir);
+                ConsoleMode::Pull {
+                    ff_only: true,
+                    rebase: false,
+                    autostash: false,
+                    recurse_submodules: false,
+                    has_uncommitted: repo.has_uncommitted_changes(),
+                    ahead_count: repo.ahead_commit_count(),
+                    has_unpushed_merges: repo.has_unpushed_merge_commits(),
+                }
+            }
             Action::Push => {
-                let resolved = crate::git_runner::resolve_default_remote(&working_dir);
+                let repo = GitRepo::new(&working_dir);
+                let resolved = repo.default_remote();
                 let needs_remote_setup = resolved.is_none();
                 let default_remote = resolved.unwrap_or_else(|| "origin".to_string());
                 let set_upstream =
-                    target.is_none() && (needs_remote_setup || !has_upstream_branch(&working_dir));
+                    target.is_none() && (needs_remote_setup || !repo.has_upstream_branch());
                 ConsoleMode::Push {
                     force_with_lease: false,
                     include_tags: false,
@@ -665,16 +671,16 @@ impl ConsoleView {
             // Switch: タグの場合は --detach、リモート追跡ブランチの場合は --track を付与。
             // 標準 refs/... 形式・短縮名自動解決・--track 時の衝突チェックにも対応する。
             ConsoleMode::Switch { target } => {
+                let repo = GitRepo::new(&self.working_dir);
                 let ref_exists = |full_ref: &str| -> bool {
-                    new_git_command(&self.working_dir, false)
+                    repo.command(false)
                         .args(["rev-parse", "--verify", "--quiet", full_ref])
                         .output()
                         .is_ok_and(|o| o.status.success())
                 };
                 let check_remote_track_conflict = |remote_ref: &str| -> Result<(), String> {
                     if let Some((_, local_short)) = remote_ref.split_once('/')
-                        && let Err(conflict) = check_ref_name_conflict(
-                            &self.working_dir,
+                        && let Err(conflict) = repo.check_ref_name_conflict(
                             local_short,
                             RefTargetKind::Branch,
                             None,
@@ -908,8 +914,9 @@ impl ConsoleView {
             }
 
         // index.lock の存在を検知した場合は削除確認ダイアログを表示（インデックスを更新し得るモードのみ）
+        let repo = GitRepo::new(&self.working_dir);
         if self.mode.requires_index_lock()
-            && let Some(lock_path) = index_lock_path(&self.working_dir)
+            && let Some(lock_path) = repo.index_lock_path()
         {
             if remove_lock {
                 if let Err(e) = std::fs::remove_file(&lock_path) {
@@ -961,7 +968,9 @@ impl ConsoleView {
             cmds,
             stdin_data,
             self.mode.requires_askpass(),
-            tx,
+            move |ev| {
+                let _ = tx.unbounded_send(ev);
+            },
         );
     }
 
@@ -1001,7 +1010,7 @@ impl ConsoleView {
                     && detect_push_rejected(&self.logs)
                 {
                     self.pull_reject_suggestion =
-                        if has_unpushed_merge_commits(&self.working_dir) {
+                        if GitRepo::new(&self.working_dir).has_unpushed_merge_commits() {
                             PullRejectSuggestion::Merge
                         } else {
                             PullRejectSuggestion::Rebase
@@ -1329,14 +1338,15 @@ impl ConsoleView {
                 self.confirm_dialog = None;
             }
             Message::PullAfterReject { rebase } => {
+                let repo = GitRepo::new(&self.working_dir);
                 self.mode = ConsoleMode::Pull {
                     ff_only: false,
                     rebase,
                     autostash: false,
                     recurse_submodules: false,
-                    has_uncommitted: has_uncommitted_changes(&self.working_dir),
-                    ahead_count: ahead_commit_count(&self.working_dir),
-                    has_unpushed_merges: has_unpushed_merge_commits(&self.working_dir),
+                    has_uncommitted: repo.has_uncommitted_changes(),
+                    ahead_count: repo.ahead_commit_count(),
+                    has_unpushed_merges: repo.has_unpushed_merge_commits(),
                 };
                 self.pull_reject_suggestion = PullRejectSuggestion::None;
                 self.start_execution(true, false);

@@ -10,7 +10,6 @@ use iced::widget::{button, column, container, image, row, rule, space, text, Spa
 use iced::{Alignment, Element, Length, Task};
 
 use crate::fonts::load_app_fonts_with_default;
-use crate::git_runner;
 use crate::i18n::{tr, Lang, TextKey};
 use crate::logger;
 
@@ -44,7 +43,7 @@ impl AboutView {
         let icon_handle = crate::load_app_icon_rgba()
             .map(|(rgba, width, height)| image::Handle::from_rgba(width, height, rgba));
         Self {
-            git_version: git_runner::get_git_version(),
+            git_version: crate::git::command::get_git_version(),
             icon_handle,
             lang: crate::settings::AppSettings::load().language,
         }

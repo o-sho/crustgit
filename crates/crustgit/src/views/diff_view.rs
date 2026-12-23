@@ -17,13 +17,13 @@ use similar::{DiffOp, TextDiff};
 
 use crate::encoding::{detect_and_decode, FileFormat, LineEnding};
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
-use crate::git_runner::{decode_git_output, new_git_command, strip_unc_prefix};
+use crate::git::command::strip_unc_prefix;
+use crate::git::constants::EMPTY_TREE_HASH;
+use crate::git::output::decode_git_output;
+use crate::git::repo::GitRepo;
 use crate::i18n::{tr, Lang, TextKey};
 use crate::settings::{detect_external_tools, AppSettings, DetectedTools, DiffMergeToolKind};
 use crate::views::table_utils::cached_text;
-
-/// 空ツリーオブジェクトハッシュ（新規ファイルや Unborn HEAD 時の比較元）。
-pub const EMPTY_TREE_HASH: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// 作業ツリー上のファイルを直接読み込むための特別リビジョン識別子。
 pub const WORKING_TREE_REV: &str = "WORKING_TREE";
@@ -878,7 +878,7 @@ fn fetch_remerge_left_bytes(
     old_path: Option<&str>,
     right_bytes: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args([
         "show",
         "--remerge-diff",
@@ -898,7 +898,7 @@ fn fetch_remerge_left_bytes(
         .output()
         .map_err(|e| format!("Failed to run git show --remerge-diff: {e}"))?;
     if !output.status.success() {
-        return Err(crate::git_runner::format_git_command_error(
+        return Err(crate::git::output::format_git_command_error(
             &output,
             "git show --remerge-diff",
         ));
@@ -1032,7 +1032,7 @@ fn query_working_tree_encoding(
     working_dir: &Path,
     rel_path: &str,
 ) -> Option<&'static encoding_rs::Encoding> {
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["check-attr", "working-tree-encoding", "--", rel_path])
         .stdin(Stdio::null());
     let out = cmd.output().ok()?;
@@ -1067,7 +1067,7 @@ fn fetch_revision_bytes(working_dir: &Path, rev: &str, rel_path: &str) -> Result
     }
 
     let spec = format!("{rev}:{rel_path}");
-    let mut cmd = new_git_command(working_dir, false);
+    let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.args(["cat-file", "-p", "--", &spec]).stdin(Stdio::null());
     let out = cmd
         .output()
@@ -1081,7 +1081,7 @@ fn fetch_revision_bytes(working_dir: &Path, rev: &str, rel_path: &str) -> Result
         {
             return Ok(Vec::new());
         }
-        return Err(crate::git_runner::format_git_command_error(
+        return Err(crate::git::output::format_git_command_error(
             &out,
             "git cat-file",
         ));
@@ -1864,7 +1864,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
 
         let git = |args: &[&str]| {
-            let out = new_git_command(&base, false)
+            let out = GitRepo::new(&base).command(false)
                 .args(args)
                 .stdin(Stdio::null())
                 .output()

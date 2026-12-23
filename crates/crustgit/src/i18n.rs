@@ -1276,9 +1276,9 @@ pub fn tr_rename_dest_is_dir(lang: Lang, target: &str) -> String {
 
 pub fn tr_confirm_abort_special_status(
     lang: Lang,
-    status: crate::views::changes_data::SpecialStatus,
+    status: crate::git::status::SpecialStatus,
 ) -> String {
-    use crate::views::changes_data::SpecialStatus;
+    use crate::git::status::SpecialStatus;
     let (ja_op, en_op, cmd) = match status {
         SpecialStatus::Merging => ("マージ", "merge", "git merge --abort"),
         SpecialStatus::CherryPicking => ("チェリーピック", "cherry-pick", "git cherry-pick --abort"),
@@ -1313,8 +1313,8 @@ pub fn tr_fetch_all_branches_confirm(lang: Lang, remote: &str) -> String {
     }
 }
 
-pub fn tr_ref_conflict(lang: Lang, conflict: &crate::git_runner::RefConflictKind) -> String {
-    use crate::git_runner::RefConflictKind;
+pub fn tr_ref_conflict(lang: Lang, conflict: &crate::git::refs::RefConflictKind) -> String {
+    use crate::git::refs::RefConflictKind;
     match (lang, conflict) {
         (Lang::Ja, RefConflictKind::ExistingBranch(name)) => format!(
             "既存のブランチ '{name}' と名前が競合しています（大文字・小文字の違いや階層重複を含む）。"

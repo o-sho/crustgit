@@ -137,10 +137,10 @@ DLL 自体は自己登録関数を持たず、バッチファイルから以下�
   - **例外（日本語入力を許可）**:
     - ファイル／フォルダの `Rename...`、コミットメッセージ、Stash メッセージ、検索フィルター、Clone 先ディレクトリ名（ただしパス区切り・制御文字・`-` 始まりは拒否）。
   - **コマンド組み立て・クリップボード読取時のバリデーション**:
-    - `git_runner::validate_git_url` / `validate_clone_dir_name` / `validate_git_ref_name` / `validate_remote_name` を使用する。
+    - `git::validate::validate_git_url` / `validate_clone_dir_name` / `validate_git_ref_name` / `validate_remote_name` を使用する。
     - 先頭 `-`・制御文字・空白・不正スキーム（`ext::` / `fd::` / `file://` 等。許可は `http://` / `https://` / `ssh://` / `git://` / `user@host:path` のみ）・ディレクトリ名のパス区切りや `..` を拒否する。
   - **参照衝突ガード・完全修飾参照化**:
-    - ブランチ／タグ作成・リネームの全経路で `git_runner::check_ref_name_conflict` を呼び出し、既存ローカルブランチ・タグとの同名／大文字・小文字違い／同一名前空間内の階層衝突を事前ブロックする（エラー文言は `i18n::tr_ref_conflict` で日英表示）。
+    - ブランチ／タグ作成・リネームの全経路で `git::refs::check_ref_name_conflict` を呼び出し、既存ローカルブランチ・タグとの同名／大文字・小文字違い／同一名前空間内の階層衝突を事前ブロックする（エラー文言は `i18n::tr_ref_conflict` で日英表示）。
     - `Switch` / `Merge` / `DeleteRemoteBranch` / `FastForwardPull` / `Logs`（`logs_data::resolve_branch_full_ref`）では完全修飾参照（`refs/heads/...` / `refs/remotes/...` / `refs/tags/...`）を用い、同名タグ・ブランチが併存するリポジトリでも曖昧参照を防ぐ。
 - **超軽量多言語モジュール (`i18n.rs`)**:
   - 外部クレートを使わず、`enum Lang { Ja, En }` と `enum TextKey` によるコンパイル時網羅チェック付き関数 `tr(lang: Lang, key: TextKey) -> &'static str` を実装する。
@@ -199,7 +199,7 @@ enum ViewState<T> {
 - **コンソールレス起動**:
   - すべての `std::process::Command` に `creation_flags(0x08000000)`（`CREATE_NO_WINDOW`）を付与する。
 - **`git.exe` 絶対パス解決とキャッシュ (`OnceLock`)**:
-  - Binary Planting / Untrusted Search Path リスクを低減するため、`git_runner::resolve_git_executable` を使用する。
+  - Binary Planting / Untrusted Search Path リスクを低減するため、`git::command::resolve_git_executable` を使用する。
   - `PATH`（`.`・空要素・相対パスを除外）および標準インストール先（`Program Files\Git\cmd\git.exe` 等）から正規の `git.exe` 絶対パスを初回解決して `OnceLock` に固定する。
   - `get_git_version` や `git gui blame` を含む全 `git` 呼び出しで使用する（未検出時は `"git"` へフォールバックしない）。
 - **悪意あるリポジトリに対する信頼境界の前提**:
@@ -475,7 +475,7 @@ enum ViewState<T> {
       - Windows 環境では `\\?\` 拡張長パスによる `MAX_PATH` 回避、および `MAX_PATH`/予約デバイス名/禁止文字/大文字・小文字衝突/ロック・権限エラー等の詳細ハンドリングを実施する。
       - 完了後にエクスポート先フォルダを OS 標準ファイラで開く。
     - `Restore to this commit`: `git checkout <hash> -- <file>` 完了後、`Changes` 画面を別プロセス起動する。
-    - `Blame`: `git_runner::launch_git_gui_blame` を shell 版と共用し、削除ファイル `D`・Submodule 以外の単一ファイル選択時に `<newest>` 時点の内容を `git cat-file -p` で取得して文字コード判定のうえ `git gui blame <hash> <file>` を起動する（`git gui blame` のパーサ不具合回避のため `--` なし）。
+    - `Blame`: `git::query::launch_git_gui_blame` を shell 版と共用し、削除ファイル `D`・Submodule 以外の単一ファイル選択時に `<newest>` 時点の内容を `git cat-file -p` で取得して文字コード判定のうえ `git gui blame <hash> <file>` を起動する（`git gui blame` のパーサ不具合回避のため `--` なし）。
     - `Diff`: `<oldest>^` vs `<newest>` を起動する（「マージ時の手動修正のみ表示」ON 時はマージ元先端 `<hash>^2` vs マージ結果 `<hash>`、Submodule は `--internal-submodule-diff`）。
 
 ---

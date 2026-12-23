@@ -13,9 +13,12 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length, Subscription, Task};
 
 use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
-use crate::git_runner::{decode_git_output, new_git_command, strip_unc_prefix};
+use crate::git::command::strip_unc_prefix;
+use crate::git::constants::EMPTY_TREE_HASH;
+use crate::git::output::decode_git_output;
+use crate::git::repo::GitRepo;
 use crate::i18n::{tr, Lang, TextKey};
-use crate::views::{badge_container, EMPTY_TREE_HASH, WORKING_TREE_REV};
+use crate::views::{badge_container, WORKING_TREE_REV};
 
 /// Submodule Diff 画面のデフォルトウィンドウ幅。
 const DEFAULT_WINDOW_WIDTH: f32 = 560.0;
@@ -609,7 +612,7 @@ fn resolve_gitlink_hash(
         if !submod_dir.is_dir() || !submod_dir.join(".git").exists() {
             return None;
         }
-        let out = new_git_command(submod_dir, false)
+        let out = GitRepo::new(submod_dir).command(false)
             .args(["rev-parse", "HEAD"])
             .output()
             .ok()?;
@@ -621,7 +624,7 @@ fn resolve_gitlink_hash(
     }
     // ステージ領域（インデックス）は親リポジトリの ls-files から取得
     if rev == ":0" {
-        let out = new_git_command(repo_dir, false)
+        let out = GitRepo::new(repo_dir).command(false)
             .args(["ls-files", "-s", "--", path])
             .output()
             .ok()?;
@@ -632,7 +635,7 @@ fn resolve_gitlink_hash(
         return parse_ls_files_hash(&text);
     }
     // その他のリビジョンは親リポジトリの ls-tree から取得
-    let out = new_git_command(repo_dir, false)
+    let out = GitRepo::new(repo_dir).command(false)
         .args(["ls-tree", rev, "--", path])
         .output()
         .ok()?;
@@ -672,7 +675,7 @@ fn fetch_commit_info(
 ) -> SubmoduleCommitInfo {
     let short_hash: String = full_hash.chars().take(7).collect();
     let (author, date, subject) = if is_initialized {
-        new_git_command(submod_dir, false)
+        GitRepo::new(submod_dir).command(false)
             .args([
                 "log",
                 "-1",
@@ -701,17 +704,17 @@ fn fetch_commit_info(
 fn parse_commit_log_output(stdout: &str) -> (String, String, String) {
     let trimmed = stdout.trim_end_matches(['\r', '\n']);
     let mut parts = trimmed.splitn(3, '\0');
-    let author = crate::git_runner::sanitize_display_text(parts.next().unwrap_or("").trim())
+    let author = crate::git::output::sanitize_display_text(parts.next().unwrap_or("").trim())
         .replace('\n', " ");
     let date = parts.next().unwrap_or("").trim().to_string();
-    let subject = crate::git_runner::sanitize_display_text(parts.next().unwrap_or("").trim())
+    let subject = crate::git::output::sanitize_display_text(parts.next().unwrap_or("").trim())
         .replace('\n', " ");
     (author, date, subject)
 }
 
 /// サブモジュール内の Working Tree 変更件数（Modified / Untracked）を取得します。
 fn fetch_working_tree_counts(submod_dir: &Path) -> WorkingTreeCounts {
-    let Ok(out) = new_git_command(submod_dir, false)
+    let Ok(out) = GitRepo::new(submod_dir).command(false)
         .args(["--no-optional-locks", "status", "--porcelain"])
         .output()
     else {

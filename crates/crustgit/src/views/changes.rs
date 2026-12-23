@@ -17,23 +17,22 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Task};
 
 use crate::fonts::{icons, ICON_FONT};
-use crate::git_runner::{
-    check_ref_name_conflict, format_git_command_error, new_git_command, resolve_git_dir,
-    strip_unc_prefix, RefTargetKind,
-};
+use crate::git::command::strip_unc_prefix;
+use crate::git::constants::EMPTY_TREE_HASH;
+use crate::git::refs::RefTargetKind;
+use crate::git::repo::GitRepo;
+use crate::git::status::SpecialStatus;
 use crate::i18n::{tr, tr_ref_conflict, Lang, TextKey};
 use crate::logger;
 use crate::settings::{detect_external_tools, AppSettings, DiffMergeToolKind};
 use crate::views::changes_data::{
     is_file_binary, is_revision_binary, load_changes_snapshot, load_last_commit_message,
-    ChangesSnapshot, FileChange, SpecialStatus,
+    ChangesSnapshot, FileChange,
 };
 use crate::views::{
     badge_container, filter_ascii_ref, icon_menu_button, load_last_cursor, store_last_cursor,
 };
 
-/// Git の空ツリーを表す固定 SHA-1 ハッシュ（初回コミット前の比較基準に使用）。
-const EMPTY_TREE_HASH: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// 仮想スクロール用のデータ行高さ（px）。
 const ROW_HEIGHT: f32 = 24.0;
 /// 仮想スクロール用のセクション見出し行高さ（本体 `22px` + 下マージン `6px` 込み、px）。
@@ -515,7 +514,7 @@ impl ChangesApp {
         self.busy = true;
         let dir = self.working_dir.clone();
         Task::perform(
-            async move { run_git_sequence(&dir, &commands) },
+            async move { GitRepo::new(&dir).run_sequence(&commands) },
             move |result| Message::GitOpFinished {
                 result,
                 launch_push_after,
@@ -1018,14 +1017,14 @@ impl ChangesApp {
                         ));
                         return Task::none();
                     }
-                    if crate::git_runner::validate_git_ref_name(&b).is_err() {
+                    if crate::git::validate::validate_git_ref_name(&b).is_err() {
                         self.active_modal = Some(ActiveModal::Error(
                             tr(self.lang(), TextKey::InvalidRefName).to_string(),
                         ));
                         return Task::none();
                     }
                     if let Err(conflict) =
-                        check_ref_name_conflict(&self.working_dir, &b, RefTargetKind::Branch, None)
+                        GitRepo::new(&self.working_dir).check_ref_name_conflict(&b, RefTargetKind::Branch, None)
                     {
                         self.active_modal = Some(ActiveModal::Error(tr_ref_conflict(
                             self.lang(),
@@ -1052,25 +1051,21 @@ impl ChangesApp {
                     .snapshot
                     .index_lock_path
                     .clone()
-                    .or_else(|| resolve_git_dir(&self.working_dir).map(|d| d.join("index.lock")));
-                if let Some(lock_path) = lock_path.filter(|p| p.exists()) {
+                    .filter(|p| p.exists())
+                    .or_else(|| GitRepo::new(&self.working_dir).index_lock_path());
+                if let Some(lock_path) = lock_path {
                     self.active_modal = Some(ActiveModal::RemoveIndexLockConfirm(lock_path));
                 }
             }
             Message::RemoveIndexLock => {
                 self.active_modal = None;
-                if let Some(git_dir) = resolve_git_dir(&self.working_dir) {
-                    let lock = git_dir.join("index.lock");
-                    if lock.exists()
-                        && let Err(e) = fs::remove_file(&lock) {
-                            self.active_modal = Some(ActiveModal::Error(
-                                crate::i18n::tr_failed_remove_index_lock(
-                                    self.lang(),
-                                    &e.to_string(),
-                                ),
-                            ));
-                            return Task::none();
-                        }
+                if let Some(lock) = GitRepo::new(&self.working_dir).index_lock_path()
+                    && let Err(e) = fs::remove_file(&lock)
+                {
+                    self.active_modal = Some(ActiveModal::Error(
+                        crate::i18n::tr_failed_remove_index_lock(self.lang(), &e.to_string()),
+                    ));
+                    return Task::none();
                 }
                 return self.trigger_refresh();
             }
@@ -1479,12 +1474,12 @@ impl ChangesApp {
                                     &["rm", "-f", "--"],
                                     &state.paths,
                                 );
-                                run_git_sequence(&dir, &cmds)
+                                GitRepo::new(&dir).run_sequence(&cmds)
                             }
                             DeleteKind::Mixed { tracked, untracked } => {
                                 let cmds =
                                     build_chunked_git_commands(&["rm", "-f", "--"], &tracked);
-                                run_git_sequence(&dir, &cmds)?;
+                                GitRepo::new(&dir).run_sequence(&cmds)?;
                                 delete_untracked_files(&dir, &untracked)
                             }
                         }
@@ -3469,7 +3464,7 @@ fn parse_unmerged_stage_entry_z(
         if entry.is_empty() {
             continue;
         }
-        let line = crate::git_runner::decode_git_output(entry);
+        let line = crate::git::output::decode_git_output(entry);
         let Some((meta, path)) = line.split_once('\t') else {
             continue;
         };
@@ -3493,7 +3488,8 @@ fn fetch_submodule_stage_entry(
     path: &str,
     target_stage: u8,
 ) -> Option<(String, String)> {
-    let out = new_git_command(working_dir, false)
+    let out = GitRepo::new(working_dir)
+        .command(false)
         .args(["ls-files", "-u", "-z", "--", path])
         .output()
         .ok()?;
@@ -3509,14 +3505,15 @@ fn fetch_submodule_head_hash(working_dir: &Path, path: &str) -> Option<String> {
     if !submod_dir.is_dir() || !submod_dir.join(".git").exists() {
         return None;
     }
-    let out = new_git_command(&submod_dir, false)
+    let out = GitRepo::new(&submod_dir)
+        .command(false)
         .args(["rev-parse", "HEAD"])
         .output()
         .ok()?;
     if !out.status.success() {
         return None;
     }
-    let hash = crate::git_runner::decode_git_output(&out.stdout)
+    let hash = crate::git::output::decode_git_output(&out.stdout)
         .trim()
         .to_string();
     (!hash.is_empty()).then_some(hash)
@@ -3728,7 +3725,7 @@ fn build_unstage_cmds(is_unborn: bool, paths: &[String]) -> Vec<Vec<String>> {
 /// Rebase 継続時に編集済みコミットメッセージを書き戻し、`-c commit.cleanup=whitespace` 付きで `rebase --continue` を実行します。
 fn continue_rebase_with_message(working_dir: &Path, message: &str) -> Result<(), String> {
     if !message.is_empty()
-        && let Some(git_dir) = resolve_git_dir(working_dir) {
+        && let Some(git_dir) = GitRepo::new(working_dir).git_dir() {
             let msg_path = git_dir.join("rebase-merge").join("message");
             let apply_msg_path = git_dir.join("rebase-apply").join("final-commit");
             let target_msg_path = if msg_path.exists() {
@@ -3743,8 +3740,7 @@ fn continue_rebase_with_message(working_dir: &Path, message: &str) -> Result<(),
                     .map_err(|e| format!("Failed to update rebase message: {e}"))?;
             }
         }
-    run_git_sequence(
-        working_dir,
+    GitRepo::new(working_dir).run_sequence(
         &[vec![
             "-c".to_string(),
             "commit.cleanup=whitespace".to_string(),
@@ -3844,7 +3840,8 @@ fn launch_external_merge(
 /// 指定ステージ番号（`1`=Base, `2`=Ours, `3`=Theirs）の Blob バイト列を `git cat-file -p` で取得します。
 fn fetch_stage_bytes(working_dir: &Path, stage: u8, rel_path: &str) -> Vec<u8> {
     let spec = format!(":{stage}:{rel_path}");
-    match new_git_command(working_dir, false)
+    match GitRepo::new(working_dir)
+        .command(false)
         .args(["cat-file", "-p", "--", &spec])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -3854,27 +3851,6 @@ fn fetch_stage_bytes(working_dir: &Path, stage: u8, rel_path: &str) -> Vec<u8> {
         Ok(out) if out.status.success() => out.stdout,
         _ => Vec::new(),
     }
-}
-
-/// Git コマンド列を順次実行します。
-fn run_git_sequence(working_dir: &Path, commands: &[Vec<String>]) -> Result<(), String> {
-    for args in commands {
-        logger::log_line("CHANGES_GIT", &format!("git {}", args.join(" ")));
-        let output = new_git_command(working_dir, false)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|e| format!("Failed to run git: {e}"))?;
-        if !output.status.success() {
-            return Err(format_git_command_error(
-                &output,
-                &format!("git {}", args.join(" ")),
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// 未追跡ファイル・ディレクトリをディスクから削除します。
