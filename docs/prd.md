@@ -493,7 +493,7 @@
 | **Local Branch** | `Create new branch...` | 常時 | ・作成後切替チェック付きダイアログを表示する。<br>・`Behind >= 1` 時は警告バッジとリモート最新起点（`--no-track` / 既定 ON）を提示する。 |
 | **Local Branch** | `Pull...` | カレント かつ 追跡有効（非 `[remote deleted]`） | コンソール `pull` へディスパッチ。 |
 | **Local Branch** | `Fast-forward pull` | 非カレント かつ 追跡有効 かつ `Ahead == 0 && Behind >= 1` | `git fetch <remote> <branch>:<branch>` で切り替えずに最新化。 |
-| **Local Branch** | `Push...` | カレントのみ | コンソール `push` へディスパッチ。 |
+| **Local Branch** | `Push...` | カレント、未追跡、または `[remote deleted]` | コンソール `push` へディスパッチ（非カレント時は `--target refs/heads/<branch>`、`-u` 既定 ON）。 |
 | **Local Branch** | `Merge into '<current>'` | 非カレント かつ 非 Detached HEAD | ・長い現在ブランチ名は中央省略する。<br>・コンソール対象固定モードへディスパッチ。 |
 | **Local Branch** | `Log` | 常時 | `--target <branch>` 指定で Logs 画面を別プロセス起動。 |
 | **Local Branch** | `Copy Name` | 常時（特殊状態ロック中も有効） | ローカルブランチ名をクリップボードへコピー。 |

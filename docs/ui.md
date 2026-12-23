@@ -703,7 +703,7 @@ Select Date Range画面
     - `Create new branch...`
     - `Pull...`（現在ブランチかつ追跡あり時のみ）
     - `Fast-forward pull`（非現在・追跡あり・`ahead == 0 && behind >= 1` 時のみ）
-    - `Push...`（現在ブランチ時のみ）
+    - `Push...`（現在ブランチ、未追跡、または `[remote deleted]` 時のみ。非カレント時は `--target refs/heads/<branch>` でディスパッチし、`-u` 既定 ON）
     - `Merge into '<current>'`
     - `Log`（`--target <branch>` で Logs 画面を起動）
     - `Copy Name`（特殊状態ロック中も有効）

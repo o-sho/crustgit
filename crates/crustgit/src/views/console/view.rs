@@ -12,6 +12,7 @@ use crate::views::components::ansi::{infer_line_fallback_color, parse_ansi_line}
 
 use super::{
     CleanupMode, ConfirmDialog, ConsoleMode, ConsoleView, ExecPhase, Message, PullRejectSuggestion,
+    PushTarget,
 };
 
 impl ConsoleView {
@@ -315,8 +316,26 @@ impl ConsoleView {
                 set_upstream,
                 remote_name,
                 remote_url,
-                target_tag,
+                target_ref,
             } => {
+                let is_tag = matches!(target_ref, Some(PushTarget::Tag(_)));
+                let target_branch = match target_ref {
+                    Some(PushTarget::Branch(b)) => Some(b.as_str()),
+                    _ => None,
+                };
+                if let Some(branch) = target_branch {
+                    col = col.push(
+                        row![
+                            text("Branch:").size(13),
+                            text(branch.to_string()).size(13).color(crate::theme::color(
+                                resolved_theme,
+                                crate::theme::ColorKey::TextPrimary,
+                            )),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                    );
+                }
                 if *needs_remote_setup {
                     col = col.push(view_banner(
                         crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeInfoBg),
@@ -345,11 +364,14 @@ impl ConsoleView {
                         .spacing(8)
                         .align_y(Alignment::Center),
                     );
-                } else if *set_upstream && target_tag.is_none() {
+                } else if *set_upstream && !is_tag {
+                    let refspec = target_branch
+                        .map(|b| format!("refs/heads/{b}"))
+                        .unwrap_or_else(|| "HEAD".to_string());
                     col = col.push(view_banner(
                         crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeInfoBg),
                         icons::INFO,
-                        &tr_push_no_upstream(lang, remote_name),
+                        &tr_push_no_upstream(lang, remote_name, &refspec),
                     ));
                 }
 
@@ -368,7 +390,7 @@ impl ConsoleView {
                     tags_chk = tags_chk.on_toggle(Message::PushIncludeTagsToggled);
                 }
                 let mut opts_col = column![force_chk, tags_chk].spacing(6);
-                if target_tag.is_none() {
+                if !is_tag {
                     let mut up_chk = checkbox(*set_upstream)
                         .label(tr(lang, TextKey::PushSetUpstreamLabel))
                         .size(15)

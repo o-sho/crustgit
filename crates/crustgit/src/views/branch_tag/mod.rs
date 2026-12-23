@@ -226,6 +226,7 @@ pub(super) enum Message {
     FastForwardPull(String),
     OpenPullDialog,
     OpenPushDialog,
+    PushLocalBranch(String),
     OpenMerge(String),
     OpenLog(String),
     OpenCreateBranch {

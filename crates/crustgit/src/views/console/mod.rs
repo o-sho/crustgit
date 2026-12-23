@@ -56,6 +56,15 @@ pub enum CleanupMode {
     AllAndReset,
 }
 
+/// `ConsoleMode::Push` で `--target` から指定された Push 対象参照。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum PushTarget {
+    /// ローカルブランチ（`refs/heads/<name>`）。
+    Branch(String),
+    /// タグ（`refs/tags/<name>`）。
+    Tag(String),
+}
+
 /// 確認ダイアログの種別。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ConfirmDialog {
@@ -116,7 +125,7 @@ pub(super) enum ConsoleMode {
         set_upstream: bool,
         remote_name: String,
         remote_url: String,
-        target_tag: Option<String>,
+        target_ref: Option<PushTarget>,
     },
     /// クリーンアップ操作（`git clean`）。
     Cleanup {
@@ -325,8 +334,20 @@ impl ConsoleView {
                 let resolved = repo.default_remote();
                 let needs_remote_setup = resolved.is_none();
                 let default_remote = resolved.unwrap_or_else(|| "origin".to_string());
-                let set_upstream =
-                    target.is_none() && (needs_remote_setup || !repo.has_upstream_branch());
+                let target_ref = target.map(|t| {
+                    if let Some(branch) = t.strip_prefix("refs/heads/") {
+                        PushTarget::Branch(branch.to_string())
+                    } else if let Some(tag) = t.strip_prefix("refs/tags/") {
+                        PushTarget::Tag(tag.to_string())
+                    } else {
+                        PushTarget::Tag(t)
+                    }
+                });
+                let set_upstream = match &target_ref {
+                    None => needs_remote_setup || !repo.has_upstream_branch(),
+                    Some(PushTarget::Branch(_)) => true,
+                    Some(PushTarget::Tag(_)) => false,
+                };
                 ConsoleMode::Push {
                     force_with_lease: false,
                     include_tags: false,
@@ -334,7 +355,7 @@ impl ConsoleView {
                     set_upstream,
                     remote_name: default_remote,
                     remote_url: String::new(),
-                    target_tag: target,
+                    target_ref,
                 }
             }
             Action::Cleanup => ConsoleMode::Cleanup {
@@ -540,7 +561,7 @@ impl ConsoleView {
                 }
                 Ok(vec![args])
             }
-            // Push: タグPush・新規リモート追加・上流追跡設定・強制Pushフラグを解決
+            // Push: タグ/ブランチ指定Push・新規リモート追加・上流追跡設定・強制Pushフラグを解決
             ConsoleMode::Push {
                 force_with_lease,
                 include_tags,
@@ -548,9 +569,9 @@ impl ConsoleView {
                 set_upstream,
                 remote_name,
                 remote_url,
-                target_tag,
+                target_ref,
             } => {
-                if let Some(tag) = target_tag {
+                if let Some(PushTarget::Tag(tag)) = target_ref {
                     let r_name = remote_name.trim();
                     if validate_remote_name(r_name).is_err() {
                         return Err(tr(self.lang, TextKey::InvalidRemoteName).to_string());
@@ -569,6 +590,16 @@ impl ConsoleView {
                     ]);
                     return Ok(vec![push_args]);
                 }
+                let refspec = match target_ref {
+                    Some(PushTarget::Branch(branch)) => {
+                        if validate_git_ref_name(branch).is_err() {
+                            return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
+                        }
+                        format!("refs/heads/{branch}")
+                    }
+                    None => "HEAD".to_string(),
+                    Some(PushTarget::Tag(_)) => unreachable!(),
+                };
                 let mut cmds = Vec::new();
                 let mut push_args = vec!["push".to_string(), "--progress".to_string()];
                 let mut positional_remote: Option<String> = None;
@@ -605,6 +636,12 @@ impl ConsoleView {
                         push_args.push("-u".to_string());
                         positional_remote = Some(r_name.to_string());
                     }
+                } else if matches!(target_ref, Some(PushTarget::Branch(_))) {
+                    let r_name = remote_name.trim();
+                    if validate_remote_name(r_name).is_err() {
+                        return Err(tr(self.lang, TextKey::InvalidRemoteName).to_string());
+                    }
+                    positional_remote = Some(r_name.to_string());
                 }
                 if *force_with_lease {
                     push_args.push("--force-with-lease".to_string());
@@ -613,7 +650,7 @@ impl ConsoleView {
                     push_args.push("--tags".to_string());
                 }
                 if let Some(r_name) = positional_remote {
-                    push_args.extend(["--".to_string(), r_name, "HEAD".to_string()]);
+                    push_args.extend(["--".to_string(), r_name, refspec]);
                 }
                 cmds.push(push_args);
                 Ok(cmds)
@@ -987,7 +1024,13 @@ impl ConsoleView {
                     has_warning,
                 };
                 if exit_code != 0
-                    && matches!(self.mode, ConsoleMode::Push { .. })
+                    && matches!(
+                        self.mode,
+                        ConsoleMode::Push {
+                            target_ref: None,
+                            ..
+                        }
+                    )
                     && detect_push_rejected(&self.logs)
                 {
                     self.pull_reject_suggestion =

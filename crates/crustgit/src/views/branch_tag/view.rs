@@ -665,11 +665,18 @@ impl BranchTagView {
                         can_ff.then(|| Message::FastForwardPull(item.name.clone())),
                     ));
 
-                    let can_push = item.is_current && !locked;
+                    let can_push = can_push_local_branch(item, locked);
+                    let push_msg = if !can_push {
+                        None
+                    } else if item.is_current {
+                        Some(Message::OpenPushDialog)
+                    } else {
+                        Some(Message::PushLocalBranch(item.name.clone()))
+                    };
                     items = items.push(menu_item(
                         icons::CLOUD_UPLOAD,
                         "Push...",
-                        can_push.then_some(Message::OpenPushDialog),
+                        push_msg,
                     ));
 
                     let merge_label = merge_into_label(current_branch);
@@ -1343,6 +1350,12 @@ fn row_meta<'a>(item: &'a RefItem, colors: &ListRowColors) -> Element<'a, Messag
     .spacing(10)
     .align_y(Alignment::Center)
     .into()
+}
+
+/// ローカルブランチの `Push...` メニュー項目が活性かどうかを判定します。
+/// カレントブランチ、未追跡ブランチ、またはリモートで削除されたブランチ（`[gone]`）の場合に有効です。
+pub(super) fn can_push_local_branch(item: &RefItem, locked: bool) -> bool {
+    (item.is_current || item.upstream.is_none() || item.is_gone) && !locked
 }
 
 /// コンテキストメニューの「Merge into '<current>'」ラベルを生成します（長いブランチ名は中央省略）。

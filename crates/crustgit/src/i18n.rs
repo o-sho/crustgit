@@ -1155,10 +1155,12 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
     }
 }
 
-pub fn tr_push_no_upstream(lang: Lang, remote: &str) -> String {
+pub fn tr_push_no_upstream(lang: Lang, remote: &str, refspec: &str) -> String {
     match lang {
-        Lang::Ja => format!("追跡ブランチが未設定のため '-u {remote} HEAD' で Push します"),
-        Lang::En => format!("No upstream branch configured. Will push with '-u {remote} HEAD'."),
+        Lang::Ja => format!("追跡ブランチが未設定のため '-u {remote} {refspec}' で Push します"),
+        Lang::En => {
+            format!("No upstream branch configured. Will push with '-u {remote} {refspec}'.")
+        }
     }
 }
 

@@ -283,6 +283,15 @@ impl BranchTagView {
                     self.working_dir.to_string_lossy().to_string(),
                 ]);
             }
+            Message::PushLocalBranch(name) => {
+                self.context_menu = None;
+                return self.dispatch_console(vec![
+                    "push".to_string(),
+                    self.working_dir.to_string_lossy().to_string(),
+                    "--target".to_string(),
+                    format!("refs/heads/{name}"),
+                ]);
+            }
             Message::OpenMerge(target) => {
                 self.context_menu = None;
                 return self.dispatch_console(vec![

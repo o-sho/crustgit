@@ -499,7 +499,8 @@ enum ViewState<T> {
   - `[Execute]` は `Configuring` フェーズのみ表示し、完了後は結果バッジと `[Copy Log]` を表示する。
 - **Push / Pull 事前検知**:
   - Push 時:
-    - `git remote` が空なら URL 入力モードへ遷移し、`remote add` → `push -u <remote> HEAD` をチェーン実行する。
+    - `git remote` が空なら URL 入力モードへ遷移し、`remote add` → `push -u <remote> <HEAD|refs/heads/<branch>>` をチェーン実行する。
+    - `--target` 解決: `refs/heads/<branch>` はブランチ Push（`-u` 既定 ON、拒否時のカレント Pull 提案は抑止）、`refs/tags/<tag>` またはプレフィックスなしはタグ Push。
     - リモートあり・`@{u}` 未設定時は自動で `-u <remote> HEAD` を付与する。
   - Pull 時:
     - `git status --porcelain`（未コミット変更）と `git rev-list --count @{u}..HEAD`（未プッシュ件数）を取得する。

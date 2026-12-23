@@ -279,7 +279,7 @@ fn test_console_push_switch_merge_delete_remote_branch_double_dash() {
         set_upstream: true,
         remote_name: "origin".to_string(),
         remote_url: "https://github.com/user/repo.git".to_string(),
-        target_tag: None,
+        target_ref: None,
     };
     assert_eq!(
         view.build_git_commands().unwrap(),
@@ -350,7 +350,7 @@ fn test_console_mode_requires_askpass() {
         set_upstream: false,
         remote_name: String::new(),
         remote_url: String::new(),
-        target_tag: None,
+        target_ref: None,
     }
     .requires_askpass());
     assert!(ConsoleMode::DeleteRemoteBranch {
@@ -398,7 +398,7 @@ fn test_console_mode_requires_index_lock() {
         set_upstream: false,
         remote_name: String::new(),
         remote_url: String::new(),
-        target_tag: None,
+        target_ref: None,
     }
     .requires_index_lock());
     assert!(!ConsoleMode::Fetch {
@@ -695,4 +695,105 @@ fn test_pull_autostash_conflict_with_exit_code_zero_sets_flag() {
         has_warning: false,
     });
     assert!(!ok_view.pull_conflict_detected);
+}
+
+#[test]
+fn test_push_target_branch_and_tag_build_commands() {
+    let mut branch_view = ConsoleView::new(
+        Action::Push,
+        PathBuf::from("/tmp"),
+        PathBuf::from("/tmp"),
+        Some("refs/heads/feature/new".to_string()),
+        false,
+    );
+    if let ConsoleMode::Push {
+        needs_remote_setup,
+        remote_name,
+        target_ref,
+        set_upstream,
+        ..
+    } = &mut branch_view.mode
+    {
+        *needs_remote_setup = false;
+        *remote_name = "origin".to_string();
+        assert_eq!(
+            target_ref.as_ref(),
+            Some(&PushTarget::Branch("feature/new".to_string()))
+        );
+        assert!(*set_upstream);
+    } else {
+        panic!("expected ConsoleMode::Push");
+    }
+
+    // 既定: -u 付きで完全修飾 refs/heads/<branch> を Push
+    assert_eq!(
+        branch_view.build_git_commands().unwrap(),
+        vec![vec![
+            "push",
+            "--progress",
+            "-u",
+            "--",
+            "origin",
+            "refs/heads/feature/new",
+        ]]
+    );
+
+    // -u OFF + --force-with-lease + --tags
+    let _ = branch_view.update(Message::PushSetUpstreamToggled(false));
+    let _ = branch_view.update(Message::PushForceWithLeaseToggled(true));
+    let _ = branch_view.update(Message::PushIncludeTagsToggled(true));
+    assert_eq!(
+        branch_view.build_git_commands().unwrap(),
+        vec![vec![
+            "push",
+            "--progress",
+            "--force-with-lease",
+            "--tags",
+            "--",
+            "origin",
+            "refs/heads/feature/new",
+        ]]
+    );
+
+    // 非カレントブランチの Push 拒否時は、カレントに対する Pull 提案を抑止する
+    branch_view.handle_stream_event(GitStreamEvent::AppendLine(
+        " ! [rejected] feature/new -> feature/new (non-fast-forward)".to_string(),
+    ));
+    branch_view.handle_stream_event(GitStreamEvent::Finished {
+        exit_code: 1,
+        has_warning: false,
+    });
+    assert_eq!(
+        branch_view.pull_reject_suggestion,
+        PullRejectSuggestion::None
+    );
+
+    // プレフィックスなし --target は既存互換でタグとして解釈する
+    let mut tag_view = ConsoleView::new(
+        Action::Push,
+        PathBuf::from("/tmp"),
+        PathBuf::from("/tmp"),
+        Some("v1.0.0".to_string()),
+        false,
+    );
+    if let ConsoleMode::Push {
+        remote_name,
+        target_ref,
+        set_upstream,
+        ..
+    } = &mut tag_view.mode
+    {
+        *remote_name = "origin".to_string();
+        assert_eq!(
+            target_ref.as_ref(),
+            Some(&PushTarget::Tag("v1.0.0".to_string()))
+        );
+        assert!(!*set_upstream);
+    } else {
+        panic!("expected ConsoleMode::Push");
+    }
+    assert_eq!(
+        tag_view.build_git_commands().unwrap(),
+        vec![vec!["push", "--progress", "--", "origin", "refs/tags/v1.0.0"]]
+    );
 }

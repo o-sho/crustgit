@@ -667,3 +667,28 @@ fn test_format_commit_tooltip() {
     assert!(format_commit_tooltip("").is_none());
     assert!(format_commit_tooltip("Alice\x1f\x1f2026/12/22 10:20:30\x1fmsg\n").is_none());
 }
+
+#[test]
+fn test_can_push_local_branch() {
+    use super::view::can_push_local_branch;
+
+    let mut current_tracked = make_dummy_item("main");
+    current_tracked.is_current = true;
+    current_tracked.upstream = Some("origin/main".to_string());
+    assert!(can_push_local_branch(&current_tracked, false));
+    assert!(!can_push_local_branch(&current_tracked, true));
+
+    let mut other_tracked = make_dummy_item("develop");
+    other_tracked.upstream = Some("origin/develop".to_string());
+    assert!(!can_push_local_branch(&other_tracked, false));
+
+    let untracked = make_dummy_item("feature/local-only");
+    assert!(can_push_local_branch(&untracked, false));
+    assert!(!can_push_local_branch(&untracked, true));
+
+    let mut gone = make_dummy_item("feature/deleted-on-remote");
+    gone.is_gone = true;
+    gone.upstream = None;
+    assert!(can_push_local_branch(&gone, false));
+    assert!(!can_push_local_branch(&gone, true));
+}
