@@ -628,7 +628,7 @@ Select Date Range画面
 - **タブ構成・スクロール領域**:
   - **上部固定ヘッダー**:
     - `[icon] Branch / Tag | <path>`
-    - 検索バー（`Filter branches / tags...`、入力時のみクリアボタン `[x]` 表示）
+    - 検索バー（`Filter branches / tags...`、クリア用 `x` ボタン付き）
     - `[Fetch]` ボタン、`[↻]`（Refresh）ボタン
     - 状態バナー（特殊状態時・Detached HEAD 時・Single-branch クローン時のみ）
     - タブ切り替えバー（`Branches (N)` / `Tags (N)`、各件数はフィルタ後の表示件数に連動）

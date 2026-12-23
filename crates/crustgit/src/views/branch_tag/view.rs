@@ -150,23 +150,19 @@ impl BranchTagView {
             }
         };
 
-        let mut search_row = row![
+        let search_row = row![
             text_input("Filter branches / tags...", &self.search_query)
                 .on_input(Message::SearchChanged)
                 .width(Length::Fill)
                 .size(13),
+            button(text("x").size(12))
+                .padding([3, 6])
+                .on_press(Message::ClearSearch),
+            fetch_btn,
+            refresh_btn,
         ]
         .spacing(6)
         .align_y(Alignment::Center);
-
-        if !self.search_query.is_empty() {
-            search_row = search_row.push(
-                button(text(tr(self.lang, TextKey::ClearButton)).size(12))
-                    .padding([3, 8])
-                    .on_press(Message::ClearSearch),
-            );
-        }
-        search_row = search_row.push(fetch_btn).push(refresh_btn);
 
         let mut col = column![title_row, search_row].spacing(8).width(Length::Fill);
 
