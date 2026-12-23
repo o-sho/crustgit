@@ -1542,22 +1542,35 @@ impl LogsViewApp {
         .width(Length::Fill)
         .max_height(140.0);
 
-        let mut body = Column::new()
+        let mut content = Column::new()
             .spacing(10)
-            .width(Length::Fixed(modal_width))
-            .push(title_row)
+            .width(Length::Fill)
             .push(summary_box);
 
         if !summary.steps.is_empty() {
-            body = body.push(self.view_result_steps(&summary.steps));
+            content = content.push(self.view_result_steps(&summary.steps));
         }
         if let Some(detail) = summary
             .detail_output
             .as_deref()
             .filter(|s| !s.trim().is_empty())
         {
-            body = body.push(self.view_result_detail(detail, state.details_expanded));
+            content = content.push(self.view_result_detail(detail, state.details_expanded));
         }
+
+        let scroll_body = container(
+            scrollable(content)
+                .width(Length::Fill)
+                .height(Length::Shrink),
+        )
+        .width(Length::Fill)
+        .max_height((self.window_height - 140.0).max(160.0));
+
+        let mut body = Column::new()
+            .spacing(10)
+            .width(Length::Fixed(modal_width))
+            .push(title_row)
+            .push(scroll_body);
 
         let mut footer = Row::new().spacing(8).align_y(Alignment::Center);
         let copy_btn = if state.copied {

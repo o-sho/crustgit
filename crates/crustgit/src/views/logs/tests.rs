@@ -2187,8 +2187,35 @@ fn test_run_cherry_pick_sync_second_commit_non_conflict_failure() {
     assert_eq!(summary.steps[0].status, ActionStepStatus::Succeeded);
     assert_eq!(summary.steps[1].status, ActionStepStatus::Failed);
     assert_eq!(summary.steps[2].status, ActionStepStatus::Pending);
+    assert!(
+        GitRepo::new(&dir).special_status().is_none(),
+        "CHERRY_PICK_HEAD should be cleaned up after non-conflict failure"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_format_command_output_sanitizes_and_masks_url_credentials() {
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+
+    let output = std::process::Output {
+        status: std::process::ExitStatus::from_raw(1),
+        stdout: b"\x1b[32mApplied\x1b[0m\tfile.txt\r\n".to_vec(),
+        stderr: b"\x1b[31mfatal:\x1b[0m unable to access 'https://user:secret_pass@example.com/org/repo.git/'\x07\n".to_vec(),
+    };
+
+    let formatted = format_command_output("git push origin main", &output);
+    assert!(formatted.starts_with("> git push origin main\n"));
+    assert!(formatted.contains("Applied    file.txt"));
+    assert!(!formatted.contains('\t'));
+    assert!(!formatted.contains("\x1b["));
+    assert!(!formatted.contains('\x07'));
+    assert!(!formatted.contains("secret_pass"));
+    assert!(formatted.contains("https://***@example.com/org/repo.git/"));
 }
 
 #[test]

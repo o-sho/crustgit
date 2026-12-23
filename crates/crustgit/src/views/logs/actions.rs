@@ -13,7 +13,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Task};
 
 use crate::fonts::ICON_FONT;
-use crate::git::output::{decode_git_output, format_git_command_error};
+use crate::git::output::{decode_git_output, format_git_command_error, sanitize_display_text};
 use crate::git::refs::RefTargetKind;
 use crate::git::repo::GitRepo;
 use crate::i18n::{
@@ -564,7 +564,7 @@ pub fn compute_ancestor_cache(working_dir: &Path, key: &[String]) -> (bool, bool
 }
 
 /// 実行コマンド文字列と `std::process::Output` から詳細出力ログを整形します。
-fn format_command_output(command_line: &str, output: &std::process::Output) -> String {
+pub(super) fn format_command_output(command_line: &str, output: &std::process::Output) -> String {
     let mut parts = vec![format!("> {command_line}")];
     let stdout = decode_git_output(&output.stdout);
     if !stdout.trim().is_empty() {
@@ -574,12 +574,12 @@ fn format_command_output(command_line: &str, output: &std::process::Output) -> S
     if !stderr.trim().is_empty() {
         parts.push(stderr.trim_end().to_string());
     }
-    parts.join("\n")
+    sanitize_display_text(&parts.join("\n"))
 }
 
 /// 実行コマンド文字列と起動エラーから詳細出力ログを整形します。
 fn format_command_spawn_error(command_line: &str, err: &std::io::Error) -> String {
-    format!("> {command_line}\n{err}")
+    sanitize_display_text(&format!("> {command_line}\n{err}"))
 }
 
 /// Git コマンド失敗出力からサマリー表示用の短い要約（先頭の非空行）を抽出します。
@@ -721,10 +721,16 @@ pub(super) fn run_revert_sync(
                 });
             }
             Ok(o) => {
-                let is_conflict = GitRepo::new(working_dir)
+                let repo = GitRepo::new(working_dir);
+                let has_revert_head = repo
                     .git_dir()
                     .is_some_and(|d| d.join("REVERT_HEAD").exists());
+                let is_conflict = has_revert_head && repo.has_unmerged_files();
                 log_chunks.push(format_command_output(&cmd_desc, &o));
+                // 空コミット停止等の非コンフリクト停止で REVERT_HEAD が残留した場合は自動クリーンアップする
+                if has_revert_head && !is_conflict {
+                    let _ = repo.command(false).args(["revert", "--abort"]).output();
+                }
                 return build_revert_abort_outcome(
                     working_dir,
                     commits_newest_first,
@@ -799,11 +805,18 @@ pub(super) fn run_cherry_pick_sync(
             }
             Ok(o) => {
                 let repo = GitRepo::new(working_dir);
-                let is_conflict = repo
+                let has_cp_head = repo
                     .git_dir()
-                    .is_some_and(|d| d.join("CHERRY_PICK_HEAD").exists())
-                    && repo.has_unmerged_files();
+                    .is_some_and(|d| d.join("CHERRY_PICK_HEAD").exists());
+                let is_conflict = has_cp_head && repo.has_unmerged_files();
                 log_chunks.push(format_command_output(&cmd_desc, &o));
+                // 空コミット停止等の非コンフリクト停止で CHERRY_PICK_HEAD が残留した場合は自動クリーンアップする
+                if has_cp_head && !is_conflict {
+                    let _ = repo
+                        .command(false)
+                        .args(["cherry-pick", "--abort"])
+                        .output();
+                }
                 return build_cherry_pick_abort_outcome(
                     commits_oldest_first,
                     idx,
