@@ -647,13 +647,18 @@ impl LogsViewApp {
                 );
             }
 
-            let full_msg_raw = if c.body.trim().is_empty() {
-                c.subject.clone()
-            } else {
-                format!("{}\n\n{}", c.subject, c.body.trim_end())
-            };
-            let full_msg = crate::git::output::sanitize_display_text(&full_msg_raw);
-            col = col.push(text(full_msg).size(13));
+            let subject = crate::git::output::sanitize_display_text(&c.subject);
+            col = col.push(
+                text(subject)
+                    .size(13)
+                    .font(crate::fonts::ui_bold_font()),
+            );
+            let body_trimmed = c.body.trim_end();
+            if !body_trimmed.trim().is_empty() {
+                let body = crate::git::output::sanitize_display_text(body_trimmed);
+                col = col.push(Space::new().height(Length::Fixed(4.0)));
+                col = col.push(text(body).size(13));
+            }
 
             if c.is_merge() && !self.merged_sub_commits.is_empty() {
                 let secondary =
