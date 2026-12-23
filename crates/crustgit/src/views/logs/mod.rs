@@ -22,7 +22,7 @@ use iced::{Pixels, Point, Subscription, Task};
 use crate::i18n::{tr, Lang, TextKey};
 use crate::selection::SelectionState;
 use crate::settings::AppSettings;
-use crate::views::table_utils::{
+use crate::views::components::table_utils::{
     app_default_font, fit_text_with_ellipsis, FilesColTarget, FilesTableColumns,
 };
 

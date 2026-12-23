@@ -87,7 +87,7 @@ pub(super) enum ActiveModal {
     /// 過去のコミットメッセージ履歴選択モーダル。
     CommitHistory,
     /// Stash 作成モーダル。
-    CreateStash(crate::views::stash::CreateStashState),
+    CreateStash(crate::views::components::create_stash::CreateStashState),
     /// Submodule コンフリクト解消後の同期案内モーダル。
     SubmoduleConflictResolved(Vec<String>),
     /// `Resolve Current` 実行時にコンフリクトマーカーが残存していた場合の確認モーダル。
@@ -224,7 +224,7 @@ pub enum Message {
     /// Log ボタン押下（現在のブランチの Logs 画面を起動）。
     OpenLog,
     /// Create Stash モーダル内メッセージ。
-    CreateStash(crate::views::stash::CreateStashMsg),
+    CreateStash(crate::views::components::create_stash::CreateStashMsg),
     /// Message History モーダルを開く。
     OpenCommitHistory,
     /// Message History からメッセージを選択。

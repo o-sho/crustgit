@@ -23,7 +23,7 @@ use crate::git::output::decode_git_output;
 use crate::git::repo::GitRepo;
 use crate::i18n::{tr, Lang, TextKey};
 use crate::settings::{detect_external_tools, AppSettings, DetectedTools, DiffMergeToolKind};
-use crate::views::table_utils::cached_text;
+use crate::views::components::table_utils::cached_text;
 
 /// 作業ツリー上のファイルを直接読み込むための特別リビジョン識別子。
 pub const WORKING_TREE_REV: &str = "WORKING_TREE";

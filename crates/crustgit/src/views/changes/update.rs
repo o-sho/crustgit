@@ -569,7 +569,7 @@ impl ChangesApp {
             }
             Message::OpenStashTodo => {
                 self.active_modal = Some(ActiveModal::CreateStash(
-                    crate::views::stash::CreateStashState::new(self.working_dir.clone()),
+                    crate::views::components::create_stash::CreateStashState::new(self.working_dir.clone()),
                 ));
             }
             Message::OpenStashManagerTodo => {
@@ -598,17 +598,17 @@ impl ChangesApp {
                 if let Some(ActiveModal::CreateStash(state)) = &mut self.active_modal {
                     let (task, outcome) = state.update(msg);
                     match outcome {
-                        crate::views::stash::CreateStashOutcome::Open => {
+                        crate::views::components::create_stash::CreateStashOutcome::Open => {
                             return task.map(Message::CreateStash);
                         }
-                        crate::views::stash::CreateStashOutcome::Closed => {
+                        crate::views::components::create_stash::CreateStashOutcome::Closed => {
                             self.active_modal = None;
                         }
-                        crate::views::stash::CreateStashOutcome::Created => {
+                        crate::views::components::create_stash::CreateStashOutcome::Created => {
                             self.active_modal = None;
                             return self.update(Message::Refresh);
                         }
-                        crate::views::stash::CreateStashOutcome::NoChanges => {
+                        crate::views::components::create_stash::CreateStashOutcome::NoChanges => {
                             self.active_modal = Some(ActiveModal::Error(
                                 crate::i18n::tr(
                                     self.lang(),
@@ -617,7 +617,7 @@ impl ChangesApp {
                                 .to_string(),
                             ));
                         }
-                        crate::views::stash::CreateStashOutcome::Failed(e) => {
+                        crate::views::components::create_stash::CreateStashOutcome::Failed(e) => {
                             self.active_modal = Some(ActiveModal::Error(e));
                         }
                     }

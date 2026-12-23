@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 
 use crate::git::repo::GitRepo;
 use crate::views::compute_fixed_virtual_window;
-use crate::views::table_utils::measure_text_width;
+use crate::views::components::table_utils::measure_text_width;
 
 use super::*;
 use super::actions::*;
@@ -504,7 +504,7 @@ fn move_to_parent_commit_selects_in_list_or_falls_back_to_surrounding() {
 
 #[test]
 fn test_fit_text_with_ellipsis_respects_measured_width() {
-    use crate::views::table_utils::fit_text_with_ellipsis;
+    use crate::views::components::table_utils::fit_text_with_ellipsis;
     let font = iced::Font::DEFAULT;
     let size = Pixels(13.0);
     let sample = "gh-161311: Fix introductory text in `collections.abc` and related docs";

@@ -25,7 +25,7 @@ use crate::i18n::{tr, Lang, TextKey};
 use crate::logger;
 use crate::settings::AppSettings;
 use crate::views::badge_container;
-use crate::views::table_utils::cached_text;
+use crate::views::components::table_utils::cached_text;
 
 /// Merge 画面のデフォルトウィンドウ幅。
 const DEFAULT_WINDOW_WIDTH: f32 = 900.0;
@@ -1140,7 +1140,7 @@ impl MergeViewApp {
             if let Some(editor_content) = self.manual_editors.get(&index) {
                 card_col = card_col.push(
                     container(
-                        crate::views::multiline_editor::scrollable_text_editor(editor_content)
+                        crate::views::components::multiline_editor::scrollable_text_editor(editor_content)
                             .font(mono)
                             .on_action(move |action| Message::ManualEditorAction(index, action))
                             .style(|theme: &iced::Theme, status| {

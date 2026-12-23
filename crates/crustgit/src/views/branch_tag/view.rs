@@ -14,7 +14,7 @@ use crate::i18n::{
     tr_force_delete_branch_confirm, tr_use_upstream_latest, TextKey,
 };
 use crate::views::{badge_container, icon_menu_button};
-use crate::views::table_utils::ellipsized_text;
+use crate::views::components::table_utils::ellipsized_text;
 
 use super::{
     ActiveTab, BranchTagView, ContextMenuState, CreateBranchDialogState, DeleteConfirmKind,

@@ -821,13 +821,13 @@ impl ChangesApp {
         let mut path_row = row![].spacing(0).align_y(Alignment::Center);
         if let Some(dir) = dir_opt {
             path_row = path_row.push(
-                crate::views::table_utils::cached_text(dir)
+                crate::views::components::table_utils::cached_text(dir)
                     .size(13)
                     .color(colors.text_muted),
             );
         }
         path_row = path_row.push(
-            crate::views::table_utils::cached_text(display_name)
+            crate::views::components::table_utils::cached_text(display_name)
                 .size(13)
                 .color(colors.text_primary),
         );
@@ -849,7 +849,7 @@ impl ChangesApp {
             let max_old_chars = (max_total_chars / 2).max(20);
             let display_old = truncate_path_middle(old, max_old_chars);
             row_content = row_content.push(
-                crate::views::table_utils::cached_text(format!("[← {display_old}]"))
+                crate::views::components::table_utils::cached_text(format!("[← {display_old}]"))
                     .size(13)
                     .color(colors.text_muted),
             );
@@ -860,7 +860,7 @@ impl ChangesApp {
                 let old_c = short_submodule_commit(sub.old_commit.as_deref());
                 let new_c = short_submodule_commit(sub.new_commit.as_deref());
                 row_content = row_content.push(
-                    crate::views::table_utils::cached_text(format!(
+                    crate::views::components::table_utils::cached_text(format!(
                         "[Submodule: {old_c} → {new_c}]"
                     ))
                     .size(13)
@@ -869,7 +869,7 @@ impl ChangesApp {
             } else {
                 if sub.has_modified_content {
                     row_content = row_content.push(
-                        crate::views::table_utils::cached_text(format!(
+                        crate::views::components::table_utils::cached_text(format!(
                             "[{}]",
                             tr(lang, TextKey::SubmoduleModifiedContent)
                         ))
@@ -879,7 +879,7 @@ impl ChangesApp {
                 }
                 if sub.has_untracked_content {
                     row_content = row_content.push(
-                        crate::views::table_utils::cached_text(format!(
+                        crate::views::components::table_utils::cached_text(format!(
                             "[{}]",
                             tr(lang, TextKey::SubmoduleUntrackedContent)
                         ))
@@ -978,7 +978,7 @@ impl ChangesApp {
         // 複数行対応のコミットボディ入力欄（フッター内の残余高さを埋める Fill 要素）
         col = col.push(
             container(
-                crate::views::multiline_editor::scrollable_text_editor(&self.commit_body)
+                crate::views::components::multiline_editor::scrollable_text_editor(&self.commit_body)
                     .placeholder(tr(lang, TextKey::CommitMessagePlaceholder))
                     .on_action(Message::CommitBodyAction)
                     .size(13)

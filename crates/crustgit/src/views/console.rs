@@ -24,7 +24,7 @@ use crate::git::validate::{
     sanitize_dir_name_input, sanitize_url_input, validate_clone_dir_name, validate_git_ref_name,
     validate_git_url, validate_remote_name,
 };
-use crate::views::ansi::{infer_line_fallback_color, parse_ansi_line};
+use crate::views::components::ansi::{infer_line_fallback_color, parse_ansi_line};
 use crate::i18n::{
     tr, tr_failed_remove_index_lock, tr_pull_unpushed_banner, tr_push_no_upstream, tr_ref_conflict,
     Lang, TextKey,

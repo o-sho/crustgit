@@ -12,7 +12,7 @@ use iced::{Alignment, Background, Border, Element, Length, Pixels};
 use crate::fonts::{icons, ICON_FONT};
 use crate::i18n::{tr, TextKey};
 use crate::settings::DiffMergeToolKind;
-use crate::views::table_utils::{
+use crate::views::components::table_utils::{
     app_default_font, col_resize_handle, ellipsized_text, measure_text_width, FilesColTarget,
 };
 use crate::views::{
