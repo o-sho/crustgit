@@ -595,6 +595,7 @@ impl BranchTagView {
         menu: &'a ContextMenuState,
         locked: bool,
     ) -> Element<'a, Message> {
+        let busy = locked || self.loading;
         let mut items = Column::new().spacing(2).width(260.0);
 
         if locked {
@@ -625,7 +626,7 @@ impl BranchTagView {
                     .iter()
                     .find(|b| b.name == menu.item_name)
                 {
-                    let can_switch = !item.is_current && !locked;
+                    let can_switch = !item.is_current && !busy;
                     items = items.push(menu_item(
                         icons::SWAP_HORIZONTAL,
                         "Switch",
@@ -640,14 +641,14 @@ impl BranchTagView {
                     items = items.push(menu_item(
                         icons::GIT_BRANCH,
                         "Create new branch...",
-                        (!locked).then(|| Message::OpenCreateBranch {
+                        (!busy).then(|| Message::OpenCreateBranch {
                             base_ref: format!("refs/heads/{}", item.name),
                             behind_upstream,
                             force_no_track: false,
                         }),
                     ));
 
-                    let can_pull = item.is_current && item.upstream.is_some() && !locked;
+                    let can_pull = item.is_current && item.upstream.is_some() && !busy;
                     items = items.push(menu_item(
                         icons::DOWNLOAD,
                         "Pull...",
@@ -658,14 +659,14 @@ impl BranchTagView {
                         && item.upstream.is_some()
                         && item.ahead == 0
                         && item.behind >= 1
-                        && !locked;
+                        && !busy;
                     items = items.push(menu_item(
                         icons::DOWNLOAD,
                         tr(self.lang, TextKey::FastForwardPull),
                         can_ff.then(|| Message::FastForwardPull(item.name.clone())),
                     ));
 
-                    let can_push = can_push_local_branch(item, locked);
+                    let can_push = can_push_local_branch(item, busy);
                     let push_msg = if !can_push {
                         None
                     } else if item.is_current {
@@ -680,7 +681,7 @@ impl BranchTagView {
                     ));
 
                     let merge_label = merge_into_label(current_branch);
-                    let can_merge = !item.is_current && current_branch.is_some() && !locked;
+                    let can_merge = !item.is_current && current_branch.is_some() && !busy;
                     items = items.push(menu_item(
                         icons::MERGE,
                         merge_label,
@@ -690,7 +691,7 @@ impl BranchTagView {
                     items = items.push(menu_item(
                         icons::LOG,
                         "Log",
-                        (!locked).then(|| Message::OpenLog(item.name.clone())),
+                        (!busy).then(|| Message::OpenLog(item.name.clone())),
                     ));
 
                     items = items.push(menu_item(
@@ -709,14 +710,14 @@ impl BranchTagView {
                     let can_rename = item.name != "main"
                         && item.name != "master"
                         && (item.upstream.is_none() || item.is_gone)
-                        && !locked;
+                        && !busy;
                     items = items.push(menu_item(
                         icons::PENCIL,
                         "Rename",
                         can_rename.then(|| Message::OpenRenameBranch(item.name.clone())),
                     ));
 
-                    let can_delete = !item.is_current && !locked;
+                    let can_delete = !item.is_current && !busy;
                     items = items.push(menu_item(
                         icons::TRASH,
                         "Delete",
@@ -740,7 +741,7 @@ impl BranchTagView {
                         b.upstream.as_deref() == Some(item.name.as_str()) || b.name == local_short
                     });
 
-                    let can_track = !already_tracked_or_exists && !locked;
+                    let can_track = !already_tracked_or_exists && !busy;
                     items = items.push(menu_item(
                         icons::SWAP_HORIZONTAL,
                         "Switch (Create local track)",
@@ -756,7 +757,7 @@ impl BranchTagView {
                     items = items.push(menu_item(
                         icons::GIT_BRANCH,
                         "Create new branch...",
-                        (!locked).then(|| Message::OpenCreateBranch {
+                        (!busy).then(|| Message::OpenCreateBranch {
                             base_ref: format!("refs/remotes/{}", item.name),
                             behind_upstream: None,
                             force_no_track: true,
@@ -767,14 +768,14 @@ impl BranchTagView {
                     items = items.push(menu_item(
                         icons::MERGE,
                         merge_label,
-                        (current_branch.is_some() && !locked)
+                        (current_branch.is_some() && !busy)
                             .then(|| Message::OpenMerge(format!("refs/remotes/{}", item.name))),
                     ));
 
                     items = items.push(menu_item(
                         icons::LOG,
                         "Log",
-                        (!locked).then(|| Message::OpenLog(item.name.clone())),
+                        (!busy).then(|| Message::OpenLog(item.name.clone())),
                     ));
 
                     items = items.push(menu_item(
@@ -806,7 +807,7 @@ impl BranchTagView {
                         && branch_part != "master"
                         && !is_init_default
                         && !is_protected
-                        && !locked;
+                        && !busy;
                     items = items.push(menu_item(
                         icons::TRASH,
                         "Delete",
@@ -824,7 +825,7 @@ impl BranchTagView {
                     items = items.push(menu_item(
                         icons::GIT_BRANCH,
                         "Create new branch...",
-                        (!locked).then(|| Message::OpenCreateBranch {
+                        (!busy).then(|| Message::OpenCreateBranch {
                             base_ref: format!("refs/tags/{}", item.name),
                             behind_upstream: None,
                             force_no_track: false,
@@ -833,12 +834,12 @@ impl BranchTagView {
                     items = items.push(menu_item(
                         icons::SWAP_HORIZONTAL,
                         tr(self.lang, TextKey::SwitchDetachedPreview),
-                        (!locked).then(|| Message::SwitchTag(item.name.clone())),
+                        (!busy).then(|| Message::SwitchTag(item.name.clone())),
                     ));
                     items = items.push(menu_item(
                         icons::CLOUD_UPLOAD,
                         "Push to remote",
-                        (item.is_unpushed_tag && !locked)
+                        (item.is_unpushed_tag && !busy)
                             .then(|| Message::PushTag(item.name.clone())),
                     ));
                     items = items.push(menu_item(
@@ -855,7 +856,7 @@ impl BranchTagView {
                     items = items.push(menu_item(
                         icons::TRASH,
                         "Delete",
-                        (!locked)
+                        (!busy)
                             .then(|| Message::RequestDeleteTag(item.name.clone(), item.is_unpushed_tag)),
                     ));
                 }

@@ -96,7 +96,6 @@ impl BranchTagView {
                 }
             }
             Message::DispatchExited => {
-                self.loading = false;
                 return self.trigger_refresh();
             }
             Message::SearchChanged(q) => {
@@ -212,6 +211,7 @@ impl BranchTagView {
             }
             Message::FetchAllBranchesConfigured(res) => match res {
                 Ok(()) => {
+                    self.loading = false;
                     return self.dispatch_console(vec![
                         "fetch".to_string(),
                         self.working_dir.to_string_lossy().to_string(),
@@ -225,7 +225,7 @@ impl BranchTagView {
             },
             Message::OpenChanges => {
                 self.context_menu = None;
-                return self.dispatch_console(vec![
+                self.spawn_subapp(vec![
                     "changes".to_string(),
                     self.working_dir.to_string_lossy().to_string(),
                 ]);
@@ -303,7 +303,7 @@ impl BranchTagView {
             }
             Message::OpenLog(target) => {
                 self.context_menu = None;
-                return self.dispatch_console(vec![
+                self.spawn_subapp(vec![
                     "logs".to_string(),
                     self.working_dir.to_string_lossy().to_string(),
                     "--target".to_string(),

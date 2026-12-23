@@ -696,10 +696,9 @@ impl BranchTagView {
         )
     }
 
-    /// 現在の実行バイナリ自身を別サブコマンド（`fetch`, `switch`, `pull`, `push`, `merge`, `logs` 等）として
+    /// 現在の実行バイナリ自身を別サブコマンド（`fetch`, `switch`, `pull`, `push`, `merge`, `delete-remote-branch` 等）として
     /// 子プロセス起動し、終了を待機した後に画面をリフレッシュします。
     fn dispatch_console(&mut self, args: Vec<String>) -> Task<Message> {
-        self.loading = true;
         Task::perform(
             async move {
                 let (tx, rx) = oneshot::channel();
@@ -740,6 +739,40 @@ impl BranchTagView {
             },
             |_| Message::DispatchExited,
         )
+    }
+
+    /// 独立ウィンドウとして開くサブコマンド（`logs`, `changes` 等）を非ブロッキングで起動します。
+    ///
+    /// `self.loading` は変更せず、子プロセスの終了も待機しません。
+    fn spawn_subapp(&self, args: Vec<String>) {
+        #[cfg(test)]
+        {
+            let _ = args;
+        }
+        #[cfg(not(test))]
+        match std::env::current_exe() {
+            Ok(exe) => {
+                if let Err(e) = std::process::Command::new(&exe).args(&args).spawn() {
+                    logger::log_line(
+                        "ERROR",
+                        &format!(
+                            "Failed to spawn `{}` with args {:?}: {e}",
+                            exe.display(),
+                            args
+                        ),
+                    );
+                }
+            }
+            Err(e) => {
+                logger::log_line(
+                    "ERROR",
+                    &format!(
+                        "Failed to resolve current executable for args {:?}: {e}",
+                        args
+                    ),
+                );
+            }
+        }
     }
 
     /// `RefSection` とインデックスから対応する `RefItem` を参照します。

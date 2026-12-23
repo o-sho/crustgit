@@ -692,3 +692,24 @@ fn test_can_push_local_branch() {
     assert!(can_push_local_branch(&gone, false));
     assert!(!can_push_local_branch(&gone, true));
 }
+
+#[test]
+fn test_open_log_and_changes_do_not_set_loading() {
+    let mut view = make_test_view();
+    view.loading = false;
+
+    let _ = view.update(Message::OpenLog("main".to_string()));
+    assert!(!view.loading);
+
+    let _ = view.update(Message::OpenChanges);
+    assert!(!view.loading);
+}
+
+#[test]
+fn test_fetch_all_branches_configured_clears_loading() {
+    let mut view = make_test_view();
+    view.loading = true;
+
+    let _ = view.update(Message::FetchAllBranchesConfigured(Ok(())));
+    assert!(!view.loading);
+}
