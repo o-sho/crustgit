@@ -183,6 +183,7 @@ pub struct ExportSummary {
 struct ResultModalState {
     summary: ActionResultSummary,
     details_expanded: bool,
+    copied: bool,
 }
 
 impl ResultModalState {
@@ -199,6 +200,7 @@ impl ResultModalState {
         Self {
             summary,
             details_expanded,
+            copied: false,
         }
     }
 }
@@ -363,6 +365,8 @@ pub enum Message {
     CloseNotice,
     /// Esc キー押下（最前面のオーバーレイ／モーダルを1段階閉じる）。
     EscapePressed,
+    /// Enter キー押下（他モーダル非表示時に結果モーダルを閉じる）。
+    EnterPressed,
     /// キーボード修飾キー（Ctrl / Shift / Alt 等）の状態変化。
     ModifiersChanged(Modifiers),
     /// マウスカーソル移動（スプリッタードラッグやメニュー表示位置に使用）。
@@ -615,6 +619,10 @@ impl LogsViewApp {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
                 ..
             } => Some(Message::EscapePressed),
+            keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Enter),
+                ..
+            } => Some(Message::EnterPressed),
             keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::F5),
                 ..

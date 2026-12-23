@@ -875,6 +875,50 @@ fn test_escape_closes_overlays_in_priority_order_and_blocks_refresh() {
     assert!(!app.has_open_modal());
 }
 
+#[test]
+fn test_enter_closes_result_modal_without_interfering_with_other_modals() {
+    let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+    let make_result = || {
+        ResultModalState::new(ActionResultSummary::success(
+            "Result",
+            "Done",
+            None,
+            false,
+        ))
+    };
+
+    // notice_dialog 表示中は Enter で result_modal を閉じない
+    app.result_modal = Some(make_result());
+    app.notice_dialog = Some("error".to_string());
+    let _ = app.update(Message::EnterPressed);
+    assert!(app.result_modal.is_some());
+    assert!(app.notice_dialog.is_some());
+    app.notice_dialog = None;
+
+    // action_ctrl モーダル表示中は Enter で result_modal を閉じない
+    app.action_ctrl.open_delete_tag(vec!["v1.0.0".to_string()], app.lang);
+    let _ = app.update(Message::EnterPressed);
+    assert!(app.result_modal.is_some());
+    assert!(app.action_ctrl.has_open_modal());
+    app.action_ctrl.close_modal();
+
+    // date_dialog 表示中は Enter で result_modal を閉じない
+    let _ = app.update(Message::OpenDateDialog);
+    let _ = app.update(Message::EnterPressed);
+    assert!(app.result_modal.is_some());
+    assert!(app.date_dialog.is_some());
+    app.date_dialog = None;
+
+    // CopyResultSummary で copied フラグが true になること
+    assert!(!app.result_modal.as_ref().unwrap().copied);
+    let _ = app.update(Message::CopyResultSummary);
+    assert!(app.result_modal.as_ref().unwrap().copied);
+
+    // 他モーダル非表示時のみ Enter で result_modal が閉じること
+    let _ = app.update(Message::EnterPressed);
+    assert!(app.result_modal.is_none());
+}
+
 // --- logs_actions.rs 由来テスト ---
 
 fn dummy_commit(hash: &str) -> CommitEntry {

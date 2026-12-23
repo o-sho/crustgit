@@ -162,6 +162,7 @@ pub enum ActionResultStatus {
     /// 操作に失敗した。
     Failed,
     /// 情報通知。
+    #[allow(dead_code)]
     Info,
 }
 
@@ -848,28 +849,27 @@ pub(super) fn run_cherry_pick_sync(
 }
 
 /// `crustgit.exe changes <working_dir>` を別プロセスで起動します。
-pub(super) fn spawn_changes_window(working_dir: &Path) {
+pub(super) fn spawn_changes_window(working_dir: &Path) -> Result<(), String> {
     match std::env::current_exe() {
-        Ok(exe) => {
-            if let Err(e) = std::process::Command::new(exe)
-                .arg("changes")
-                .arg(working_dir)
-                .spawn()
-            {
-                crate::logger::log_line(
-                    "ERROR",
-                    &format!(
-                        "Failed to launch Changes window for {}: {e}",
-                        working_dir.display()
-                    ),
+        Ok(exe) => match std::process::Command::new(exe)
+            .arg("changes")
+            .arg(working_dir)
+            .spawn()
+        {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                let msg = format!(
+                    "Failed to launch Changes window for {}: {e}",
+                    working_dir.display()
                 );
+                crate::logger::log_line("ERROR", &msg);
+                Err(msg)
             }
-        }
+        },
         Err(e) => {
-            crate::logger::log_line(
-                "ERROR",
-                &format!("Failed to resolve current executable path for Changes window: {e}"),
-            );
+            let msg = format!("Failed to resolve current executable path for Changes window: {e}");
+            crate::logger::log_line("ERROR", &msg);
+            Err(msg)
         }
     }
 }
@@ -1343,7 +1343,7 @@ impl LogsActionController {
         }
     }
 
-    /// `git revert` を非同期実行します。コンフリクト停止時は Changes 画面を起動し、ステップ別結果モーダルを返します。
+    /// `git revert` を非同期実行し、ステップ別結果モーダルを返します（コンフリクト停止時は結果モーダル上の `[Changes を開く]` ボタンから Changes 画面を起動）。
     fn spawn_revert(
         &mut self,
         working_dir: &Path,
@@ -1409,7 +1409,7 @@ impl LogsActionController {
         )
     }
 
-    /// `git cherry-pick -x` を非同期実行します。コンフリクト停止時は Changes 画面を起動し、ステップ別結果モーダルを返します。
+    /// `git cherry-pick -x` を非同期実行し、ステップ別結果モーダルを返します（コンフリクト停止時は結果モーダル上の `[Changes を開く]` ボタンから Changes 画面を起動）。
     fn spawn_cherry_pick(
         &mut self,
         working_dir: &Path,
@@ -1671,7 +1671,7 @@ impl LogsActionController {
         )
     }
 
-    /// 指定コミットから作業ツリーへファイルを復元（`git checkout <hash> -- <paths>`）し、Changes 画面を起動します。
+    /// 指定コミットから作業ツリーへファイルを復元（`git checkout <hash> -- <paths>`）し、結果モーダルを返します（Changes 画面は結果モーダル上の `[Changes を開く]` ボタンから起動）。
     fn spawn_restore_files(
         &mut self,
         working_dir: &Path,

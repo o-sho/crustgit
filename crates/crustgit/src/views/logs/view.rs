@@ -1555,10 +1555,40 @@ impl LogsViewApp {
         }
 
         let mut footer = Row::new().spacing(8).align_y(Alignment::Center);
-        footer = footer.push(crate::views::copy_icon_button(
-            tr(self.lang, TextKey::CopyButton),
-            Message::CopyResultSummary,
-        ));
+        let copy_btn = if state.copied {
+            let copied_label = tr(self.lang, TextKey::CopiedLabel);
+            let success_color = color(resolved, ColorKey::TextSuccess);
+            let btn = button(
+                text(icons::CHECK.to_string())
+                    .font(ICON_FONT)
+                    .size(14)
+                    .color(success_color),
+            )
+            .padding([5, 10])
+            .style(button::secondary)
+            .on_press(Message::CopyResultSummary);
+            iced::widget::tooltip(
+                btn,
+                container(text(copied_label).size(12))
+                    .padding([4, 8])
+                    .style(crate::views::components::styles::tooltip_container_style),
+                iced::widget::tooltip::Position::Top,
+            )
+            .into()
+        } else {
+            crate::views::copy_icon_button(
+                tr(self.lang, TextKey::CopyButton),
+                Message::CopyResultSummary,
+            )
+        };
+        footer = footer.push(copy_btn);
+        if state.copied {
+            footer = footer.push(
+                text(tr(self.lang, TextKey::CopiedLabel))
+                    .size(12)
+                    .color(color(resolved, ColorKey::TextSuccess)),
+            );
+        }
         footer = footer.push(space::horizontal());
         if summary.offer_open_changes {
             footer = footer.push(
@@ -1697,7 +1727,7 @@ impl LogsViewApp {
     fn view_notice_dialog<'a>(&self, msg: &'a str) -> Element<'a, Message> {
         crate::views::message_modal(
             crate::views::ModalSeverity::Warning,
-            "Notice",
+            tr(self.lang, TextKey::NoticeTitle),
             container(scrollable(text(msg).size(13)).height(Length::Shrink)).max_height(240.0),
             420.0,
             Some(crate::views::ModalCopy {

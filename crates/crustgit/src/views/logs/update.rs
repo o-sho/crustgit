@@ -1288,12 +1288,15 @@ impl LogsViewApp {
                 }
             }
             Message::CopyResultSummary => {
-                if let Some(modal) = &self.result_modal {
+                if let Some(modal) = &mut self.result_modal {
+                    modal.copied = true;
                     return iced::clipboard::write(modal.summary.to_clipboard_text(self.lang));
                 }
             }
             Message::OpenChangesFromResult => {
-                spawn_changes_window(&self.working_dir);
+                if let Err(err) = spawn_changes_window(&self.working_dir) {
+                    self.notice_dialog = Some(err);
+                }
             }
             Message::CloseResultModal => {
                 self.result_modal = None;
@@ -1322,6 +1325,17 @@ impl LogsViewApp {
                     }
                 } else if self.context_menu.is_some() {
                     self.context_menu = None;
+                }
+            }
+            Message::EnterPressed => {
+                if self.notice_dialog.is_some()
+                    || self.action_ctrl.has_open_modal()
+                    || self.date_dialog.is_some()
+                {
+                    return Task::none();
+                }
+                if self.result_modal.is_some() {
+                    self.result_modal = None;
                 }
             }
             Message::ModifiersChanged(m) => {
