@@ -2073,44 +2073,178 @@ fn test_fetch_logs_header_snapshot_branches_with_same_name_tag() {
 }
 
 #[test]
-fn test_classify_cherry_pick_steps_conflict_and_fallback() {
+fn test_run_cherry_pick_sync_second_commit_non_conflict_failure() {
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("crustgit_test_cp_partial_fail_{seq}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let run = |args: &[&str]| -> String {
+        let out = GitRepo::new(&dir)
+            .command(false)
+            .args(args)
+            .output()
+            .expect("git command failed");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run(&["init", "-b", "main"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(dir.join("base.txt"), "base\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "base"]);
+
+    // feature ブランチに 3 コミット作成（2 件目は空コミットにして非コンフリクト停止を発生させる）
+    run(&["checkout", "-b", "feature"]);
+    std::fs::write(dir.join("f1.txt"), "one\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "first"]);
+    let c1 = run(&["rev-parse", "HEAD"]);
+
+    run(&["commit", "--allow-empty", "-m", "second empty"]);
+    let c2 = run(&["rev-parse", "HEAD"]);
+
+    std::fs::write(dir.join("f3.txt"), "three\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "third"]);
+    let c3 = run(&["rev-parse", "HEAD"]);
+
+    run(&["checkout", "main"]);
+
+    let target = |hash: &str, subject: &str| ActionCommitTarget {
+        full_hash: hash.to_string(),
+        short_hash: hash.chars().take(7).collect(),
+        subject: subject.to_string(),
+        is_merge: false,
+    };
+    let targets = vec![
+        target(&c1, "first"),
+        target(&c2, "second empty"),
+        target(&c3, "third"),
+    ];
+
+    let outcome = run_cherry_pick_sync(&dir, &targets, Lang::En);
+    let LogsActionOutcome::RefreshWithResult(summary) = outcome else {
+        panic!("expected RefreshWithResult, got {outcome:?}");
+    };
+
+    assert_eq!(summary.severity, crate::views::ModalSeverity::Error);
+    assert!(!summary.offer_open_changes);
+    assert_eq!(summary.summary_line, crate::i18n::tr_cherry_pick_failed(Lang::En, 1, 3, 1));
+    assert_eq!(summary.steps.len(), 3);
+    assert_eq!(summary.steps[0].status, ActionStepStatus::Succeeded);
+    assert_eq!(summary.steps[1].status, ActionStepStatus::Failed);
+    assert_eq!(summary.steps[2].status, ActionStepStatus::Pending);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_action_commit_target_sets_is_merge() {
+    let normal = make_test_commit("1111111111111111111111111111111111111111", vec!["0000000"]);
+    let merge = make_test_commit(
+        "2222222222222222222222222222222222222222",
+        vec!["0000000", "1111111"],
+    );
+    assert!(!ActionCommitTarget::from(&normal).is_merge);
+    assert!(ActionCommitTarget::from(&merge).is_merge);
+}
+
+#[test]
+fn test_run_revert_sync_applies_m1_only_to_merge_commit() {
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("crustgit_test_revert_mixed_merge_{seq}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let run = |args: &[&str]| -> String {
+        let out = GitRepo::new(&dir)
+            .command(false)
+            .args(args)
+            .output()
+            .expect("git command failed");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run(&["init", "-b", "main"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(dir.join("base.txt"), "base\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "base"]);
+
+    // feature ブランチを作成して main へ --no-ff マージ
+    run(&["checkout", "-b", "feature"]);
+    std::fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "feature commit"]);
+
+    run(&["checkout", "main"]);
+    run(&["merge", "--no-ff", "feature", "-m", "merge feature"]);
+    let merge_hash = run(&["rev-parse", "HEAD"]);
+    let merge_short: String = merge_hash.chars().take(7).collect();
+
+    // マージの後に通常コミットを追加
+    std::fs::write(dir.join("normal.txt"), "normal\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "normal commit"]);
+    let normal_hash = run(&["rev-parse", "HEAD"]);
+    let normal_short: String = normal_hash.chars().take(7).collect();
+
     let targets = vec![
         ActionCommitTarget {
-            full_hash: "1111111111111111111111111111111111111111".to_string(),
-            short_hash: "1111111".to_string(),
-            subject: "first".to_string(),
+            full_hash: normal_hash,
+            short_hash: normal_short.clone(),
+            subject: "normal commit".to_string(),
+            is_merge: false,
         },
         ActionCommitTarget {
-            full_hash: "2222222222222222222222222222222222222222".to_string(),
-            short_hash: "2222222".to_string(),
-            subject: "second".to_string(),
-        },
-        ActionCommitTarget {
-            full_hash: "3333333333333333333333333333333333333333".to_string(),
-            short_hash: "3333333".to_string(),
-            subject: "third".to_string(),
+            full_hash: merge_hash,
+            short_hash: merge_short.clone(),
+            subject: "merge feature".to_string(),
+            is_merge: true,
         },
     ];
 
-    let (steps, applied, pending) = classify_cherry_pick_steps(
-        &targets,
-        Some("2222222222222222222222222222222222222222\n"),
-        ActionStepStatus::Conflict,
-    );
-    assert_eq!(applied, 1);
-    assert_eq!(pending, 1);
-    assert_eq!(steps[0].status, ActionStepStatus::Succeeded);
-    assert_eq!(steps[1].status, ActionStepStatus::Conflict);
-    assert_eq!(steps[2].status, ActionStepStatus::Pending);
+    let outcome = run_revert_sync(&dir, &targets, Lang::En);
+    let LogsActionOutcome::RefreshWithResult(summary) = outcome else {
+        panic!("expected RefreshWithResult, got {outcome:?}");
+    };
 
-    // 非コンフリクトエラー時は先頭を Failed、残りを Pending とする
-    let (steps_err, applied_err, pending_err) =
-        classify_cherry_pick_steps(&targets, None, ActionStepStatus::Failed);
-    assert_eq!(applied_err, 0);
-    assert_eq!(pending_err, 2);
-    assert_eq!(steps_err[0].status, ActionStepStatus::Failed);
-    assert_eq!(steps_err[1].status, ActionStepStatus::Pending);
-    assert_eq!(steps_err[2].status, ActionStepStatus::Pending);
+    assert_eq!(summary.severity, crate::views::ModalSeverity::Success);
+    assert_eq!(summary.steps.len(), 2);
+    assert_eq!(summary.steps[0].status, ActionStepStatus::Succeeded);
+    assert_eq!(summary.steps[1].status, ActionStepStatus::Succeeded);
+
+    let detail = summary.detail_output.expect("detail_output must exist");
+    let cmd_lines: Vec<&str> = detail.lines().filter(|l| l.starts_with("> ")).collect();
+    assert_eq!(
+        cmd_lines,
+        vec![
+            format!("> git revert --no-edit -- {normal_short}").as_str(),
+            format!("> git revert --no-edit -m 1 -- {merge_short}").as_str(),
+        ]
+    );
+
+    assert!(!dir.join("normal.txt").exists());
+    assert!(!dir.join("feature.txt").exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

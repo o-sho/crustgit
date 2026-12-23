@@ -100,6 +100,7 @@ pub struct ActionCommitTarget {
     pub full_hash: String,
     pub short_hash: String,
     pub subject: String,
+    pub is_merge: bool,
 }
 
 impl From<&CommitEntry> for ActionCommitTarget {
@@ -108,6 +109,7 @@ impl From<&CommitEntry> for ActionCommitTarget {
             full_hash: entry.full_hash.clone(),
             short_hash: entry.short_hash.clone(),
             subject: entry.subject.clone(),
+            is_merge: entry.is_merge(),
         }
     }
 }
@@ -533,63 +535,6 @@ pub fn compute_ancestor_cache(working_dir: &Path, key: &[String]) -> (bool, bool
     (all_ancestors, any_ancestor, false)
 }
 
-/// `git cherry-pick` 実行後に、対象コミット一覧と `CHERRY_PICK_HEAD` からステップ別の結果を分類します。
-///
-/// - `conflict_head` が `Some(hash)` で `targets` 内に一致するコミットが見つかった場合：
-///   それより前は `Succeeded`、該当コミットは `Conflict`、それ以降は `Pending` とします。
-/// - 一致するコミットが見つからない（または非コンフリクトエラー）場合：
-///   `fallback_status`（通常は `Failed`）で先頭をマークし、残りは `Pending` とします。
-pub fn classify_cherry_pick_steps(
-    targets: &[ActionCommitTarget],
-    conflict_head: Option<&str>,
-    fallback_status: ActionStepStatus,
-) -> (Vec<ActionStepResult>, usize, usize) {
-    if targets.is_empty() {
-        return (Vec::new(), 0, 0);
-    }
-
-    if let Some(conflict_hash) = conflict_head.map(str::trim).filter(|s| !s.is_empty())
-        && let Some(conflict_idx) = targets
-            .iter()
-            .position(|t| t.full_hash.eq_ignore_ascii_case(conflict_hash))
-    {
-        let steps = targets
-            .iter()
-            .enumerate()
-            .map(|(i, t)| ActionStepResult {
-                id: t.short_hash.clone(),
-                label: t.subject.clone(),
-                status: if i < conflict_idx {
-                    ActionStepStatus::Succeeded
-                } else if i == conflict_idx {
-                    ActionStepStatus::Conflict
-                } else {
-                    ActionStepStatus::Pending
-                },
-            })
-            .collect();
-        let applied = conflict_idx;
-        let pending = targets.len().saturating_sub(conflict_idx + 1);
-        return (steps, applied, pending);
-    }
-
-    let steps = targets
-        .iter()
-        .enumerate()
-        .map(|(i, t)| ActionStepResult {
-            id: t.short_hash.clone(),
-            label: t.subject.clone(),
-            status: if i == 0 {
-                fallback_status
-            } else {
-                ActionStepStatus::Pending
-            },
-        })
-        .collect();
-    let pending = targets.len().saturating_sub(1);
-    (steps, 0, pending)
-}
-
 /// 実行コマンド文字列と `std::process::Output` から詳細出力ログを整形します。
 fn format_command_output(command_line: &str, output: &std::process::Output) -> String {
     let mut parts = vec![format!("> {command_line}")];
@@ -604,18 +549,13 @@ fn format_command_output(command_line: &str, output: &std::process::Output) -> S
     parts.join("\n")
 }
 
-/// Revert 途中停止（コンフリクトまたはエラー）時のステップ別結果サマリーを構築します。
-#[allow(clippy::too_many_arguments)]
-fn build_revert_abort_outcome(
-    _working_dir: &Path,
+/// Revert / Cherry-pick 途中停止時のステップ別結果一覧と `(total, pending)` を構築します。
+fn build_abort_steps(
     targets: &[ActionCommitTarget],
     failed_idx: usize,
-    applied: usize,
     is_conflict: bool,
     mut steps: Vec<ActionStepResult>,
-    detail_output: String,
-    lang: Lang,
-) -> LogsActionOutcome {
+) -> (Vec<ActionStepResult>, usize, usize) {
     let total = targets.len();
     let cur = &targets[failed_idx];
     steps.push(ActionStepResult {
@@ -635,6 +575,22 @@ fn build_revert_abort_outcome(
         });
     }
     let pending = total.saturating_sub(failed_idx + 1);
+    (steps, total, pending)
+}
+
+/// Revert 途中停止（コンフリクトまたはエラー）時のステップ別結果サマリーを構築します。
+#[allow(clippy::too_many_arguments)]
+fn build_revert_abort_outcome(
+    _working_dir: &Path,
+    targets: &[ActionCommitTarget],
+    failed_idx: usize,
+    applied: usize,
+    is_conflict: bool,
+    steps: Vec<ActionStepResult>,
+    detail_output: String,
+    lang: Lang,
+) -> LogsActionOutcome {
+    let (steps, total, pending) = build_abort_steps(targets, failed_idx, is_conflict, steps);
     let (severity, summary_line) = if is_conflict {
         (
             ModalSeverity::Warning,
@@ -654,6 +610,199 @@ fn build_revert_abort_outcome(
         detail_output: Some(detail_output),
         offer_open_changes: is_conflict,
     })
+}
+
+/// Cherry-pick 途中停止（コンフリクトまたはエラー）時のステップ別結果サマリーを構築します。
+#[allow(clippy::too_many_arguments)]
+fn build_cherry_pick_abort_outcome(
+    targets: &[ActionCommitTarget],
+    failed_idx: usize,
+    applied: usize,
+    is_conflict: bool,
+    steps: Vec<ActionStepResult>,
+    detail_output: String,
+    lang: Lang,
+) -> LogsActionOutcome {
+    let (steps, total, pending) = build_abort_steps(targets, failed_idx, is_conflict, steps);
+    let (severity, summary_line) = if is_conflict {
+        (
+            ModalSeverity::Warning,
+            tr_cherry_pick_conflict(lang, applied, total, pending),
+        )
+    } else {
+        (
+            ModalSeverity::Error,
+            tr_cherry_pick_failed(lang, applied, total, pending),
+        )
+    };
+    LogsActionOutcome::RefreshWithResult(ActionResultSummary {
+        severity,
+        title: tr(lang, TextKey::CherryPickResultTitle).to_string(),
+        summary_line,
+        steps,
+        detail_output: Some(detail_output),
+        offer_open_changes: is_conflict,
+    })
+}
+
+/// `git revert` を 1 コミットずつ順次実行し、ステップ別の結果サマリーを返します。
+pub(super) fn run_revert_sync(
+    working_dir: &Path,
+    commits_newest_first: &[ActionCommitTarget],
+    lang: Lang,
+) -> LogsActionOutcome {
+    let total = commits_newest_first.len();
+    let mut steps: Vec<ActionStepResult> = Vec::with_capacity(total);
+    let mut log_chunks: Vec<String> = Vec::new();
+    let mut applied = 0usize;
+
+    for (idx, target) in commits_newest_first.iter().enumerate() {
+        let mut cmd = GitRepo::new(working_dir).command(false);
+        cmd.args(["revert", "--no-edit"]);
+        let mut cmd_desc = String::from("git revert --no-edit");
+        if target.is_merge {
+            cmd.args(["-m", "1"]);
+            cmd_desc.push_str(" -m 1");
+        }
+        cmd.args(["--", &target.full_hash]);
+        cmd_desc.push_str(&format!(" -- {}", target.short_hash));
+
+        match cmd.output() {
+            Ok(o) if o.status.success() => {
+                applied += 1;
+                log_chunks.push(format_command_output(&cmd_desc, &o));
+                steps.push(ActionStepResult {
+                    id: target.short_hash.clone(),
+                    label: target.subject.clone(),
+                    status: ActionStepStatus::Succeeded,
+                });
+            }
+            Ok(o) => {
+                let is_conflict = GitRepo::new(working_dir)
+                    .git_dir()
+                    .is_some_and(|d| d.join("REVERT_HEAD").exists());
+                log_chunks.push(format_command_output(&cmd_desc, &o));
+                return build_revert_abort_outcome(
+                    working_dir,
+                    commits_newest_first,
+                    idx,
+                    applied,
+                    is_conflict,
+                    steps,
+                    log_chunks.join("\n\n"),
+                    lang,
+                );
+            }
+            Err(e) => {
+                log_chunks.push(format!("> {cmd_desc}\n{e}"));
+                return build_revert_abort_outcome(
+                    working_dir,
+                    commits_newest_first,
+                    idx,
+                    applied,
+                    false,
+                    steps,
+                    log_chunks.join("\n\n"),
+                    lang,
+                );
+            }
+        }
+    }
+
+    if total == 1 {
+        LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
+            tr(lang, TextKey::RevertResultTitle),
+            tr_revert_success(lang, total),
+            Some(log_chunks.join("\n\n")),
+            false,
+        ))
+    } else {
+        LogsActionOutcome::RefreshWithResult(ActionResultSummary {
+            severity: ModalSeverity::Success,
+            title: tr(lang, TextKey::RevertResultTitle).to_string(),
+            summary_line: tr_revert_success(lang, total),
+            steps,
+            detail_output: Some(log_chunks.join("\n\n")),
+            offer_open_changes: false,
+        })
+    }
+}
+
+/// `git cherry-pick -x` を 1 コミットずつ順次実行し、ステップ別の結果サマリーを返します。
+pub(super) fn run_cherry_pick_sync(
+    working_dir: &Path,
+    commits_oldest_first: &[ActionCommitTarget],
+    lang: Lang,
+) -> LogsActionOutcome {
+    let total = commits_oldest_first.len();
+    let mut steps: Vec<ActionStepResult> = Vec::with_capacity(total);
+    let mut log_chunks: Vec<String> = Vec::new();
+    let mut applied = 0usize;
+
+    for (idx, target) in commits_oldest_first.iter().enumerate() {
+        let mut cmd = GitRepo::new(working_dir).command(false);
+        cmd.args(["cherry-pick", "-x", "--", &target.full_hash]);
+        let cmd_desc = format!("git cherry-pick -x -- {}", target.short_hash);
+
+        match cmd.output() {
+            Ok(o) if o.status.success() => {
+                applied += 1;
+                log_chunks.push(format_command_output(&cmd_desc, &o));
+                steps.push(ActionStepResult {
+                    id: target.short_hash.clone(),
+                    label: target.subject.clone(),
+                    status: ActionStepStatus::Succeeded,
+                });
+            }
+            Ok(o) => {
+                let repo = GitRepo::new(working_dir);
+                let is_conflict = repo
+                    .git_dir()
+                    .is_some_and(|d| d.join("CHERRY_PICK_HEAD").exists())
+                    && repo.has_unmerged_files();
+                log_chunks.push(format_command_output(&cmd_desc, &o));
+                return build_cherry_pick_abort_outcome(
+                    commits_oldest_first,
+                    idx,
+                    applied,
+                    is_conflict,
+                    steps,
+                    log_chunks.join("\n\n"),
+                    lang,
+                );
+            }
+            Err(e) => {
+                log_chunks.push(format!("> {cmd_desc}\n{e}"));
+                return build_cherry_pick_abort_outcome(
+                    commits_oldest_first,
+                    idx,
+                    applied,
+                    false,
+                    steps,
+                    log_chunks.join("\n\n"),
+                    lang,
+                );
+            }
+        }
+    }
+
+    if total == 1 {
+        LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
+            tr(lang, TextKey::CherryPickResultTitle),
+            tr_cherry_pick_success(lang, total),
+            Some(log_chunks.join("\n\n")),
+            false,
+        ))
+    } else {
+        LogsActionOutcome::RefreshWithResult(ActionResultSummary {
+            severity: ModalSeverity::Success,
+            title: tr(lang, TextKey::CherryPickResultTitle).to_string(),
+            summary_line: tr_cherry_pick_success(lang, total),
+            steps,
+            detail_output: Some(log_chunks.join("\n\n")),
+            offer_open_changes: false,
+        })
+    }
 }
 
 /// `crustgit.exe changes <working_dir>` を別プロセスで起動します。
@@ -945,12 +1094,11 @@ impl LogsActionController {
             LogsActionMessage::ConfirmRevert => {
                 if let Some(LogsActionModal::Revert {
                     commits_newest_first,
-                    has_merge,
                     ..
                 }) = self.modal.take()
                 {
                     return (
-                        self.spawn_revert(working_dir, commits_newest_first, has_merge, lang),
+                        self.spawn_revert(working_dir, commits_newest_first, lang),
                         None,
                     );
                 }
@@ -1158,89 +1306,12 @@ impl LogsActionController {
         &mut self,
         working_dir: &Path,
         commits_newest_first: Vec<ActionCommitTarget>,
-        has_merge: bool,
         lang: Lang,
     ) -> Task<LogsActionMessage> {
         self.is_busy = true;
         let wd = working_dir.to_path_buf();
         Task::perform(
-            async move {
-                let total = commits_newest_first.len();
-                let mut steps: Vec<ActionStepResult> = Vec::with_capacity(total);
-                let mut log_chunks: Vec<String> = Vec::new();
-                let mut applied = 0usize;
-
-                for (idx, target) in commits_newest_first.iter().enumerate() {
-                    let mut cmd = GitRepo::new(&wd).command(false);
-                    cmd.args(["revert", "--no-edit"]);
-                    let mut cmd_desc = String::from("git revert --no-edit");
-                    if has_merge {
-                        cmd.args(["-m", "1"]);
-                        cmd_desc.push_str(" -m 1");
-                    }
-                    cmd.args(["--", &target.full_hash]);
-                    cmd_desc.push_str(&format!(" -- {}", target.short_hash));
-
-                    match cmd.output() {
-                        Ok(o) if o.status.success() => {
-                            applied += 1;
-                            log_chunks.push(format_command_output(&cmd_desc, &o));
-                            steps.push(ActionStepResult {
-                                id: target.short_hash.clone(),
-                                label: target.subject.clone(),
-                                status: ActionStepStatus::Succeeded,
-                            });
-                        }
-                        Ok(o) => {
-                            let is_conflict = GitRepo::new(&wd)
-                                .git_dir()
-                                .is_some_and(|d| d.join("REVERT_HEAD").exists());
-                            log_chunks.push(format_command_output(&cmd_desc, &o));
-                            return build_revert_abort_outcome(
-                                &wd,
-                                &commits_newest_first,
-                                idx,
-                                applied,
-                                is_conflict,
-                                steps,
-                                log_chunks.join("\n\n"),
-                                lang,
-                            );
-                        }
-                        Err(e) => {
-                            log_chunks.push(format!("> {cmd_desc}\n{e}"));
-                            return build_revert_abort_outcome(
-                                &wd,
-                                &commits_newest_first,
-                                idx,
-                                applied,
-                                false,
-                                steps,
-                                log_chunks.join("\n\n"),
-                                lang,
-                            );
-                        }
-                    }
-                }
-
-                if total == 1 {
-                    LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
-                        tr(lang, TextKey::RevertResultTitle),
-                        tr_revert_success(lang, total),
-                        Some(log_chunks.join("\n\n")),
-                        false,
-                    ))
-                } else {
-                    LogsActionOutcome::RefreshWithResult(ActionResultSummary {
-                        severity: ModalSeverity::Success,
-                        title: tr(lang, TextKey::RevertResultTitle).to_string(),
-                        summary_line: tr_revert_success(lang, total),
-                        steps,
-                        detail_output: Some(log_chunks.join("\n\n")),
-                        offer_open_changes: false,
-                    })
-                }
-            },
+            async move { run_revert_sync(&wd, &commits_newest_first, lang) },
             LogsActionMessage::ActionCompleted,
         )
     }
@@ -1306,95 +1377,7 @@ impl LogsActionController {
         self.is_busy = true;
         let wd = working_dir.to_path_buf();
         Task::perform(
-            async move {
-                let total = commits_oldest_first.len();
-                let mut cmd = GitRepo::new(&wd).command(false);
-                cmd.args(["cherry-pick", "-x", "--"]);
-                for t in &commits_oldest_first {
-                    cmd.arg(&t.full_hash);
-                }
-                let short_args = commits_oldest_first
-                    .iter()
-                    .map(|t| t.short_hash.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let cmd_desc = format!("git cherry-pick -x -- {short_args}");
-
-                match cmd.output() {
-                    Ok(o) if o.status.success() => {
-                        if total == 1 {
-                            LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
-                                tr(lang, TextKey::CherryPickResultTitle),
-                                tr_cherry_pick_success(lang, total),
-                                Some(format_command_output(&cmd_desc, &o)),
-                                false,
-                            ))
-                        } else {
-                            let steps = commits_oldest_first
-                                .iter()
-                                .map(|t| ActionStepResult {
-                                    id: t.short_hash.clone(),
-                                    label: t.subject.clone(),
-                                    status: ActionStepStatus::Succeeded,
-                                })
-                                .collect();
-                            LogsActionOutcome::RefreshWithResult(ActionResultSummary {
-                                severity: ModalSeverity::Success,
-                                title: tr(lang, TextKey::CherryPickResultTitle).to_string(),
-                                summary_line: tr_cherry_pick_success(lang, total),
-                                steps,
-                                detail_output: Some(format_command_output(&cmd_desc, &o)),
-                                offer_open_changes: false,
-                            })
-                        }
-                    }
-                    Ok(o) => {
-                        let cp_head_path =
-                            GitRepo::new(&wd).git_dir().map(|d| d.join("CHERRY_PICK_HEAD"));
-                        let conflict_head = cp_head_path
-                            .as_deref()
-                            .filter(|p| p.exists())
-                            .and_then(|p| std::fs::read_to_string(p).ok());
-                        let is_conflict = cp_head_path.as_deref().is_some_and(|p| p.exists());
-                        let detail = format_command_output(&cmd_desc, &o);
-
-                        if is_conflict {
-                            let (steps, applied, pending) = classify_cherry_pick_steps(
-                                &commits_oldest_first,
-                                conflict_head.as_deref(),
-                                ActionStepStatus::Conflict,
-                            );
-                            return LogsActionOutcome::RefreshWithResult(ActionResultSummary {
-                                severity: ModalSeverity::Warning,
-                                title: tr(lang, TextKey::CherryPickResultTitle).to_string(),
-                                summary_line: tr_cherry_pick_conflict(lang, applied, total, pending),
-                                steps,
-                                detail_output: Some(detail),
-                                offer_open_changes: true,
-                            });
-                        }
-
-                        let (steps, applied, pending) = classify_cherry_pick_steps(
-                            &commits_oldest_first,
-                            None,
-                            ActionStepStatus::Failed,
-                        );
-                        LogsActionOutcome::RefreshWithResult(ActionResultSummary {
-                            severity: ModalSeverity::Error,
-                            title: tr(lang, TextKey::CherryPickResultTitle).to_string(),
-                            summary_line: tr_cherry_pick_failed(lang, applied, total, pending),
-                            steps,
-                            detail_output: Some(detail),
-                            offer_open_changes: false,
-                        })
-                    }
-                    Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::CherryPickResultTitle),
-                        e.to_string(),
-                        Some(format!("> {cmd_desc}\n{e}")),
-                    )),
-                }
-            },
+            async move { run_cherry_pick_sync(&wd, &commits_oldest_first, lang) },
             LogsActionMessage::ActionCompleted,
         )
     }
