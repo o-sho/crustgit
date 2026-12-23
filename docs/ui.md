@@ -158,7 +158,7 @@
 
 - **フォントサイズ階層 (`px`)**:
   - **大見出し (`20.0`)**: About 画面のアプリ名等。
-  - **画面ヘッダータイトル (`15.0` 〜 `16.0`)**: `console.rs` 等の画面種別タイトル（アイコン＋タイトル）。
+  - **画面ヘッダータイトル (`15.0` 〜 `16.0`)**: `views::console` 等の画面種別タイトル（アイコン＋タイトル）。
   - **セクション見出し (`13.0` Bold)**: `Unmerged` / `Staged Changes` / `Local Branches` 等。
   - **標準 UI テキスト (`13.0`)**:
     - ラベル、`text_input`、`text_editor`、チェックボックス (`text_size(13)`)
@@ -169,15 +169,15 @@
 - **余白・スペーシング・コントロール寸法**:
   - **ウィンドウ／パネル外側余白**:
     - 画面全体の外側を `padding(12)` で囲む。
-    - 3 層パネル（ヘッダー・中央・フッター）間は `spacing(10)` で配置する（`console.rs` 準拠）。
+    - 3 層パネル（ヘッダー・中央・フッター）間は `spacing(10)` で配置する（`views::console` 準拠）。
   - **要素間スペーシング**:
-    - ヘッダー内行間: `8.0`（`console.rs` の上部設定パネルは `6.0`）
+    - ヘッダー内行間: `8.0`（`views::console` の上部設定パネルは `6.0`）
     - フッター内行間: `6.0`
     - 横並び要素間: `6.0` 〜 `8.0`
     - アイコン＋テキスト間: `4.0`
   - **標準ボタンパディング**: `padding([5, 12])` 〜 `padding([6, 14])`（フッター確定・閉じるボタン等）。
   - **コンパクトボタンパディング**: `padding([2, 6])` 〜 `padding([3, 8])`（ヘッダー行内アクションボタン等）。
-  - **コンパクト単一行入力欄パディング**: `padding([3.0, 6.0])`（`views::TEXT_INPUT_PADDING`、`console.rs` / `logs.rs` 等）。
+  - **コンパクト単一行入力欄パディング**: `padding([3.0, 6.0])`（`views::TEXT_INPUT_PADDING`、`views::console` / `views::logs` 等）。
   - **リスト行高さ**:
     - `Changes` / `Branch & Tag`: データ行 `24.0` (`ROW_HEIGHT`)、セクション見出し行 `28.0` (`HEADER_ROW_HEIGHT`、本体 `22px` ＋下マージン `6px` 込み)。
     - その他画面の仮想スクロール・選択リスト: `22.0`。
@@ -391,7 +391,7 @@
     - 読み込み中・処理中は右端に `Loading...` を表示する。
   - **2 行目**:
     - `Branch:` ラベルは通常色のまま、現在ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調する。
-    - `GLOBE` アイコンおよび `[↑ N / ↓ M]` を表示する。
+    - `GLOBE` アイコン（ホバーで `Upstream: <upstream>` ツールチップ）および差分あり時のみ共通の `[↑ N ↓ M]` バッジ（`ahead_behind_badge` 準拠）を表示する。
     - Detached HEAD 時は `DETACHED HEAD` バッジを表示する。
     - 右端に `[Stash...]` `[Stashes (N)]` `[Log]` `[↻]` を配置する。
   - **3 行目**:
@@ -400,7 +400,7 @@
   - **4 行目**:
     - フィルタ入力欄（プレースホルダー `Filter files...` / `ファイルを絞り込み...`、`Filter:` ラベルなし、クリア用 `x` ボタン付き）を幅いっぱいに配置する。
   - **5 行目（タブバー）**:
-    - `branch_tag.rs` と同様のスタイル（`TabActiveBg` / `TabActiveBorder` / `TabInactiveBg` / `TabHoverBg`、`spacing(6)`）でタブバーを配置する。各件数はフィルタ後の表示件数に連動する。
+    - `views::branch_tag` と同様のスタイル（`TabActiveBg` / `TabActiveBorder` / `TabInactiveBg` / `TabHoverBg`、`spacing(6)`）でタブバーを配置する。各件数はフィルタ後の表示件数に連動する。
     - 1. `Unmerged (N)`: コンフリクト（`unmerged`）が 1 件以上存在するときのみ左端に表示し、発生時に自動でこのタブへ切り替える（コンフリクト解消で 0 件になった場合は自動で `Staged/Unstaged` タブへ戻る）。アイコンは `GIT_BRANCH_CONFLICTS`。
     - 2. `Staged/Unstaged (N)`: 常時表示（既定アクティブ）。件数は Staged＋Unstaged の合計。アイコンは `GIT_BRANCH_STAGED_CHANGES`。
     - 3. `Ignored (-)` / `Ignored (...)` / `Ignored (N)`: 常時表示。未取得時は `Ignored (-)`、初回選択時の読み込み中は `Ignored (...)` を表示する。初回選択時に `ignored_loaded = true` として `--ignored` 付きスナップショットを遅延取得し、取得完了後は `ignored_fetched = true` となって `Ignored (N)` 表記となる。アイコンは `DIFF_IGNORED`。
@@ -462,16 +462,16 @@
 | CrustGit - Changes                                    [_][ ][X] |
 +-----------------------------------------------------------------+
 | [icon] Changes | <working_dir>                                  |
-| Branch: main (GLOBE) [↑2 / ↓1]  [Stash...] [Stashes (2)] [Log] [↻] |
+| Branch: main (GLOBE) [↑ 2 ↓ 1]  [Stash...] [Stashes (2)] [Log] [↻] |
 | [ Filter files...                                         ] [x] |
-| [ Staged/Unstaged (5) ] [ Ignored ]                             |
+| [ Staged/Unstaged (5) ] [ Ignored (-) ]                         |
 
 （特殊ステータス・index.lock 検知時の全体構成 - Staged/Unstaged タブ）
 +-----------------------------------------------------------------+
 | CrustGit - Changes                                    [_][ ][X] |
 +-----------------------------------------------------------------+
 | [icon] Changes | <working_dir>                                  |
-| Branch: main (GLOBE) [↑2 / ↓1]  [Stash...] [Stashes (2)] [Log] [↻] |
+| Branch: main (GLOBE) [↑ 2 ↓ 1]  [Stash...] [Stashes (2)] [Log] [↻] |
 | Status: [! MERGING] [Abort] [Continue] [! index.lock] [Unlock]  |
 | [ Filter files...                                         ] [x] |
 | [ Unmerged (1) ] [ Staged/Unstaged (5) ] [ Ignored (1) ]        |
@@ -517,7 +517,7 @@
 - **ヘッダー・ステータス・基本挙動**:
   - ヘッダーに基準フォルダ（`Folder: <anchor_path>`）を表示する。
   - `Branch:` ラベルは通常色のまま、現在ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調する（Detached HEAD 時は背景色＋白文字バッジ）。
-  - 現在ブランチに上流追跡ブランチが設定されている場合は、ブランチ名の直後に追跡アイコン（`GLOBE`）を表示する（ホバーで `Upstream: <upstream>` ツールチップ）。
+  - 現在ブランチに上流追跡ブランチが設定されている場合は、ブランチ名の直後に追跡アイコン（`GLOBE`）を表示する（ホバーで `Upstream: <upstream>` ツールチップ）。差分あり時は共通の `[↑ N ↓ M]` バッジを表示する。
   - 通常時は `Status: Normal` を表示しない。
   - 特殊ステータス時のみ警告バッジを描画し、変更操作（`Reset`, `Revert`, `Cherry-pick`, `Edit Message`, `復元`）を一括ロックする。
   - ロード中は中央にローディング表示、0 件時は「該当するコミットが見つかりません」を表示する。
@@ -651,7 +651,7 @@ Select Date Range画面
     - 現在ブランチは `CHECK` アイコン＋青系強調色で表示する。
     - 右端に短縮ハッシュとコミット日時（`yyyy/MM/dd HH:mm:ss`、固定幅 `155.0px` 右寄せで全行の縦ラインを揃える）を表示する。
   - **Local Branch 追跡表示**:
-    - 追跡中: `GLOBE` アイコン（ホバーで追跡先ツールチップ）および `[↑ N ↓ M]` バッジ（差分あり時のみ）。
+    - 追跡中: `GLOBE` アイコン（ホバーで `Upstream: <upstream>` ツールチップ）および `[↑ N ↓ M]` バッジ（差分あり時のみ）。
     - 追跡先削除済み: `[remote deleted]` バッジ（アンバー系）。
     - 未追跡: 非表示。
   - **Tag 行**:
