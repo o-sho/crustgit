@@ -43,6 +43,8 @@ const MIN_WINDOW_HEIGHT: f32 = 420.0;
 pub(super) const ROW_HEIGHT: f32 = 24.0;
 /// セクション見出し行の高さ（本体 `22px` + 下マージン `6px` 込み、px）。
 pub(super) const HEADER_ROW_HEIGHT: f32 = 28.0;
+/// 2 つ目のセクション見出し（`Remote Branches`）の上マージン（直上のアイテム行との余白、px）。
+pub(super) const HEADER_TOP_MARGIN: f32 = 10.0;
 /// リスト上下の内側余白（px、スクロールクリップ境界を外枠と一致させるため内側に配置）。
 pub(super) const LIST_VERTICAL_PADDING: f32 = 6.0;
 
@@ -425,7 +427,14 @@ impl BranchTagView {
         self.row_offsets.push(y);
         for r in &self.cached_rows {
             y += match r {
-                FlatRow::SectionHeader(_) => HEADER_ROW_HEIGHT,
+                FlatRow::SectionHeader(section) => {
+                    HEADER_ROW_HEIGHT
+                        + if *section == RefSection::Remote {
+                            HEADER_TOP_MARGIN
+                        } else {
+                            0.0
+                        }
+                }
                 FlatRow::Item(_, _, _) => ROW_HEIGHT,
             };
             self.row_offsets.push(y);

@@ -99,6 +99,8 @@ pub fn compute_virtual_window_from_offsets(
     let top_spacer = row_offsets[start];
     let bottom_spacer = (total_height - row_offsets[end]).max(0.0);
 
+    (start, end, top_spacer, bottom_spacer)
+}
 
 #[cfg(test)]
 mod tests {
@@ -213,7 +215,4 @@ mod tests {
             }
         }
     }
-}
-
-    (start, end, top_spacer, bottom_spacer)
 }

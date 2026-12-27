@@ -18,9 +18,10 @@ use crate::views::components::table_utils::ellipsized_text;
 
 use super::{
     ActiveTab, BranchTagView, ContextMenuState, CreateBranchDialogState, DeleteConfirmKind,
-    FlatRow, Message, RefItem, RefSection, RenameDialogState, HEADER_ROW_HEIGHT, ICON_CARET_DOWN,
-    ICON_CARET_RIGHT, ICON_CHECK, ICON_CLOUD_DOWNLOAD, ICON_GIT_BRANCH, ICON_GLOBE, ICON_INFO,
-    ICON_REFRESH, ICON_TAG, ICON_WARNING, LIST_VERTICAL_PADDING, ROW_HEIGHT,
+    FlatRow, Message, RefItem, RefSection, RenameDialogState, HEADER_ROW_HEIGHT,
+    HEADER_TOP_MARGIN, ICON_CARET_DOWN, ICON_CARET_RIGHT, ICON_CHECK, ICON_CLOUD_DOWNLOAD,
+    ICON_GIT_BRANCH, ICON_GLOBE, ICON_INFO, ICON_REFRESH, ICON_TAG, ICON_WARNING,
+    LIST_VERTICAL_PADDING, ROW_HEIGHT,
 };
 
 impl BranchTagView {
@@ -328,7 +329,12 @@ impl BranchTagView {
                         ),
                         RefSection::Tag => continue,
                     };
-                    content = content.push(section_header(title, open, msg));
+                    content = content.push(section_header(
+                        title,
+                        open,
+                        *section == RefSection::Remote,
+                        msg,
+                    ));
                 }
                 FlatRow::Item(section, idx, is_even) => match section {
                     RefSection::Local => {
@@ -1255,7 +1261,12 @@ fn menu_item<'a>(
 }
 
 /// 折りたたみ可能なセクションヘッダー行（Local Branches / Remote Branches）を構築します。
-fn section_header<'a>(title: String, open: bool, on_toggle: Message) -> Element<'a, Message> {
+fn section_header<'a>(
+    title: String,
+    open: bool,
+    has_top_margin: bool,
+    on_toggle: Message,
+) -> Element<'a, Message> {
     let icon = if open {
         ICON_CARET_DOWN
     } else {
@@ -1280,16 +1291,26 @@ fn section_header<'a>(title: String, open: bool, on_toggle: Message) -> Element<
     })
     .on_press(on_toggle);
 
-    column![
-        container(toggle_btn)
-            .height(22.0)
-            .width(Length::Fill)
-            .align_y(Alignment::Center),
-        Space::new().height(6.0),
-    ]
-    .width(Length::Fill)
-    .height(HEADER_ROW_HEIGHT)
-    .into()
+    let top_margin = if has_top_margin {
+        HEADER_TOP_MARGIN
+    } else {
+        0.0
+    };
+    let mut header_col = Column::new()
+        .width(Length::Fill)
+        .height(HEADER_ROW_HEIGHT + top_margin);
+    if has_top_margin {
+        header_col = header_col.push(Space::new().height(HEADER_TOP_MARGIN));
+    }
+    header_col
+        .push(
+            container(toggle_btn)
+                .height(22.0)
+                .width(Length::Fill)
+                .align_y(Alignment::Center),
+        )
+        .push(Space::new().height(6.0))
+        .into()
 }
 
 /// リスト行描画で共通利用する解決済みテーマカラー群（`view_list()` ごとに1回だけ算出）。

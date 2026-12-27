@@ -181,7 +181,7 @@
   - **コンパクトボタンパディング**: `padding([2, 6])` 〜 `padding([3, 8])`（ヘッダー行内アクションボタン等）。
   - **コンパクト単一行入力欄パディング**: `padding([3.0, 6.0])`（`views::TEXT_INPUT_PADDING`、`views::console` / `views::logs` 等）。
   - **リスト行高さ**:
-    - `Changes` / `Branch & Tag`: データ行 `24.0` (`ROW_HEIGHT`)、セクション見出し行 `28.0` (`HEADER_ROW_HEIGHT`、本体 `22px` ＋下マージン `6px` 込み)。
+    - `Changes` / `Branch & Tag`: データ行 `24.0` (`ROW_HEIGHT`)、セクション見出し行 `28.0` (`HEADER_ROW_HEIGHT`、本体 `22px` ＋下マージン `6px` 込み)。2 つ目以降のセクション見出しは上マージン `10.0` (`HEADER_TOP_MARGIN`) を加えて合計 `38.0`。
     - その他画面の仮想スクロール・選択リスト: `22.0`。
   - **チェックボックス寸法**: `size(15)` + `text_size(13)`。
   - **複数行メッセージ入力欄**:
@@ -411,7 +411,7 @@
   - タブごとの一覧構成:
     - **`Unmerged` タブ**: 折りたたみ見出し行を持たず、`Unmerged` ファイルを直接一覧表示する。
     - **`Staged/Unstaged` タブ**: `Staged Changes` / `Unstaged Changes` の 2 セクション（折りたたみヘッダー＋ファイル行）を表示する。
-      - 見出しスタイルは帯なし・色強調なし・下線なしの `▼` / `▶` 折りたたみトグル＋ `TextPrimary` Bold (`13.0`) 見出し（高さ `22.0px`）＋下マージン `6px`（見出し行高さ `28.0px`）で統一する。
+      - 見出しスタイルは帯なし・色強調なし・下線なしの `▼` / `▶` 折りたたみトグル＋ `TextPrimary` Bold (`13.0`) 見出し（高さ `22.0px`）＋下マージン `6px`（先頭見出し行高さ `28.0px`、2 つ目以降のセクション見出しは上マージン `10px` を加えて `38.0px`）で統一する。
       - 右端に枠なしフラットボタン（`[-]` / `[+]`）を配置する。
     - **`Ignored` タブ**: 折りたたみ見出し行を持たず、`Ignored` ファイルを直接一覧表示する。コミット対象外のためフッター（コミットメッセージ入力欄・コミットボタン群）を非表示とし、一覧領域を広く表示する。
   - タブごとにスクロール位置を保持・復元し、タブ切替時に選択状態およびコンテキストメニューをクリアする。
@@ -635,10 +635,10 @@ Select Date Range画面
     - 状態バナー（特殊状態時・Detached HEAD 時・Single-branch クローン時のみ）
     - タブ切り替えバー（`Branches (N)` / `Tags (N)`、各件数はフィルタ後の表示件数に連動）
   - **中央可変領域**:
-    - `SurfacePanelBg` ＋ `1px` 枠線（`SurfacePanelBorder`、角丸 `4.0px`）で囲まれた単一の仮想 `scrollable`（`VirtualList`、データ行 `ROW_HEIGHT = 24.0` / 見出し行 `HEADER_ROW_HEIGHT = 28.0`）。
+    - `SurfacePanelBg` ＋ `1px` 枠線（`SurfacePanelBorder`、角丸 `4.0px`）で囲まれた単一の仮想 `scrollable`（`VirtualList`、データ行 `ROW_HEIGHT = 24.0` / 先頭見出し行 `HEADER_ROW_HEIGHT = 28.0` / 2 つ目の見出し行 `HEADER_ROW_HEIGHT + HEADER_TOP_MARGIN = 38.0`）。
     - 該当 0 件時は `"No matching items."` を中央表示し、余白クリックで選択を解除する。
     - **Branches タブ**: `Local Branches (N)` および `Remote Branches (N)` の折りたたみ可能なセクションヘッダー＋リストを表示する。
-      - セクションヘッダーは帯なし・色強調なし・下線なしの `▼` / `▶` ＋ `TextPrimary` Bold `13.0`（高さ `22.0px`）＋下マージン `6px` とする。
+      - セクションヘッダーは帯なし・色強調なし・下線なしの `▼` / `▶` ＋ `TextPrimary` Bold `13.0`（高さ `22.0px`）＋下マージン `6px`（2 つ目の見出し `Remote Branches` はさらに上マージン `10px`）とする。
     - **Tags タブ**: `Tags` 一覧のみを仮想リストで表示する。
   - **下部固定フッター**:
     - 独立ウィンドウのため `[Close]` ボタンは配置しない。

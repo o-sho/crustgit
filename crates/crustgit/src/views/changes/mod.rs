@@ -28,6 +28,8 @@ use update::is_unstaged_revertable;
 pub(super) const ROW_HEIGHT: f32 = 24.0;
 /// 仮想スクロール用のセクション見出し行高さ（本体 `22px` + 下マージン `6px` 込み、px）。
 pub(super) const HEADER_ROW_HEIGHT: f32 = 28.0;
+/// 2 つ目以降のセクション見出しの上マージン（直上のアイテム行との余白、px）。
+pub(super) const HEADER_TOP_MARGIN: f32 = 10.0;
 /// ファイルリスト上下の内側余白（px、スクロールクリップ境界を外枠と一致させるため内側に配置）。
 pub(super) const LIST_VERTICAL_PADDING: f32 = 6.0;
 
@@ -108,6 +110,7 @@ pub(super) enum CachedRow {
         count: usize,
         total_count: usize,
         collapsed: bool,
+        has_top_margin: bool,
     },
     File {
         section: ContextSection,

@@ -18,8 +18,9 @@ use super::view::middle_ellipsis;
 use super::{
     contains_ignore_case, ActiveTab, BranchTagSnapshot, BranchTagView, CreateBranchDialogState,
     DeleteConfirmKind, Message, RefItem, RefSection, RenameDialogState, DEFAULT_WINDOW_HEIGHT,
-    DEFAULT_WINDOW_WIDTH, ICON_CARET_DOWN, ICON_CARET_RIGHT, ICON_CHECK, ICON_CLOUD_DOWNLOAD,
-    ICON_GIT_BRANCH, ICON_GLOBE, ICON_INFO, ICON_REFRESH, ICON_TAG, ICON_WARNING,
+    DEFAULT_WINDOW_WIDTH, HEADER_ROW_HEIGHT, HEADER_TOP_MARGIN, ICON_CARET_DOWN, ICON_CARET_RIGHT,
+    ICON_CHECK, ICON_CLOUD_DOWNLOAD, ICON_GIT_BRANCH, ICON_GLOBE, ICON_INFO, ICON_REFRESH,
+    ICON_TAG, ICON_WARNING, ROW_HEIGHT,
 };
 
 fn make_test_view() -> BranchTagView {
@@ -712,4 +713,34 @@ fn test_fetch_all_branches_configured_clears_loading() {
 
     let _ = view.update(Message::FetchAllBranchesConfigured(Ok(())));
     assert!(!view.loading);
+}
+
+#[test]
+fn test_section_header_row_offsets_include_top_margin_for_remote_header() {
+    let mut view = make_test_view();
+    view.active_tab = ActiveTab::Branches;
+    view.snapshot.local.push(make_dummy_item("main"));
+    view.snapshot.remote.push(make_dummy_item("origin/main"));
+    view.rebuild_filtered_indices();
+
+    assert_eq!(view.row_offsets.len(), 5);
+    assert_eq!(view.row_offsets[0], 0.0);
+    // 先頭見出し（Local Branches）: 28.0
+    assert_eq!(view.row_offsets[1] - view.row_offsets[0], HEADER_ROW_HEIGHT);
+    // Local アイテム行: 24.0
+    assert_eq!(view.row_offsets[2] - view.row_offsets[1], ROW_HEIGHT);
+    // 2 つ目の見出し（Remote Branches）: 28.0 + 10.0 = 38.0
+    assert_eq!(
+        view.row_offsets[3] - view.row_offsets[2],
+        HEADER_ROW_HEIGHT + HEADER_TOP_MARGIN
+    );
+    // Remote アイテム行: 24.0
+    assert_eq!(view.row_offsets[4] - view.row_offsets[3], ROW_HEIGHT);
+    assert_eq!(
+        view.total_cached_height(),
+        HEADER_ROW_HEIGHT * 2.0 + HEADER_TOP_MARGIN + ROW_HEIGHT * 2.0
+    );
+
+    // 描画がパニックしないことも確認
+    let _ = view.view();
 }

@@ -19,7 +19,8 @@ use super::update::{
 };
 use super::{
     matches_filter, ActiveModal, ActiveTab, CachedRow, ChangesApp, ContextMenuState,
-    ContextSection, Message, ResolveMode, HEADER_ROW_HEIGHT, LIST_VERTICAL_PADDING, ROW_HEIGHT,
+    ContextSection, Message, ResolveMode, HEADER_ROW_HEIGHT, HEADER_TOP_MARGIN,
+    LIST_VERTICAL_PADDING, ROW_HEIGHT,
 };
 
 impl ChangesApp {
@@ -358,6 +359,7 @@ impl ChangesApp {
                 count: 0,
                 total_count: files.len(),
                 collapsed,
+                has_top_margin: header_idx > 0,
             });
             let mut count = 0usize;
             let mut has_stageable = false;
@@ -441,7 +443,14 @@ impl ChangesApp {
             self.row_offsets.push(y);
             for row in &self.cached_rows {
                 y += match row {
-                    CachedRow::Header { .. } => HEADER_ROW_HEIGHT,
+                    CachedRow::Header { has_top_margin, .. } => {
+                        HEADER_ROW_HEIGHT
+                            + if *has_top_margin {
+                                HEADER_TOP_MARGIN
+                            } else {
+                                0.0
+                            }
+                    }
                     CachedRow::File { .. } => ROW_HEIGHT,
                 };
                 self.row_offsets.push(y);
@@ -509,13 +518,14 @@ impl ChangesApp {
 
         for row_item in &self.cached_rows[start..end] {
             match row_item {
-                // セクションヘッダー行（折りたたみトグル + 一括 Stage/Unstage ボタン + 下線 + 下マージン 6px）
+                // セクションヘッダー行（折りたたみトグル + 一括 Stage/Unstage ボタン + 下マージン 6px）
                 CachedRow::Header {
                     section,
                     title,
                     count,
                     total_count,
                     collapsed,
+                    has_top_margin,
                 } => {
                     let arrow = if *collapsed { "▶" } else { "▼" };
                     let count_str = if is_filtering {
@@ -583,15 +593,25 @@ impl ChangesApp {
                         header_row = header_row.push(btn);
                     }
 
-                    let header_block = column![
-                        container(header_row)
-                            .height(22.0)
-                            .width(Length::Fill)
-                            .align_y(Alignment::Center),
-                        Space::new().height(6.0),
-                    ]
-                    .width(Length::Fill)
-                    .height(HEADER_ROW_HEIGHT);
+                    let top_margin = if *has_top_margin {
+                        HEADER_TOP_MARGIN
+                    } else {
+                        0.0
+                    };
+                    let mut header_block = Column::new()
+                        .width(Length::Fill)
+                        .height(HEADER_ROW_HEIGHT + top_margin);
+                    if *has_top_margin {
+                        header_block = header_block.push(Space::new().height(HEADER_TOP_MARGIN));
+                    }
+                    header_block = header_block
+                        .push(
+                            container(header_row)
+                                .height(22.0)
+                                .width(Length::Fill)
+                                .align_y(Alignment::Center),
+                        )
+                        .push(Space::new().height(6.0));
 
                     content = content.push(header_block);
                 }

@@ -1540,6 +1540,7 @@ fn test_cached_rows_per_active_tab() {
         app.cached_rows[0],
         CachedRow::Header {
             section: ContextSection::Staged,
+            has_top_margin: false,
             ..
         }
     ));
@@ -1554,6 +1555,7 @@ fn test_cached_rows_per_active_tab() {
         app.cached_rows[2],
         CachedRow::Header {
             section: ContextSection::Unstaged,
+            has_top_margin: true,
             ..
         }
     ));
@@ -1727,4 +1729,33 @@ fn test_parse_porcelain_v2_z_rm_keeps_orig_path_only_on_staged() {
     assert_eq!(unstaged.len(), 1);
     assert_eq!(unstaged[0].path, "src/new.rs");
     assert_eq!(unstaged[0].orig_path, None);
+}
+
+#[test]
+fn test_section_header_row_offsets_include_top_margin_for_second_header() {
+    let mut app = make_test_app_for_tabs();
+    app.active_tab = ActiveTab::StagedUnstaged;
+    app.snapshot = ChangesSnapshot {
+        staged: vec![make_test_fc("M ", "staged.rs")],
+        unstaged: vec![make_test_fc(" M", "unstaged.rs")],
+        ..Default::default()
+    };
+    app.rebuild_cached_rows();
+
+    assert_eq!(app.row_offsets.len(), 5);
+    assert_eq!(app.row_offsets[0], 0.0);
+    // 先頭見出し（Staged Changes）: 28.0
+    assert_eq!(app.row_offsets[1] - app.row_offsets[0], HEADER_ROW_HEIGHT);
+    // Staged ファイル行: 24.0
+    assert_eq!(app.row_offsets[2] - app.row_offsets[1], ROW_HEIGHT);
+    // 2 つ目の見出し（Unstaged Changes）: 28.0 + 10.0 = 38.0
+    assert_eq!(
+        app.row_offsets[3] - app.row_offsets[2],
+        HEADER_ROW_HEIGHT + HEADER_TOP_MARGIN
+    );
+    // Unstaged ファイル行: 24.0
+    assert_eq!(app.row_offsets[4] - app.row_offsets[3], ROW_HEIGHT);
+
+    // 描画がパニックしないことも確認
+    let _ = app.view_file_list();
 }
