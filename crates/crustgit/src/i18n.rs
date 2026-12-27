@@ -39,7 +39,6 @@ pub fn detect_os_language() -> Lang {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextKey {
     SpecialStatusLocked,
@@ -63,22 +62,18 @@ pub enum TextKey {
     PullUncommittedBanner,
     PullAutostashBanner,
     // 9.3 Changes
-    IndexLockDetected,
     UnlockButton,
     NoChanges,
     AmendLabel,
-    DetachedHeadWarning,
     // Settings
     SettingsBuiltInViewer,
     // Changes 追加
-    ConfirmDeleteUntracked,
     ConfirmRevertTitle,
     ConfirmRevertMessage,
     ConfirmAbortTitle,
     AbortButton,
     RevertParentOnlyButton,
     RevertDiscardBothButton,
-    ConfirmDeleteTrackedForce,
     ExternalToolNotConfigured,
     VsCodeNotDetected,
     WinMergeNotDetected,
@@ -95,8 +90,6 @@ pub enum TextKey {
     FetchTagsLabel,
     FetchRecurseSubmodulesLabel,
     DeleteRemoteBranchWarning,
-    SubmoduleUpdateDesc,
-    PushRejectedHint,
     CloneUrlRequired,
     CloneUrlInvalid,
     CloneDirNameInvalid,
@@ -109,15 +102,11 @@ pub enum TextKey {
     InvalidRemoteName,
     ConfirmIndexLockTitle,
     ConfirmIndexLockExists,
-    RemoveAndContinueButton,
     ConfirmForcePushTitle,
-    ForcePushButton,
-    EnableRebaseButton,
     RunPullRebaseButton,
     RunPullButton,
     CloneSubmodulesLabel,
     CloneSparseCheckoutLabel,
-    LockedSuffix,
     FfOnlyLabel,
     PullRebaseLabel,
     PullAutostashLabel,
@@ -172,42 +161,28 @@ pub enum TextKey {
     SparseConeModeLabel,
     SparseNonConeModeLabel,
     SparseEmptyTree,
-    SparseApplyTooltip,
-    SparseDisableTooltip,
     // Logs 画面
     ShowOutOfScope,
     ExitFocusedView,
     NoCommitsFound,
     LoadMoreCommits,
     DateRangeDialogTitle,
-    DateRangeStart,
-    DateRangeEnd,
     DateRangeApply,
-    DateRangeAll,
     DateRangePlaceholder,
     RewriteHistoryWarning,
-    ConfirmResetBranch,
-    ConfirmCherryPick,
     EditMessageUncommittedBlocked,
     EditMessageMergeCommitBlocked,
     EditMessageOtherAuthorWarning,
     SelectTagToDeleteTitle,
     ConfirmDeleteTag,
     DeleteTagAlsoRemote,
-    ConfirmRevertBranch,
-    ConfirmRevertMergeCommit,
-    ConfirmRestoreFiles,
     ExportSelectFolderTitle,
     MergeResolutionOnly,
     NoMergeResolutionChanges,
     IncludeDiffFromPrevCommit,
     IncludeDiffFromPrevCommitTooltip,
-    CommitHistoryButton,
-    CommitHistoryTitle,
-    CommitHistoryApply,
     CommitHistoryEmpty,
     CopyLogButton,
-    CommitMessageLabel,
     MessageHistoryButton,
     // 共通ボタン・ラベル
     YesLabel,
@@ -244,18 +219,11 @@ pub enum TextKey {
     SettingsClearTempFilesButton,
     SettingsClearTempFilesNote,
     SettingsTempFilesNone,
-    FilterLabel,
     FilterFilesPlaceholder,
     CreateButton,
-    CreateBranchButton,
-    SwitchButton,
     DisableButton,
-    NewBranchButton,
-    PushButton,
-    PopButton,
     DropButton,
     ClearAllButton,
-    DiffButton,
     InitButton,
     UpdateButton,
     OpenChangesButton,
@@ -269,7 +237,6 @@ pub enum TextKey {
     CreateBranchFromStashTitle,
     DropStashTitle,
     ClearAllStashesTitle,
-    StashManagerTitle,
     // Branch & Tag
     CreateNewBranchTitle,
     BranchNameLabel,
@@ -393,30 +360,16 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         }
         (Lang::Ja, TextKey::SettingsTempFilesNone) => "削除対象の一時ファイルはありません。",
         (Lang::En, TextKey::SettingsTempFilesNone) => "No temporary files to delete.",
-        (Lang::Ja, TextKey::FilterLabel) => "フィルター",
-        (Lang::En, TextKey::FilterLabel) => "Filter",
         (Lang::Ja, TextKey::FilterFilesPlaceholder) => "ファイルを絞り込み...",
         (Lang::En, TextKey::FilterFilesPlaceholder) => "Filter files...",
         (Lang::Ja, TextKey::CreateButton) => "作成",
         (Lang::En, TextKey::CreateButton) => "Create",
-        (Lang::Ja, TextKey::CreateBranchButton) => "ブランチ作成",
-        (Lang::En, TextKey::CreateBranchButton) => "Create Branch",
-        (Lang::Ja, TextKey::SwitchButton) => "切り替え",
-        (Lang::En, TextKey::SwitchButton) => "Switch",
         (Lang::Ja, TextKey::DisableButton) => "無効化",
         (Lang::En, TextKey::DisableButton) => "Disable",
-        (Lang::Ja, TextKey::NewBranchButton) => "新規ブランチ",
-        (Lang::En, TextKey::NewBranchButton) => "New Branch",
-        (Lang::Ja, TextKey::PushButton) => "Push",
-        (Lang::En, TextKey::PushButton) => "Push",
-        (Lang::Ja, TextKey::PopButton) => "Pop",
-        (Lang::En, TextKey::PopButton) => "Pop",
         (Lang::Ja, TextKey::DropButton) => "破棄",
         (Lang::En, TextKey::DropButton) => "Drop",
         (Lang::Ja, TextKey::ClearAllButton) => "すべて削除",
         (Lang::En, TextKey::ClearAllButton) => "Clear All",
-        (Lang::Ja, TextKey::DiffButton) => "差分",
-        (Lang::En, TextKey::DiffButton) => "Diff",
         (Lang::Ja, TextKey::InitButton) => "初期化",
         (Lang::En, TextKey::InitButton) => "Init",
         (Lang::Ja, TextKey::UpdateButton) => "更新",
@@ -449,19 +402,11 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::NoticeTitle) => "Notice",
         (Lang::Ja, TextKey::LoadingLabel) => "読み込み中...",
         (Lang::En, TextKey::LoadingLabel) => "Loading...",
-        (Lang::Ja, TextKey::CommitMessageLabel) => "コミットメッセージ",
-        (Lang::En, TextKey::CommitMessageLabel) => "Commit Message",
         (Lang::Ja, TextKey::MessageHistoryButton) => "履歴",
         (Lang::En, TextKey::MessageHistoryButton) => "Message History",
         (Lang::Ja, TextKey::SpecialStatusLocked) => {
             "特殊状態中のため操作できません。Changes 画面で解決または中止してください"
         }
-        (Lang::Ja, TextKey::CommitHistoryButton) => "メッセージ履歴",
-        (Lang::En, TextKey::CommitHistoryButton) => "Message History",
-        (Lang::Ja, TextKey::CommitHistoryTitle) => "コミットメッセージ履歴 (直近20件)",
-        (Lang::En, TextKey::CommitHistoryTitle) => "Commit Message History (Recent 20)",
-        (Lang::Ja, TextKey::CommitHistoryApply) => "上書き",
-        (Lang::En, TextKey::CommitHistoryApply) => "Apply",
         (Lang::Ja, TextKey::CommitHistoryEmpty) => "記録されたコミットメッセージはありません。",
         (Lang::En, TextKey::CommitHistoryEmpty) => "No recorded commit messages.",
         (Lang::En, TextKey::SpecialStatusLocked) => {
@@ -532,20 +477,12 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
             "--autostash enabled: changes will be stashed and popped automatically (conflicts may occur on pop)"
         }
         // 9.3 Changes
-        (Lang::Ja, TextKey::IndexLockDetected) => "index.lock 残留検知",
-        (Lang::En, TextKey::IndexLockDetected) => "index.lock detected",
         (Lang::Ja, TextKey::UnlockButton) => "ロック解除",
         (Lang::En, TextKey::UnlockButton) => "Unlock",
         (Lang::Ja, TextKey::NoChanges) => "変更はありません",
         (Lang::En, TextKey::NoChanges) => "Working tree clean (No changes)",
         (Lang::Ja, TextKey::AmendLabel) => "Amend (直前コミットの修正)",
         (Lang::En, TextKey::AmendLabel) => "Amend (Modify previous commit)",
-        (Lang::Ja, TextKey::DetachedHeadWarning) => {
-            "Detached HEAD 状態です。履歴消失を防ぐため新規ブランチの作成を強く推奨します"
-        }
-        (Lang::En, TextKey::DetachedHeadWarning) => {
-            "You are in Detached HEAD state. Creating a new branch is strongly recommended."
-        }
         // Settings
         (Lang::Ja, TextKey::SettingsBuiltInViewer) => "Built-in (内蔵簡易ビューア)",
         (Lang::En, TextKey::SettingsBuiltInViewer) => "Built-in (Built-in viewer)",
@@ -578,18 +515,6 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::RevertParentOnlyButton) => "Parent Only",
         (Lang::Ja, TextKey::RevertDiscardBothButton) => "両方破棄 (Discard Both)",
         (Lang::En, TextKey::RevertDiscardBothButton) => "Discard Both",
-        (Lang::Ja, TextKey::ConfirmDeleteUntracked) => {
-            "選択した未追跡ファイル・フォルダをディスクから削除しますか？"
-        }
-        (Lang::En, TextKey::ConfirmDeleteUntracked) => {
-            "Delete selected untracked file(s)/folder(s) from disk?"
-        }
-        (Lang::Ja, TextKey::ConfirmDeleteTrackedForce) => {
-            "選択したファイルを Git とディスクから削除しますか？ (git rm -f)"
-        }
-        (Lang::En, TextKey::ConfirmDeleteTrackedForce) => {
-            "Delete selected file(s) from Git and disk (git rm -f)?"
-        }
         (Lang::Ja, TextKey::VsCodeNotDetected) => {
             "VS Code が検出されませんでした。Settings を確認してください"
         }
@@ -645,18 +570,6 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::DeleteRemoteBranchWarning) => {
             "Warning: This will delete the branch from the remote repository."
         }
-        (Lang::Ja, TextKey::SubmoduleUpdateDesc) => {
-            "サブモジュールを更新します (git submodule update --init --recursive)"
-        }
-        (Lang::En, TextKey::SubmoduleUpdateDesc) => {
-            "Update submodules (git submodule update --init --recursive)."
-        }
-        (Lang::Ja, TextKey::PushRejectedHint) => {
-            "リモートに新しいコミットがあります。先に 'Pull (--rebase)' を実行してください"
-        }
-        (Lang::En, TextKey::PushRejectedHint) => {
-            "Remote has new commits. Try 'Pull (--rebase)' first."
-        }
         (Lang::Ja, TextKey::CloneUrlRequired) => "リポジトリ URL を入力してください。",
         (Lang::En, TextKey::CloneUrlRequired) => "Please enter a repository URL.",
         (Lang::Ja, TextKey::CloneUrlInvalid) => {
@@ -701,14 +614,8 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::ConfirmIndexLockTitle) => "Lock File Detected",
         (Lang::Ja, TextKey::ConfirmIndexLockExists) => "index.lock が存在します:",
         (Lang::En, TextKey::ConfirmIndexLockExists) => "index.lock exists:",
-        (Lang::Ja, TextKey::RemoveAndContinueButton) => "削除して続行",
-        (Lang::En, TextKey::RemoveAndContinueButton) => "Remove & Continue",
         (Lang::Ja, TextKey::ConfirmForcePushTitle) => "強制 Push の確認",
         (Lang::En, TextKey::ConfirmForcePushTitle) => "Confirm Force Push",
-        (Lang::Ja, TextKey::ForcePushButton) => "強制 Push",
-        (Lang::En, TextKey::ForcePushButton) => "Force Push",
-        (Lang::Ja, TextKey::EnableRebaseButton) => "--rebase を有効にする",
-        (Lang::En, TextKey::EnableRebaseButton) => "Enable --rebase",
         (Lang::Ja, TextKey::RunPullRebaseButton) => "Pull --rebase を実行",
         (Lang::En, TextKey::RunPullRebaseButton) => "Run Pull --rebase",
         (Lang::Ja, TextKey::RunPullButton) => "Pull を実行",
@@ -725,8 +632,6 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::CloneSparseCheckoutLabel) => {
             "--sparse (Sparse checkout, fetch only needed folders)"
         }
-        (Lang::Ja, TextKey::LockedSuffix) => "(固定)",
-        (Lang::En, TextKey::LockedSuffix) => "(Locked)",
         (Lang::Ja, TextKey::FfOnlyLabel) => "--ff-only (履歴を分岐させず直列に取り込む)",
         (Lang::En, TextKey::FfOnlyLabel) => "--ff-only (Fast-forward only, no merge commit)",
         (Lang::Ja, TextKey::PullRebaseLabel) => "--rebase (自分の変更を最新の上に積み直す)",
@@ -884,18 +789,6 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::SparseNonConeModeLabel) => "Non-cone (Folders & Files)",
         (Lang::Ja, TextKey::SparseEmptyTree) => "リポジトリにファイルまたはコミットがありません。",
         (Lang::En, TextKey::SparseEmptyTree) => "No files or commits found in this repository.",
-        (Lang::Ja, TextKey::SparseApplyTooltip) => {
-            "選択したパスのみをチェックアウト対象に設定します (git sparse-checkout set)。"
-        }
-        (Lang::En, TextKey::SparseApplyTooltip) => {
-            "Set sparse-checkout to the selected paths (git sparse-checkout set)."
-        }
-        (Lang::Ja, TextKey::SparseDisableTooltip) => {
-            "Sparse Checkout を無効化し、すべてのファイルをチェックアウトします (git sparse-checkout disable)。"
-        }
-        (Lang::En, TextKey::SparseDisableTooltip) => {
-            "Disable sparse-checkout and restore all files (git sparse-checkout disable)."
-        }
         (Lang::Ja, TextKey::SubmoduleUntrackedContent) => "サブモジュール: 未追跡ファイルあり",
         (Lang::En, TextKey::SubmoduleUntrackedContent) => "Submodule: untracked content",
         (Lang::Ja, TextKey::ConfirmRevertSubmoduleDiscard) => {
@@ -945,14 +838,8 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::LoadMoreCommits) => "Load more (+1000)",
         (Lang::Ja, TextKey::DateRangeDialogTitle) => "日付範囲の選択",
         (Lang::En, TextKey::DateRangeDialogTitle) => "Select Date Range",
-        (Lang::Ja, TextKey::DateRangeStart) => "開始日",
-        (Lang::En, TextKey::DateRangeStart) => "Start Date",
-        (Lang::Ja, TextKey::DateRangeEnd) => "終了日",
-        (Lang::En, TextKey::DateRangeEnd) => "End Date",
         (Lang::Ja, TextKey::DateRangeApply) => "適用",
         (Lang::En, TextKey::DateRangeApply) => "Apply",
-        (Lang::Ja, TextKey::DateRangeAll) => "(指定なし)",
-        (Lang::En, TextKey::DateRangeAll) => "(All)",
         (Lang::Ja, TextKey::DateRangePlaceholder) => "yyyy/MM/dd (指定なし)",
         (Lang::En, TextKey::DateRangePlaceholder) => "yyyy/MM/dd (No limit)",
         (Lang::Ja, TextKey::RewriteHistoryWarning) => {
@@ -960,18 +847,6 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         }
         (Lang::En, TextKey::RewriteHistoryWarning) => {
             "Selected commit(s) are already pushed to remote. Rewriting history will change commit hashes and require --force-with-lease on push. Continue?"
-        }
-        (Lang::Ja, TextKey::ConfirmResetBranch) => {
-            "現在のブランチ '{branch}' を {hash} へ Reset ({mode}) しますか？"
-        }
-        (Lang::En, TextKey::ConfirmResetBranch) => {
-            "Reset current branch '{branch}' ({mode}) to {hash}?"
-        }
-        (Lang::Ja, TextKey::ConfirmCherryPick) => {
-            "選択した {n} 件のコミットを現在のブランチ '{branch}' に Cherry-pick しますか？"
-        }
-        (Lang::En, TextKey::ConfirmCherryPick) => {
-            "Cherry-pick {n} selected commit(s) onto current branch '{branch}'?"
         }
         (Lang::Ja, TextKey::EditMessageUncommittedBlocked) => {
             "未コミットの変更があるため過去のコミットメッセージを編集できません。先に Commit または Stash してください"
@@ -997,24 +872,6 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::ConfirmDeleteTag) => "Are you sure you want to delete tag '{name}'?",
         (Lang::Ja, TextKey::DeleteTagAlsoRemote) => "リモートからも削除する ({remote})",
         (Lang::En, TextKey::DeleteTagAlsoRemote) => "Also delete from remote ({remote})",
-        (Lang::Ja, TextKey::ConfirmRevertBranch) => {
-            "選択したコミット ({commits}) を現在のブランチ '{branch}' に Revert しますか？"
-        }
-        (Lang::En, TextKey::ConfirmRevertBranch) => {
-            "Revert commit(s) {commits} onto current branch '{branch}'?"
-        }
-        (Lang::Ja, TextKey::ConfirmRevertMergeCommit) => {
-            "マージコミット {hash}（このマージで取り込まれたすべての変更）を現在のブランチ '{branch}' に Revert しますか？"
-        }
-        (Lang::En, TextKey::ConfirmRevertMergeCommit) => {
-            "Revert merge commit {hash} (undoing all changes brought in by this merge) onto current branch '{branch}'?"
-        }
-        (Lang::Ja, TextKey::ConfirmRestoreFiles) => {
-            "選択した {n} 件のファイルをコミット {hash} の時点に復元しますか？"
-        }
-        (Lang::En, TextKey::ConfirmRestoreFiles) => {
-            "Restore {n} file(s) to commit {hash}?"
-        }
         (Lang::Ja, TextKey::ExportSelectFolderTitle) => "エクスポート先フォルダを選択",
         (Lang::En, TextKey::ExportSelectFolderTitle) => "Select Export Destination Folder",
         // Submodule Diff
@@ -1045,8 +902,6 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::DropStashTitle) => "Drop Stash",
         (Lang::Ja, TextKey::ClearAllStashesTitle) => "すべての Stash を削除",
         (Lang::En, TextKey::ClearAllStashesTitle) => "Clear All Stashes",
-        (Lang::Ja, TextKey::StashManagerTitle) => "Stash マネージャー",
-        (Lang::En, TextKey::StashManagerTitle) => "Stash Manager",
         // Branch & Tag
         (Lang::Ja, TextKey::CreateNewBranchTitle) => "新規ブランチ作成",
         (Lang::En, TextKey::CreateNewBranchTitle) => "Create New Branch",
@@ -1247,7 +1102,6 @@ pub fn tr_dubious_ownership_hint(lang: Lang, path: &str) -> String {
     }
 }
 
-#[allow(dead_code)]
 pub fn tr_behind_warning(lang: Lang, branch: &str, n: u32) -> String {
     match lang {
         Lang::Ja => format!("派生元 '{branch}' はリモートより {n} 件遅れています"),
@@ -1255,7 +1109,6 @@ pub fn tr_behind_warning(lang: Lang, branch: &str, n: u32) -> String {
     }
 }
 
-#[allow(dead_code)]
 pub fn tr_use_upstream_latest(lang: Lang, upstream: &str) -> String {
     match lang {
         Lang::Ja => format!("リモート ({upstream}) の最新状態から作成する"),
