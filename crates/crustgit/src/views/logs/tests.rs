@@ -12,6 +12,14 @@ use super::data::*;
 use super::update::*;
 use super::view::*;
 
+/// 実行マシンの `settings.json` や言語設定に依存しないテスト用 `LogsViewApp` を生成します。
+fn new_test_logs_app() -> LogsViewApp {
+    let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+    app.lang = crate::i18n::Lang::En;
+    app.settings = crate::settings::AppSettings::default();
+    app
+}
+
 // --- logs.rs 由来テスト ---
 
 #[test]
@@ -523,7 +531,7 @@ fn test_fit_text_with_ellipsis_respects_measured_width() {
 
 #[test]
 fn test_files_col_double_click_expands_and_toggles_back() {
-    let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+    let mut app = new_test_logs_app();
     app.commit_files = vec![LogFileChange {
         status: "A".to_string(),
         path: "Misc/NEWS.d/next/Core_and_Builtins/2026-11-03-20-28-15.gh-issue-161288.LjkC_U.rst".to_string(),
@@ -537,12 +545,24 @@ fn test_files_col_double_click_expands_and_toggles_back() {
 
     assert!(app.files_table_cols.file_col_width.is_none());
 
+    let t0 = std::time::Instant::now();
+    let max_w = app.measure_files_col_max_width(FilesColTarget::File);
+    let win_w = app.window_width;
+    let cursor_x = 100.0;
+
     // 1回目クリック: ドラッグ開始（まだ自動幅のまま）
-    let _ = app.update(Message::FilesColHandlePressed(FilesColTarget::File));
+    app.files_table_cols
+        .on_handle_pressed_at(FilesColTarget::File, cursor_x, win_w, t0, |_| max_w);
     assert!(app.files_table_cols.file_col_width.is_none());
 
     // 2回目クリック（400ms以内＝ダブルクリック）: 最大幅へ展開
-    let _ = app.update(Message::FilesColHandlePressed(FilesColTarget::File));
+    app.files_table_cols.on_handle_pressed_at(
+        FilesColTarget::File,
+        cursor_x,
+        win_w,
+        t0 + std::time::Duration::from_millis(100),
+        |_| max_w,
+    );
     let expanded = app
         .files_table_cols
         .file_col_width
@@ -550,8 +570,16 @@ fn test_files_col_double_click_expands_and_toggles_back() {
     assert!(expanded > 220.0);
 
     // 再度ダブルクリック: 自動幅（None）へトグルバック
-    let _ = app.update(Message::FilesColHandlePressed(FilesColTarget::File));
-    let _ = app.update(Message::FilesColHandlePressed(FilesColTarget::File));
+    let t1 = t0 + std::time::Duration::from_millis(600);
+    app.files_table_cols
+        .on_handle_pressed_at(FilesColTarget::File, cursor_x, win_w, t1, |_| max_w);
+    app.files_table_cols.on_handle_pressed_at(
+        FilesColTarget::File,
+        cursor_x,
+        win_w,
+        t1 + std::time::Duration::from_millis(100),
+        |_| max_w,
+    );
     assert!(app.files_table_cols.file_col_width.is_none());
 }
 

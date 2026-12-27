@@ -14,6 +14,8 @@ mod logger;
 mod selection;
 mod settings;
 mod temp_files;
+#[cfg(test)]
+pub(crate) mod test_support;
 mod theme;
 mod views;
 
@@ -602,11 +604,7 @@ mod tests {
 
     #[test]
     fn test_apply_commit_msg_file() {
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "crustgit_test_apply_msg_{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let tmp_dir = crate::test_support::TestTempDir::new("crustgit_test_apply_msg");
         let src = tmp_dir.join("src.txt");
         let dst = tmp_dir.join("COMMIT_EDITMSG");
         std::fs::write(&src, "feat: new commit message\n").unwrap();
@@ -617,7 +615,5 @@ mod tests {
             std::fs::read_to_string(&dst).unwrap(),
             "feat: new commit message\n"
         );
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

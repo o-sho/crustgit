@@ -470,13 +470,22 @@ fn test_console_mode_requires_index_lock() {
 
 #[test]
 fn test_fetch_build_git_commands_and_prune_tags_dependency() {
+    let tmp = crate::test_support::TestTempDir::new("crustgit_console_fetch");
     let mut view = ConsoleView::new(
         Action::Fetch,
-        PathBuf::from("."),
-        PathBuf::from("."),
+        tmp.path().to_path_buf(),
+        tmp.path().to_path_buf(),
         None,
         false,
     );
+    view.lang = crate::i18n::Lang::En;
+    view.mode = ConsoleMode::Fetch {
+        all: false,
+        prune: false,
+        tags: false,
+        prune_tags: false,
+        recurse_submodules: false,
+    };
 
     // 既定: すべて OFF
     assert_eq!(
@@ -564,13 +573,24 @@ fn test_fetch_build_git_commands_and_prune_tags_dependency() {
 
 #[test]
 fn test_pull_build_git_commands() {
+    let tmp = crate::test_support::TestTempDir::new("crustgit_console_pull");
     let mut view = ConsoleView::new(
         Action::Pull,
-        PathBuf::from("."),
-        PathBuf::from("."),
+        tmp.path().to_path_buf(),
+        tmp.path().to_path_buf(),
         None,
         false,
     );
+    view.lang = crate::i18n::Lang::En;
+    view.mode = ConsoleMode::Pull {
+        rebase: false,
+        ff_only: true,
+        autostash: false,
+        recurse_submodules: false,
+        ahead_count: 0,
+        has_uncommitted: false,
+        has_unpushed_merges: false,
+    };
 
     // 既定: --ff-only のみ ON
     assert_eq!(

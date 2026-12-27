@@ -298,8 +298,7 @@ mod tests {
 
     #[test]
     fn test_save_to_path_atomic_overwrite() {
-        let dir = std::env::temp_dir().join(format!("crustgit_settings_test_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::TestTempDir::new("crustgit_settings_test");
         let path = dir.join("settings.json");
 
         let mut s = AppSettings {
@@ -317,13 +316,11 @@ mod tests {
         assert_eq!(loaded.tool_kind, DiffMergeToolKind::WinMerge);
 
         // 一時ファイルが残っていないことを確認
-        let leftovers: Vec<_> = fs::read_dir(&dir)
+        let leftovers: Vec<_> = fs::read_dir(dir.path())
             .unwrap()
             .filter_map(|e| e.ok())
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty());
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

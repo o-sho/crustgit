@@ -129,17 +129,7 @@ fn test_is_single_branch_fetch_spec() {
 
 #[test]
 fn test_detect_single_branch_remote_with_git_repo() {
-    let unique = format!(
-        "crustgit_test_single_branch_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let repo_dir = std::env::temp_dir().join(unique);
-    let _ = std::fs::remove_dir_all(&repo_dir);
-    std::fs::create_dir_all(&repo_dir).unwrap();
+    let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_single_branch");
 
     let run_git = |args: &[&str]| {
         let mut cmd = GitRepo::new(&repo_dir).command(false);
@@ -184,8 +174,6 @@ fn test_detect_single_branch_remote_with_git_repo() {
         detect_single_branch_remote(&repo_dir, Some("origin")),
         Some("origin".to_string())
     );
-
-    let _ = std::fs::remove_dir_all(&repo_dir);
 }
 
 #[test]

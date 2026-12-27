@@ -205,14 +205,7 @@ mod tests {
 
     #[test]
     fn test_resolve_git_executable_skips_dot_and_relative_paths() {
-        let base = std::env::temp_dir().join(format!(
-            "crustgit_test_git_resolve_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let base = crate::test_support::TestTempDir::new("crustgit_test_git_resolve");
         let rel_dir = base.join("rel_fake");
         let safe_dir = base.join("safe_bin");
         let fallback_dir = base.join("fallback_bin");
@@ -261,8 +254,6 @@ mod tests {
             exe_name,
         );
         assert_eq!(missing, None);
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

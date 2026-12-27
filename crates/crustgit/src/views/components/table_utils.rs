@@ -129,7 +129,34 @@ impl FilesTableColumns {
     ) where
         F: FnOnce(FilesColTarget) -> f32,
     {
-        let now = Instant::now();
+        self.on_handle_pressed_inner(target, cursor_x, window_width, measure_max_width, Instant::now());
+    }
+
+    /// テスト用: 時刻を明示指定して境界ハンドル押下処理を実行します。
+    #[cfg(test)]
+    pub fn on_handle_pressed_at<F>(
+        &mut self,
+        target: FilesColTarget,
+        cursor_x: f32,
+        window_width: f32,
+        now: Instant,
+        measure_max_width: F,
+    ) where
+        F: FnOnce(FilesColTarget) -> f32,
+    {
+        self.on_handle_pressed_inner(target, cursor_x, window_width, measure_max_width, now);
+    }
+
+    fn on_handle_pressed_inner<F>(
+        &mut self,
+        target: FilesColTarget,
+        cursor_x: f32,
+        window_width: f32,
+        measure_max_width: F,
+        now: Instant,
+    ) where
+        F: FnOnce(FilesColTarget) -> f32,
+    {
         let is_double = self
             .last_resize_click
             .map(|(prev_target, prev_time)| {

@@ -307,9 +307,7 @@ fn remove_dir_contents_best_effort(dir: &Path, remove_self: bool) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static TEST_SEQ: AtomicUsize = AtomicUsize::new(0);
+    use crate::test_support::TestTempDir;
 
     #[test]
     fn test_validate_safe_rel_path_accepts_normal_paths() {
@@ -360,13 +358,7 @@ mod tests {
 
     #[test]
     fn test_clear_all_temp_files_preserves_log_and_clears_temps() {
-        let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "crustgit_temp_files_test_{}_{}",
-            std::process::id(),
-            seq
-        ));
-        let _ = fs::remove_dir_all(&root);
+        let root = TestTempDir::new("crustgit_temp_files_test");
 
         let crustgit_dir = root.join("crustgit");
         let diff_tmp = crustgit_dir.join("diff_tmp");
@@ -406,8 +398,6 @@ mod tests {
         assert!(!diff_file.exists());
         assert!(!merge_file.exists());
         assert!(!export_file.exists());
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -460,13 +450,7 @@ mod tests {
 
     #[test]
     fn test_clear_all_temp_files_removes_readonly_files() {
-        let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "crustgit_temp_files_ro_clear_{}_{}",
-            std::process::id(),
-            seq
-        ));
-        let _ = fs::remove_dir_all(&root);
+        let root = TestTempDir::new("crustgit_temp_files_ro_clear");
 
         let diff_tmp = root.join("crustgit").join("diff_tmp");
         fs::create_dir_all(&diff_tmp).unwrap();
@@ -479,20 +463,11 @@ mod tests {
         let removed = clear_all_temp_files_in(&root).unwrap();
         assert_eq!(removed, 1);
         assert!(!ro_file.exists());
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn test_cleanup_old_files_in_dir_removes_readonly_files() {
-        let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "crustgit_temp_files_ro_old_{}_{}",
-            std::process::id(),
-            seq
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestTempDir::new("crustgit_temp_files_ro_old");
 
         let ro_file = dir.join("old_ro.rs");
         fs::write(&ro_file, b"old readonly").unwrap();
@@ -502,8 +477,6 @@ mod tests {
 
         cleanup_old_files_in_dir(&dir, Duration::ZERO);
         assert!(!ro_file.exists());
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }
 
