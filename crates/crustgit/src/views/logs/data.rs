@@ -624,9 +624,26 @@ pub(super) fn build_path_search_pathspec(query: &str, scope_anchor: Option<&str>
                 .replace(']', r"\]")
                 .replace('*', r"\*")
                 .replace('?', r"\?");
-            let anchor_prefix = format!("{escaped_anchor}/");
-            if pattern.starts_with(&anchor_prefix) {
-                return Some(format!(":(top,icase){pattern}"));
+            let anchor_segs: Vec<&str> = anchor_trimmed.split('/').collect();
+            let norm_segs: Vec<&str> = normalized.split('/').collect();
+            if norm_segs.len() >= anchor_segs.len()
+                && anchor_segs
+                    .iter()
+                    .zip(norm_segs.iter())
+                    .all(|(a, b)| a.to_lowercase() == b.to_lowercase())
+            {
+                let rest_segs = &norm_segs[anchor_segs.len()..];
+                if rest_segs.is_empty() {
+                    return Some(format!(":(top,icase){escaped_anchor}/*"));
+                }
+                let rest = rest_segs.join("/");
+                let escaped_rest = rest.replace('[', r"\[").replace(']', r"\]");
+                let rest_has_wildcard = rest.contains('*') || rest.contains('?');
+                return if rest_has_wildcard {
+                    Some(format!(":(top,icase){escaped_anchor}/{escaped_rest}"))
+                } else {
+                    Some(format!(":(top,icase){escaped_anchor}/{escaped_rest}*"))
+                };
             }
             return Some(format!(":(top,icase){escaped_anchor}/{pattern}"));
         }

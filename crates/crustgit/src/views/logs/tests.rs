@@ -2706,6 +2706,18 @@ fn test_build_path_search_pathspec() {
         build_path_search_pathspec("crates/crustgit/*.rs", Some("crates/crustgit/")),
         Some(":(top,icase)crates/crustgit/*.rs".to_string())
     );
+    assert_eq!(
+        build_path_search_pathspec("crates/crustgit/src/main.rs", Some("crates/crustgit")),
+        Some(":(top,icase)crates/crustgit/src/main.rs*".to_string())
+    );
+    assert_eq!(
+        build_path_search_pathspec(r"CRATES\CRUSTGIT\src\main.rs", Some("crates/crustgit/")),
+        Some(":(top,icase)crates/crustgit/src/main.rs*".to_string())
+    );
+    assert_eq!(
+        build_path_search_pathspec("crates/crustgit", Some("crates/crustgit")),
+        Some(":(top,icase)crates/crustgit/*".to_string())
+    );
 }
 
 #[test]
@@ -2788,6 +2800,22 @@ fn test_fetch_commit_logs_path_and_fixed_strings_search() {
     // SearchKind::Message の --fixed-strings（[WIP] をリテラル一致）
     let res = fetch_commit_logs(&dir, "HEAD", 100, None, None, SearchKind::Message, "[WIP]", true, None)
         .expect("fixed-strings message search should succeed");
+    assert_eq!(res.len(), 1);
+    assert_eq!(res[0].subject, "[WIP] add nested file");
+
+    // ディレクトリスコープ指定＋ワイルドカードなしのリポジトリ相対パス検索
+    let res = fetch_commit_logs(
+        &dir,
+        "HEAD",
+        100,
+        None,
+        None,
+        SearchKind::Path,
+        "src/nested/test_1.txt",
+        false,
+        Some("src"),
+    )
+    .expect("scoped repo-relative path search should succeed");
     assert_eq!(res.len(), 1);
     assert_eq!(res[0].subject, "[WIP] add nested file");
 }
