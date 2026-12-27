@@ -393,6 +393,7 @@ impl std::fmt::Display for SearchKind {
             SearchKind::Message => write!(f, "Message"),
             SearchKind::Author => write!(f, "Author"),
             SearchKind::Hash => write!(f, "Hash"),
+            SearchKind::Path => write!(f, "Path"),
         }
     }
 }

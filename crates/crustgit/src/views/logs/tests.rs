@@ -2636,3 +2636,151 @@ fn test_run_edit_message_sync_head_and_guards() {
     // --internal-reword-todo / --internal-apply-msg を実行する仕組みのため、
     // current_exe() がテストバイナリ自身になるユニットテスト単体では実行困難。
 }
+
+#[test]
+fn test_build_path_search_pathspec() {
+    // 通常クエリ・バックスラッシュ正規化・先頭 ./ / 除去
+    assert_eq!(
+        build_path_search_pathspec("actions.rs", None),
+        Some(":(top,icase)*actions.rs*".to_string())
+    );
+    assert_eq!(
+        build_path_search_pathspec(r"views\logs", None),
+        Some(":(top,icase)*views/logs*".to_string())
+    );
+    assert_eq!(
+        build_path_search_pathspec("./src/main.rs", None),
+        Some(":(top,icase)*src/main.rs*".to_string())
+    );
+    assert_eq!(
+        build_path_search_pathspec("/./src/main.rs", None),
+        Some(":(top,icase)*src/main.rs*".to_string())
+    );
+
+    // Windows ワイルドカード
+    assert_eq!(
+        build_path_search_pathspec("*.rs", None),
+        Some(":(top,icase)*.rs".to_string())
+    );
+    assert_eq!(
+        build_path_search_pathspec("test_?.txt", None),
+        Some(":(top,icase)test_?.txt".to_string())
+    );
+
+    // [ ] のリテラルエスケープ
+    assert_eq!(
+        build_path_search_pathspec("[v1].txt", None),
+        Some(r":(top,icase)*\[v1\].txt*".to_string())
+    );
+
+    // 禁則パターン拒否
+    assert_eq!(build_path_search_pathspec("", None), None);
+    assert_eq!(build_path_search_pathspec("   ", None), None);
+    assert_eq!(build_path_search_pathspec("../outside", None), None);
+    assert_eq!(build_path_search_pathspec("a/../b", None), None);
+    assert_eq!(build_path_search_pathspec(r"C:\foo\bar", None), None);
+    assert_eq!(build_path_search_pathspec("a<b", None), None);
+    assert_eq!(build_path_search_pathspec("a>b", None), None);
+    assert_eq!(build_path_search_pathspec("a\"b", None), None);
+    assert_eq!(build_path_search_pathspec("a|b", None), None);
+
+    // 先頭 : 付き入力は :(top,icase) で無害化される
+    assert_eq!(
+        build_path_search_pathspec(":(exclude)foo", None),
+        Some(":(top,icase)*:(exclude)foo*".to_string())
+    );
+
+    // ディレクトリスコープ併用
+    assert_eq!(
+        build_path_search_pathspec("actions.rs", Some("crates/crustgit")),
+        Some(":(top,icase)crates/crustgit/*actions.rs*".to_string())
+    );
+    assert_eq!(
+        build_path_search_pathspec("crates/crustgit/*.rs", Some("crates/crustgit/")),
+        Some(":(top,icase)crates/crustgit/*.rs".to_string())
+    );
+}
+
+#[test]
+fn test_fetch_commit_logs_path_and_fixed_strings_search() {
+    let dir = crate::test_support::TestTempDir::new("crustgit_test_logs_path_search");
+    let run = |args: &[&str]| {
+        let out = GitRepo::new(&dir)
+            .command(false)
+            .args(args)
+            .output()
+            .expect("git command failed");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    run(&["init", "-b", "main"]);
+    run(&["config", "user.name", "Test User"]);
+    run(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(dir.join("root.rs"), "fn main() {}\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "add root.rs"]);
+
+    std::fs::create_dir_all(dir.join("src/nested")).unwrap();
+    std::fs::write(dir.join("src/nested/test_1.txt"), "hello\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "[WIP] add nested file"]);
+
+    std::fs::write(dir.join("[v1].txt"), "version 1\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "add bracket file"]);
+
+    // 部分一致・大文字小文字無視
+    let res = fetch_commit_logs(&dir, "HEAD", 100, None, None, SearchKind::Path, "ROOT.RS", true, None)
+        .expect("path search should succeed");
+    assert_eq!(res.len(), 1);
+    assert_eq!(res[0].subject, "add root.rs");
+
+    // ワイルドカード *
+    let res = fetch_commit_logs(&dir, "HEAD", 100, None, None, SearchKind::Path, "*.rs", true, None)
+        .expect("wildcard * search should succeed");
+    assert_eq!(res.len(), 1);
+    assert_eq!(res[0].subject, "add root.rs");
+
+    // ワイルドカード ? とバックスラッシュ正規化
+    let res = fetch_commit_logs(
+        &dir,
+        "HEAD",
+        100,
+        None,
+        None,
+        SearchKind::Path,
+        r"src\nested\test_?.txt",
+        true,
+        None,
+    )
+    .expect("wildcard ? search should succeed");
+    assert_eq!(res.len(), 1);
+    assert_eq!(res[0].subject, "[WIP] add nested file");
+
+    // [ ] を含むファイル名
+    let res = fetch_commit_logs(&dir, "HEAD", 100, None, None, SearchKind::Path, "[v1].txt", true, None)
+        .expect("bracket path search should succeed");
+    assert_eq!(res.len(), 1);
+    assert_eq!(res[0].subject, "add bracket file");
+
+    // 禁則入力はエラーにせず空 Vec
+    let res = fetch_commit_logs(&dir, "HEAD", 100, None, None, SearchKind::Path, "../outside", true, None)
+        .expect("forbidden path should return empty Ok");
+    assert!(res.is_empty());
+
+    let res = fetch_commit_logs(&dir, "HEAD", 100, None, None, SearchKind::Path, r"C:\foo", true, None)
+        .expect("drive path should return empty Ok");
+    assert!(res.is_empty());
+
+    // SearchKind::Message の --fixed-strings（[WIP] をリテラル一致）
+    let res = fetch_commit_logs(&dir, "HEAD", 100, None, None, SearchKind::Message, "[WIP]", true, None)
+        .expect("fixed-strings message search should succeed");
+    assert_eq!(res.len(), 1);
+    assert_eq!(res[0].subject, "[WIP] add nested file");
+}

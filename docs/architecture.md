@@ -378,6 +378,9 @@ enum ViewState<T> {
 - **ログ取得フォーマット**:
   - `git log -z --pretty=format:"%H%x1f%P%x1f%D%x1f%s%x1f%b%x1f%an%x1f%ad" --date=format-local:"%Y/%m/%d %H:%M:%S"`
   - 区切りに `%x1f` と NUL `-z` を使用し、メッセージ内の `|` や改行によるパース崩れを防止する。
+- **検索フィルタ**:
+  - `SearchKind::Message` / `Author` は `--fixed-strings`（`-i` 併用）を付与し、正規表現メタ文字を含む入力をリテラル部分一致として扱う。
+  - `SearchKind::Path` は `:(top,icase)` pathspec を組み立てる（`\` → `/` 正規化、`[`・`]` のリテラルエスケープ、禁則文字・ドライブレター絶対パス・`..` ガード、ワイルドカード未指定時は `*<pattern>*`）。ディレクトリスコープ指定時は `:(top,icase)<escaped_anchor>/<pattern>` として AND 相当に合成する。
 - **フルハッシュ保持**:
   - 表示は短縮 7 桁だが、内部データと全 Git コマンド引数には必ず `%H`（40/64 桁）を使用する。
 - **Unborn HEAD / 大規模リポジトリ対策**:

@@ -270,7 +270,12 @@ impl LogsViewApp {
                 .into()
         } else {
             pick_list(
-                vec![SearchKind::Message, SearchKind::Author, SearchKind::Hash],
+                vec![
+                    SearchKind::Message,
+                    SearchKind::Author,
+                    SearchKind::Hash,
+                    SearchKind::Path,
+                ],
                 Some(self.search_kind),
                 Message::SearchKindChanged,
             )

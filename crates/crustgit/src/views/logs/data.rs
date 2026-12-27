@@ -15,12 +15,14 @@ use crate::git::status::SpecialStatus;
 /// コミット検索の種別。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchKind {
-    /// コミットメッセージ（`--grep`）。
+    /// コミットメッセージ（`--grep --fixed-strings`）。
     Message,
-    /// 作成者（`--author`）。
+    /// 作成者（`--author --fixed-strings`）。
     Author,
     /// コミットハッシュ（前方一致）。
     Hash,
+    /// ファイルパス（Windows 準拠ワイルドカード / 部分一致）。
+    Path,
 }
 
 /// コミットに付与された参照バッジ（リモートブランチ・タグ）。
@@ -566,6 +568,125 @@ fn fetch_single_commit_log_with_filters(
     Ok(parse_commit_log_output(&out.stdout))
 }
 
+/// Windows 準拠のパス検索クエリを正規化・検証します。
+///
+/// 禁則文字（`<`, `>`, `"`, `|`）、ドライブレター付き絶対パス（`[A-Za-z]:`）、
+/// 親ディレクトリ参照（`..`）を含む場合は `None` を返します。
+fn normalize_windows_path_query(query: &str) -> Option<String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let cleaned: String = trimmed.chars().filter(|c| !c.is_control()).collect();
+    if cleaned.is_empty() {
+        return None;
+    }
+    if cleaned.chars().any(|c| matches!(c, '<' | '>' | '"' | '|')) {
+        return None;
+    }
+    let mut normalized = cleaned.replace('\\', "/");
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return None;
+    }
+    if normalized.split('/').any(|seg| seg == "..") {
+        return None;
+    }
+    while let Some(rest) = normalized
+        .strip_prefix("./")
+        .or_else(|| normalized.strip_prefix('/'))
+    {
+        normalized = rest.to_string();
+    }
+    if normalized.is_empty() {
+        return None;
+    }
+    Some(normalized)
+}
+
+/// Windows 準拠のファイルパス検索クエリから Git pathspec（`:(top,icase)...`）を組み立てます。
+pub(super) fn build_path_search_pathspec(query: &str, scope_anchor: Option<&str>) -> Option<String> {
+    let normalized = normalize_windows_path_query(query)?;
+    let has_wildcard = normalized.contains('*') || normalized.contains('?');
+    let escaped = normalized.replace('[', r"\[").replace(']', r"\]");
+    let pattern = if has_wildcard {
+        escaped
+    } else {
+        format!("*{escaped}*")
+    };
+
+    if let Some(raw_anchor) = scope_anchor {
+        let anchor_norm = raw_anchor.replace('\\', "/");
+        let anchor_trimmed = anchor_norm.trim_end_matches('/');
+        if !anchor_trimmed.is_empty() {
+            let escaped_anchor = anchor_trimmed
+                .replace('[', r"\[")
+                .replace(']', r"\]")
+                .replace('*', r"\*")
+                .replace('?', r"\?");
+            let anchor_prefix = format!("{escaped_anchor}/");
+            if pattern.starts_with(&anchor_prefix) {
+                return Some(format!(":(top,icase){pattern}"));
+            }
+            return Some(format!(":(top,icase){escaped_anchor}/{pattern}"));
+        }
+    }
+
+    Some(format!(":(top,icase){pattern}"))
+}
+
+/// `*`（0文字以上）と `?`（任意の1文字）のみをワイルドカードとして照合します。
+fn wildcard_match_chars(pattern: &[char], text: &[char]) -> bool {
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti: usize = 0;
+
+    while ti < text.len() {
+        if pi < pattern.len() && (pattern[pi] == '?' || pattern[pi] == text[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < pattern.len() && pattern[pi] == '*' {
+            star_pi = Some(pi);
+            pi += 1;
+            star_ti = ti;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < pattern.len() && pattern[pi] == '*' {
+        pi += 1;
+    }
+    pi == pattern.len()
+}
+
+/// ファイル単位スコープ時に対象ファイルパス `path` が Windows 仕様の検索クエリに一致するか判定します。
+fn matches_windows_path_query(path: &str, query: &str) -> bool {
+    let Some(norm_query) = normalize_windows_path_query(query) else {
+        return false;
+    };
+    let mut norm_path = path.replace('\\', "/");
+    while let Some(rest) = norm_path
+        .strip_prefix("./")
+        .or_else(|| norm_path.strip_prefix('/'))
+    {
+        norm_path = rest.to_string();
+    }
+    let query_lower = norm_query.to_lowercase();
+    let path_lower = norm_path.to_lowercase();
+    if query_lower.contains('*') || query_lower.contains('?') {
+        let p_chars: Vec<char> = query_lower.chars().collect();
+        let t_chars: Vec<char> = path_lower.chars().collect();
+        wildcard_match_chars(&p_chars, &t_chars)
+    } else {
+        path_lower.contains(&query_lower)
+    }
+}
+
 /// 指定したリポジトリのコミット履歴を取得します。
 #[allow(clippy::too_many_arguments)]
 pub fn fetch_commit_logs(
@@ -643,14 +764,19 @@ pub fn fetch_commit_logs(
         match search_kind {
             SearchKind::Message => {
                 cmd.arg("-i");
+                cmd.arg("--fixed-strings");
                 cmd.arg(format!("--grep={trimmed_query}"));
             }
             SearchKind::Author => {
                 cmd.arg("-i");
+                cmd.arg("--fixed-strings");
                 cmd.arg(format!("--author={trimmed_query}"));
             }
             SearchKind::Hash => {
                 // 短すぎる/曖昧なハッシュは取得結果の full_hash に対して前方一致で絞り込む
+            }
+            SearchKind::Path => {
+                // pathspec は対象ブランチ引数の後ろに `-- <pathspec>` として渡す
             }
         }
     }
@@ -663,11 +789,40 @@ pub fn fetch_commit_logs(
         cmd.arg(up_full);
     }
 
-    if !show_out_of_scope
-        && let Some(rel) = rel_anchor_path.map(str::trim).filter(|s| !s.is_empty() && *s != ".") {
+    let valid_rel_anchor = if !show_out_of_scope {
+        rel_anchor_path
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != ".")
+    } else {
+        None
+    };
+
+    if search_kind == SearchKind::Path && !trimmed_query.is_empty() {
+        if let Some(rel) = valid_rel_anchor {
+            if working_dir.join(rel).is_dir() {
+                let Some(pathspec) = build_path_search_pathspec(trimmed_query, Some(rel)) else {
+                    return Ok(Vec::new());
+                };
+                cmd.arg("--");
+                cmd.arg(pathspec);
+            } else {
+                if !matches_windows_path_query(rel, trimmed_query) {
+                    return Ok(Vec::new());
+                }
+                cmd.arg("--");
+                cmd.arg(rel);
+            }
+        } else {
+            let Some(pathspec) = build_path_search_pathspec(trimmed_query, None) else {
+                return Ok(Vec::new());
+            };
             cmd.arg("--");
-            cmd.arg(rel);
+            cmd.arg(pathspec);
         }
+    } else if let Some(rel) = valid_rel_anchor {
+        cmd.arg("--");
+        cmd.arg(rel);
+    }
 
     let out = cmd.output().map_err(|e| format!("Failed to run git log: {e}"))?;
     if !out.status.success() {
