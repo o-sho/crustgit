@@ -125,6 +125,11 @@ fn main() {
                     Action::SubmoduleUpdate => "CrustGit - Submodule Update".to_string(),
                     _ => format!("CrustGit - {action:?}"),
                 };
+                let mut win = build_window_settings(
+                    Size::new(720.0, 520.0),
+                    Some(Size::new(500.0, 360.0)),
+                );
+                win.exit_on_close_request = false;
                 let (app_fonts, default_font) = fonts::load_app_fonts_with_default();
                 let _ = iced::application(
                     move || {
@@ -151,10 +156,7 @@ fn main() {
                     default_text_size: iced::Pixels(13.0),
                     ..Default::default()
                 })
-                .window(build_window_settings(
-                    Size::new(720.0, 520.0),
-                    Some(Size::new(500.0, 360.0)),
-                ))
+                .window(win)
                 .theme({
                     let t = crate::theme::current_resolved_theme().iced_theme();
                     move |_: &views::console::ConsoleView| t.clone()
@@ -163,6 +165,11 @@ fn main() {
             }
             Action::SparseCheckout => {
                 if exec {
+                    let mut win = build_window_settings(
+                        Size::new(720.0, 520.0),
+                        Some(Size::new(500.0, 360.0)),
+                    );
+                    win.exit_on_close_request = false;
                     let (app_fonts, default_font) = fonts::load_app_fonts_with_default();
                     let _ = iced::application(
                         move || {
@@ -185,10 +192,7 @@ fn main() {
                         default_text_size: iced::Pixels(13.0),
                         ..Default::default()
                     })
-                    .window(build_window_settings(
-                        Size::new(720.0, 520.0),
-                        Some(Size::new(500.0, 360.0)),
-                    ))
+                    .window(win)
                     .theme({
                         let t = crate::theme::current_resolved_theme().iced_theme();
                         move |_: &views::console::ConsoleView| t.clone()
