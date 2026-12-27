@@ -859,6 +859,32 @@ pub fn load_submodules(working_dir: &Path) -> Result<Vec<SubmoduleEntry>, String
     let stdout = String::from_utf8_lossy(&out.stdout);
     let mut entries = Vec::new();
 
+    for (status, path, full_hash) in parse_submodule_status_lines(&stdout) {
+        let short_hash = full_hash.chars().take(7).collect::<String>();
+        let branch = branch_map.get(&path).cloned();
+        // 初期化済みの場合のみ、サブモジュール内の git log からコミット詳細ツールチップを取得
+        let commit_tooltip = if status != SubmoduleStatus::Uninitialized {
+            load_submodule_commit_tooltip(&working_dir.join(&path), &full_hash)
+        } else {
+            None
+        };
+
+        entries.push(SubmoduleEntry {
+            status,
+            path,
+            short_hash,
+            branch,
+            commit_tooltip,
+        });
+    }
+
+    Ok(entries)
+}
+
+/// `git submodule status` の標準出力をパースし、`(状態, パス, フルハッシュ)` の一覧を返します。
+fn parse_submodule_status_lines(stdout: &str) -> Vec<(SubmoduleStatus, String, String)> {
+    let mut result = Vec::new();
+
     // 各行をパース（フォーマット例: ` 1234abcd... path/to/sub (v1.0)` / `-1234abcd... path/to/sub`）
     for line in stdout.lines() {
         if line.trim().is_empty() {
@@ -890,25 +916,10 @@ pub fn load_submodules(working_dir: &Path) -> Result<Vec<SubmoduleEntry>, String
             after_hash.to_string()
         };
 
-        let short_hash = full_hash.chars().take(7).collect::<String>();
-        let branch = branch_map.get(&path).cloned();
-        // 初期化済みの場合のみ、サブモジュール内の git log からコミット詳細ツールチップを取得
-        let commit_tooltip = if status != SubmoduleStatus::Uninitialized {
-            load_submodule_commit_tooltip(&working_dir.join(&path), full_hash)
-        } else {
-            None
-        };
-
-        entries.push(SubmoduleEntry {
-            status,
-            path,
-            short_hash,
-            branch,
-            commit_tooltip,
-        });
+        result.push((status, path, full_hash.to_string()));
     }
 
-    Ok(entries)
+    result
 }
 
 /// `.gitmodules` から各サブモジュールパスに対応する追従ブランチ（`submodule.<name>.branch`）を取得します。
@@ -935,10 +946,15 @@ fn load_gitmodules_branches(working_dir: &Path) -> HashMap<String, String> {
         return HashMap::new();
     }
 
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    parse_gitmodules_branches(&stdout)
+}
+
+/// `git config --file .gitmodules --get-regexp` の標準出力をパースし、`path -> branch` のマップを返します。
+fn parse_gitmodules_branches(stdout: &str) -> HashMap<String, String> {
     // サブモジュール名（`<name>`）をキーにして path と branch をそれぞれ収集
     let mut paths: HashMap<String, String> = HashMap::new();
     let mut branches: HashMap<String, String> = HashMap::new();
-    let stdout = String::from_utf8_lossy(&out.stdout);
     for line in stdout.lines() {
         let Some((key, val)) = line.split_once(' ') else {
             continue;
@@ -984,7 +1000,12 @@ fn load_submodule_commit_tooltip(sub_dir: &Path, hash: &str) -> Option<String> {
         return None;
     }
     let line = String::from_utf8_lossy(&out.stdout);
-    let mut parts = line.trim_end().split('\x1f');
+    format_submodule_commit_tooltip(&line)
+}
+
+/// `git log -1 --format=%an%x1f%H%x1f%cd%x1f%s` の標準出力からツールチップ文字列を整形します。
+fn format_submodule_commit_tooltip(stdout: &str) -> Option<String> {
+    let mut parts = stdout.trim_end().split('\x1f');
     let author = crate::git::output::sanitize_display_text(parts.next()?).replace('\n', " ");
     let full_hash = parts.next()?;
     let date = parts.next()?;
@@ -1035,5 +1056,109 @@ pub fn run_submodules_view(working_dir: PathBuf) {
         move |_: &SubmodulesView| t.clone()
     })
     .run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_submodule_status_lines_all_statuses() {
+        let stdout = concat!(
+            " 1111111111111111111111111111111111111111 libs/synced (heads/main)\n",
+            "-2222222222222222222222222222222222222222 libs/uninit\n",
+            "+3333333333333333333333333333333333333333 libs/modified (v1.0.0-1-gabc1234)\n",
+            "U4444444444444444444444444444444444444444 libs/conflict\n",
+        );
+        let parsed = parse_submodule_status_lines(stdout);
+        assert_eq!(
+            parsed,
+            vec![
+                (
+                    SubmoduleStatus::Synced,
+                    "libs/synced".to_string(),
+                    "1111111111111111111111111111111111111111".to_string()
+                ),
+                (
+                    SubmoduleStatus::Uninitialized,
+                    "libs/uninit".to_string(),
+                    "2222222222222222222222222222222222222222".to_string()
+                ),
+                (
+                    SubmoduleStatus::Modified,
+                    "libs/modified".to_string(),
+                    "3333333333333333333333333333333333333333".to_string()
+                ),
+                (
+                    SubmoduleStatus::Conflict,
+                    "libs/conflict".to_string(),
+                    "4444444444444444444444444444444444444444".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_submodule_status_lines_spaces_in_path_and_invalid_lines() {
+        let stdout = "\n   \ninvalid_line_without_space\n 5555555555555555555555555555555555555555 libs/my sub (v1.0)\n+6666666666666666666666666666666666666666 libs/with space (heads/dev)\n";
+        let parsed = parse_submodule_status_lines(stdout);
+        assert_eq!(
+            parsed,
+            vec![
+                (
+                    SubmoduleStatus::Synced,
+                    "libs/my sub".to_string(),
+                    "5555555555555555555555555555555555555555".to_string()
+                ),
+                (
+                    SubmoduleStatus::Modified,
+                    "libs/with space".to_string(),
+                    "6666666666666666666666666666666666666666".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_gitmodules_branches_maps_paths_and_handles_missing_branch() {
+        let stdout = "\
+submodule.alpha.path deps/alpha
+submodule.alpha.branch main
+submodule.beta-sub.v2.path deps/beta
+submodule.beta-sub.v2.branch release/2.0
+submodule.no-branch.path deps/no-branch
+invalid-line-without-space
+";
+        let map = parse_gitmodules_branches(stdout);
+        assert_eq!(map.len(), 2);
+        assert_eq!(map.get("deps/alpha").map(String::as_str), Some("main"));
+        assert_eq!(
+            map.get("deps/beta").map(String::as_str),
+            Some("release/2.0")
+        );
+        assert!(!map.contains_key("deps/no-branch"));
+    }
+
+    #[test]
+    fn format_submodule_commit_tooltip_basic_and_sanitize() {
+        let stdout = "Alice\tDev\x1f0123456789abcdef\x1f2026/12/27 10:20:30\x1fInitial\x07\tcommit\n";
+        let tip = format_submodule_commit_tooltip(stdout).expect("tooltip should be Some");
+        assert_eq!(
+            tip,
+            "Author: Alice    Dev\nHash: 0123456789abcdef\nDate: 2026/12/27 10:20:30\nMessage: Initial    commit"
+        );
+    }
+
+    #[test]
+    fn format_submodule_commit_tooltip_truncates_long_message() {
+        let long_msg = "a".repeat(TOOLTIP_MSG_MAX_CHARS + 10);
+        let stdout = format!("Bob\x1fdeadbeef\x1f2026/12/27 10:20:30\x1f{long_msg}\n");
+        let tip = format_submodule_commit_tooltip(&stdout).expect("tooltip should be Some");
+        let expected_msg = format!("{}...", "a".repeat(TOOLTIP_MSG_MAX_CHARS));
+        assert_eq!(
+            tip,
+            format!("Author: Bob\nHash: deadbeef\nDate: 2026/12/27 10:20:30\nMessage: {expected_msg}")
+        );
+    }
 }
 
