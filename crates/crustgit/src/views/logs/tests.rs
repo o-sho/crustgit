@@ -2447,3 +2447,268 @@ fn test_action_result_status_severity_mapping() {
         crate::views::ModalSeverity::Info
     );
 }
+
+#[test]
+fn test_run_cherry_pick_sync_real_conflict_keeps_cherry_pick_head() {
+    use crate::git::status::SpecialStatus;
+    use crate::test_support::TestTempDir;
+
+    let dir = TestTempDir::new("crustgit_test_cp_conflict");
+    let run = |args: &[&str]| -> String {
+        let out = GitRepo::new(&dir)
+            .command(false)
+            .args(args)
+            .output()
+            .expect("git command failed");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run(&["init", "-b", "main"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(dir.join("file.txt"), "base\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "base"]);
+
+    // feature ブランチで file.txt の同一行を変更し、後続コミットも1件追加する
+    run(&["checkout", "-b", "feature"]);
+    std::fs::write(dir.join("file.txt"), "feature line\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "feature change"]);
+    let f1 = run(&["rev-parse", "HEAD"]);
+    let f1_short: String = f1.chars().take(7).collect();
+
+    std::fs::write(dir.join("other.txt"), "other\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "feature follow-up"]);
+    let f2 = run(&["rev-parse", "HEAD"]);
+    let f2_short: String = f2.chars().take(7).collect();
+
+    // main 側で file.txt の同一行を別内容に変更してコンフリクトを起こす
+    run(&["checkout", "main"]);
+    std::fs::write(dir.join("file.txt"), "main line\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "main change"]);
+
+    let targets = vec![
+        ActionCommitTarget {
+            full_hash: f1,
+            short_hash: f1_short,
+            subject: "feature change".to_string(),
+            is_merge: false,
+        },
+        ActionCommitTarget {
+            full_hash: f2,
+            short_hash: f2_short,
+            subject: "feature follow-up".to_string(),
+            is_merge: false,
+        },
+    ];
+
+    let outcome = run_cherry_pick_sync(&dir, &targets, Lang::En);
+    let LogsActionOutcome::RefreshWithResult(summary) = outcome else {
+        panic!("expected RefreshWithResult, got {outcome:?}");
+    };
+
+    assert_eq!(summary.status, ActionResultStatus::Conflict);
+    assert!(summary.offer_open_changes);
+    assert_eq!(summary.steps.len(), 2);
+    assert_eq!(summary.steps[0].status, ActionStepStatus::Conflict);
+    assert_eq!(summary.steps[1].status, ActionStepStatus::Pending);
+    assert_eq!(
+        GitRepo::new(&dir).special_status(),
+        Some(SpecialStatus::CherryPicking),
+        "CHERRY_PICK_HEAD must remain after a real conflict"
+    );
+}
+
+#[test]
+fn test_run_revert_sync_real_conflict_keeps_revert_head() {
+    use crate::git::status::SpecialStatus;
+    use crate::test_support::TestTempDir;
+
+    let dir = TestTempDir::new("crustgit_test_revert_conflict");
+    let run = |args: &[&str]| -> String {
+        let out = GitRepo::new(&dir)
+            .command(false)
+            .args(args)
+            .output()
+            .expect("git command failed");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run(&["init", "-b", "main"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(dir.join("file.txt"), "base\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "base"]);
+
+    std::fs::write(dir.join("file.txt"), "v1\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "change to v1"]);
+    let c1 = run(&["rev-parse", "HEAD"]);
+    let c1_short: String = c1.chars().take(7).collect();
+
+    // 同一行をさらに変更して c1 の revert をコンフリクトさせる
+    std::fs::write(dir.join("file.txt"), "v2\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "change to v2"]);
+
+    let targets = vec![ActionCommitTarget {
+        full_hash: c1,
+        short_hash: c1_short,
+        subject: "change to v1".to_string(),
+        is_merge: false,
+    }];
+
+    let outcome = run_revert_sync(&dir, &targets, Lang::En);
+    let LogsActionOutcome::RefreshWithResult(summary) = outcome else {
+        panic!("expected RefreshWithResult, got {outcome:?}");
+    };
+
+    assert_eq!(summary.status, ActionResultStatus::Conflict);
+    assert!(summary.offer_open_changes);
+    assert_eq!(summary.steps.len(), 1);
+    assert_eq!(summary.steps[0].status, ActionStepStatus::Conflict);
+    assert_eq!(
+        GitRepo::new(&dir).special_status(),
+        Some(SpecialStatus::Reverting),
+        "REVERT_HEAD must remain after a real conflict"
+    );
+}
+
+#[test]
+fn test_run_revert_sync_non_conflict_failure_aborts_revert_head() {
+    use crate::test_support::TestTempDir;
+
+    let dir = TestTempDir::new("crustgit_test_revert_empty");
+    let run = |args: &[&str]| -> String {
+        let out = GitRepo::new(&dir)
+            .command(false)
+            .args(args)
+            .output()
+            .expect("git command failed");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run(&["init", "-b", "main"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(dir.join("file.txt"), "base\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "base"]);
+
+    run(&["commit", "--allow-empty", "-m", "empty commit"]);
+    let empty_hash = run(&["rev-parse", "HEAD"]);
+    let empty_short: String = empty_hash.chars().take(7).collect();
+
+    let targets = vec![ActionCommitTarget {
+        full_hash: empty_hash,
+        short_hash: empty_short,
+        subject: "empty commit".to_string(),
+        is_merge: false,
+    }];
+
+    let outcome = run_revert_sync(&dir, &targets, Lang::En);
+    let LogsActionOutcome::RefreshWithResult(summary) = outcome else {
+        panic!("expected RefreshWithResult, got {outcome:?}");
+    };
+
+    assert_eq!(summary.status, ActionResultStatus::Failed);
+    assert!(!summary.offer_open_changes);
+    assert_eq!(summary.steps.len(), 1);
+    assert_eq!(summary.steps[0].status, ActionStepStatus::Failed);
+    assert!(
+        GitRepo::new(&dir).special_status().is_none(),
+        "REVERT_HEAD must be auto-aborted on non-conflict failure"
+    );
+}
+
+#[test]
+fn test_run_edit_message_sync_head_and_guards() {
+    use crate::test_support::TestTempDir;
+
+    let dir = TestTempDir::new("crustgit_test_edit_message");
+    let msg_dir = TestTempDir::new("crustgit_test_edit_message_tmp");
+    let msg_path = msg_dir.join("msg.txt");
+    let run = |args: &[&str]| -> String {
+        let out = GitRepo::new(&dir)
+            .command(false)
+            .args(args)
+            .output()
+            .expect("git command failed");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run(&["init", "-b", "main"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(dir.join("a.txt"), "c1\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "initial commit"]);
+    let c1 = run(&["rev-parse", "HEAD"]);
+
+    // 1. HEAD コミットのメッセージ編集（git commit --amend --only）が成功すること
+    std::fs::write(&msg_path, "updated head message\n").unwrap();
+    let res = run_edit_message_sync(&dir, &c1, &msg_path, Lang::En);
+    assert!(res.is_ok(), "HEAD amend should succeed: {res:?}");
+    let c1_amended = run(&["rev-parse", "HEAD"]);
+    assert_eq!(run(&["log", "-1", "--format=%s"]), "updated head message");
+
+    // 2. 過去コミットの編集時に未コミット変更がある場合は事前ブロックされること
+    std::fs::write(dir.join("b.txt"), "c2\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "second commit"]);
+    std::fs::write(dir.join("b.txt"), "uncommitted\n").unwrap();
+    let (err_msg, detail) =
+        run_edit_message_sync(&dir, &c1_amended, &msg_path, Lang::En).unwrap_err();
+    assert_eq!(err_msg, tr(Lang::En, TextKey::EditMessageUncommittedBlocked));
+    assert!(detail.is_none());
+    run(&["checkout", "--", "b.txt"]);
+
+    // 3. 対象コミットから HEAD の間にマージコミットがある場合は事前ブロックされること
+    run(&["checkout", "-b", "feature"]);
+    std::fs::write(dir.join("f.txt"), "feature\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "feature commit"]);
+    run(&["checkout", "main"]);
+    run(&["merge", "--no-ff", "feature", "-m", "merge feature"]);
+    let (err_msg, detail) =
+        run_edit_message_sync(&dir, &c1_amended, &msg_path, Lang::En).unwrap_err();
+    assert_eq!(err_msg, tr(Lang::En, TextKey::EditMessageMergeCommitBlocked));
+    assert!(detail.is_none());
+
+    // 備考: 過去コミットの自動 reword 正常系は run_edit_message_sync が
+    // std::env::current_exe() を GIT_SEQUENCE_EDITOR / GIT_EDITOR として起動し、
+    // --internal-reword-todo / --internal-apply-msg を実行する仕組みのため、
+    // current_exe() がテストバイナリ自身になるユニットテスト単体では実行困難。
+}

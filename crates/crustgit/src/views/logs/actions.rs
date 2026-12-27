@@ -2205,7 +2205,7 @@ impl LogsActionController {
 }
 
 /// `Edit Message` の同期実行本体（`HEAD` なら `--amend`、過去コミットなら `rebase -i`）。
-fn run_edit_message_sync(
+pub(super) fn run_edit_message_sync(
     working_dir: &Path,
     full_hash: &str,
     tmp_msg_path: &Path,
