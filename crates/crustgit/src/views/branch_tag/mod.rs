@@ -370,6 +370,25 @@ impl BranchTagView {
         }
     }
 
+    /// 現在のアクティブタブのスクロールオフセットをコンテンツ高さに合わせてクランプし、
+    /// 変化が大きい場合のみ `scroll_to` タスクを発行します。
+    fn clamp_current_scroll_offset(&mut self) -> Task<Message> {
+        let max_y = (self.total_cached_height() + LIST_VERTICAL_PADDING * 2.0
+            - self.list_viewport_height.max(100.0))
+        .max(0.0);
+        let cur = self.current_scroll_offset();
+        let clamped = cur.clamp(0.0, max_y);
+        self.set_current_scroll_offset(clamped);
+        if (cur - clamped).abs() >= 0.5 {
+            iced::widget::operation::scroll_to(
+                self.current_scroll_id(),
+                iced::widget::operation::AbsoluteOffset { x: 0.0, y: clamped },
+            )
+        } else {
+            Task::none()
+        }
+    }
+
     /// 現在の `search_query` に基づいてローカル・リモート・タグのフィルタ済みインデックス配列を再構築します。
     fn rebuild_filtered_indices(&mut self) {
         let query = self.search_query.trim().to_lowercase();
@@ -556,13 +575,7 @@ impl BranchTagView {
         self.active_tab = tab;
         self.context_menu = None;
         self.rebuild_cached_rows();
-        let max_y = (self.total_cached_height() - self.list_viewport_height.max(100.0)).max(0.0);
-        let offset = self.current_scroll_offset().clamp(0.0, max_y);
-        self.set_current_scroll_offset(offset);
-        iced::widget::operation::scroll_to(
-            self.current_scroll_id(),
-            iced::widget::operation::AbsoluteOffset { x: 0.0, y: offset },
-        )
+        self.clamp_current_scroll_offset()
     }
 
     /// `git branch -d <branch>` による安全なブランチ削除を試行します。

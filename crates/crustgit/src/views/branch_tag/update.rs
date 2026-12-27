@@ -14,7 +14,7 @@ use crate::views::filter_ascii_ref;
 use super::data::{fetch_commit_info, fetch_commit_tooltip, is_not_fully_merged_error};
 use super::{
     ActiveTab, BranchTagView, ContextMenuState, CreateBranchDialogState, DeleteConfirmKind,
-    Message, RenameDialogState, LIST_VERTICAL_PADDING,
+    Message, RenameDialogState,
 };
 
 impl BranchTagView {
@@ -35,10 +35,15 @@ impl BranchTagView {
                             let default_remote = snap.default_remote.clone();
                             self.snapshot = snap;
                             self.rebuild_filtered_indices();
+                            let scroll_task = self.clamp_current_scroll_offset();
                             if has_tags
-                                && let Some(remote) = default_remote {
-                                    return self.trigger_remote_tags(request_id, remote);
-                                }
+                                && let Some(remote) = default_remote
+                            {
+                                let remote_tags_task =
+                                    self.trigger_remote_tags(request_id, remote);
+                                return Task::batch([scroll_task, remote_tags_task]);
+                            }
+                            return scroll_task;
                         }
                         Err(e) => {
                             self.error_dialog = Some(e);
@@ -125,29 +130,13 @@ impl BranchTagView {
                 self.local_open = !self.local_open;
                 self.context_menu = None;
                 self.rebuild_cached_rows();
-                let max_y = (self.total_cached_height() + LIST_VERTICAL_PADDING * 2.0
-                    - self.list_viewport_height.max(100.0))
-                    .max(0.0);
-                let clamped = self.current_scroll_offset().clamp(0.0, max_y);
-                self.set_current_scroll_offset(clamped);
-                return iced::widget::operation::scroll_to(
-                    self.current_scroll_id(),
-                    iced::widget::operation::AbsoluteOffset { x: 0.0, y: clamped },
-                );
+                return self.clamp_current_scroll_offset();
             }
             Message::ToggleRemote => {
                 self.remote_open = !self.remote_open;
                 self.context_menu = None;
                 self.rebuild_cached_rows();
-                let max_y = (self.total_cached_height() + LIST_VERTICAL_PADDING * 2.0
-                    - self.list_viewport_height.max(100.0))
-                    .max(0.0);
-                let clamped = self.current_scroll_offset().clamp(0.0, max_y);
-                self.set_current_scroll_offset(clamped);
-                return iced::widget::operation::scroll_to(
-                    self.current_scroll_id(),
-                    iced::widget::operation::AbsoluteOffset { x: 0.0, y: clamped },
-                );
+                return self.clamp_current_scroll_offset();
             }
             Message::RowClicked(sec, idx) => {
                 if let Some(item) = self.resolve_ref_item(sec, idx) {

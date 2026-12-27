@@ -732,3 +732,22 @@ fn test_section_header_row_offsets_include_top_margin_for_remote_header() {
     // 描画がパニックしないことも確認
     let _ = view.view();
 }
+
+#[test]
+fn test_snapshot_loaded_clamps_scroll_offset() {
+    let mut view = make_test_view();
+    view.active_tab = ActiveTab::Branches;
+    view.list_viewport_height = 220.0;
+    view.branches_scroll_offset = 500.0;
+
+    let mut snap = BranchTagSnapshot::default();
+    snap.local.push(make_dummy_item("main"));
+    let req_id = view.request_id;
+    let _ = view.update(Message::SnapshotLoaded {
+        request_id: req_id,
+        result: Ok(snap),
+    });
+
+    assert_eq!(view.branches_scroll_offset, 0.0);
+    let _ = view.view();
+}

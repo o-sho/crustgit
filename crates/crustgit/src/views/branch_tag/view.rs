@@ -287,7 +287,10 @@ impl BranchTagView {
 
         let vp_h = self.list_viewport_height.max(100.0);
         let scroll_offset = self.current_scroll_offset();
-        let effective_scroll = (scroll_offset - LIST_VERTICAL_PADDING).max(0.0);
+        let max_effective = (self.total_cached_height() - vp_h).max(0.0);
+        let effective_scroll = (scroll_offset - LIST_VERTICAL_PADDING)
+            .max(0.0)
+            .min(max_effective);
         let (first_idx, last_idx, top_spacer, bottom_spacer) = match self.active_tab {
             // タグタブは全行が固定高さ（ROW_HEIGHT）なので O(1) の固定高さ算出を使う
             ActiveTab::Tags => crate::views::compute_fixed_virtual_window(
