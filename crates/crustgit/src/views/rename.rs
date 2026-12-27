@@ -129,9 +129,18 @@ impl RenameView {
 
     /// 入力された新しいパスへリネームを実行し、成功時はウィンドウを閉じます。
     fn execute_rename(&mut self, confirmed_overwrite: bool) -> Task<Message> {
+        if self.execute_rename_inner(confirmed_overwrite) {
+            iced::window::latest().and_then(iced::window::close)
+        } else {
+            Task::none()
+        }
+    }
+
+    /// リネームの検証と実処理を行います。ウィンドウを閉じるべき場合は `true` を返します。
+    fn execute_rename_inner(&mut self, confirmed_overwrite: bool) -> bool {
         let target = self.new_path.trim().replace('\\', "/");
         if target.is_empty() || target == self.old_rel_path {
-            return iced::window::latest().and_then(iced::window::close);
+            return true;
         }
 
         if Path::new(&target).is_absolute()
@@ -140,25 +149,25 @@ impl RenameView {
                 .any(|c| matches!(c, std::path::Component::ParentDir))
         {
             self.error_msg = Some(tr(self.lang, TextKey::RenameTargetOutsideRepo).to_string());
-            return Task::none();
+            return false;
         }
 
         let dest_abs = self.working_dir.join(&target);
         let is_case_rename = target.to_lowercase() == self.old_rel_path.to_lowercase();
         if !is_case_rename && dest_abs.is_dir() {
             self.error_msg = Some(crate::i18n::tr_rename_dest_is_dir(self.lang, &target));
-            return Task::none();
+            return false;
         }
         if !confirmed_overwrite && !is_case_rename && dest_abs.exists() {
             self.confirm_overwrite_target = Some(target);
-            return Task::none();
+            return false;
         }
         self.confirm_overwrite_target = None;
 
         if let Some(parent) = dest_abs.parent()
             && let Err(e) = std::fs::create_dir_all(parent) {
                 self.error_msg = Some(format!("Failed to create parent directory: {e}"));
-                return Task::none();
+                return false;
             }
 
         let is_tracked = is_path_tracked(&self.working_dir, &self.old_rel_path);
@@ -194,10 +203,10 @@ impl RenameView {
         };
 
         match res {
-            Ok(()) => iced::window::latest().and_then(iced::window::close),
+            Ok(()) => true,
             Err(e) => {
                 self.error_msg = Some(e);
-                Task::none()
+                false
             }
         }
     }
@@ -359,4 +368,178 @@ pub fn run_rename_view(working_dir: PathBuf, anchor_path: PathBuf) {
         move |_: &RenameView| t.clone()
     })
     .run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TestTempDir;
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let out = GitRepo::new(dir)
+            .command(false)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .expect("failed to execute git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn test_truncate_middle() {
+        assert_eq!(truncate_middle("short.txt", 20), "short.txt");
+        assert_eq!(truncate_middle("exact_len", 9), "exact_len");
+        assert_eq!(truncate_middle("abcdef", 5), "abcdef");
+
+        let ascii = "abcdefghijklmnopqrstuvwxyz";
+        let truncated = truncate_middle(ascii, 10);
+        assert_eq!(truncated.chars().count(), 10);
+        assert_eq!(truncated, "abc...wxyz");
+
+        let jp = "あいうえおかきくけこさしすせそ";
+        let truncated_jp = truncate_middle(jp, 9);
+        assert_eq!(truncated_jp.chars().count(), 9);
+        assert_eq!(truncated_jp, "あいう...すせそ");
+    }
+
+    #[test]
+    fn test_execute_rename_rejects_path_traversal_and_absolute_paths() {
+        let dir = TestTempDir::new("crustgit_rename_traversal");
+        let src = dir.join("foo.txt");
+        std::fs::write(&src, "hello").unwrap();
+
+        let mut view = RenameView::new(dir.to_path_buf(), src.clone());
+
+        let mut bad_paths = vec!["../outside.txt", "/etc/passwd"];
+        if cfg!(windows) {
+            bad_paths.push(r"C:\outside.txt");
+        }
+
+        for bad in bad_paths {
+            let _ = view.update(Message::NewPathChanged(bad.to_string()));
+            assert!(!view.execute_rename_inner(false), "should reject {bad}");
+            assert!(view.error_msg.is_some(), "expected error_msg for {bad}");
+            assert!(src.exists(), "source file should still exist for {bad}");
+        }
+    }
+
+    #[test]
+    fn test_execute_rename_rejects_existing_directory() {
+        let dir = TestTempDir::new("crustgit_rename_dir_collision");
+        let src = dir.join("foo.txt");
+        let target_dir = dir.join("existing_dir");
+        std::fs::write(&src, "hello").unwrap();
+        std::fs::create_dir(&target_dir).unwrap();
+
+        let mut view = RenameView::new(dir.to_path_buf(), src.clone());
+        let _ = view.update(Message::NewPathChanged("existing_dir".to_string()));
+
+        assert!(!view.execute_rename_inner(false));
+        assert!(view.error_msg.is_some());
+        assert!(view.confirm_overwrite_target.is_none());
+        assert!(src.exists());
+    }
+
+    #[test]
+    fn test_execute_rename_overwrite_confirmation_flow() {
+        let dir = TestTempDir::new("crustgit_rename_overwrite");
+        let src = dir.join("src.txt");
+        let dst = dir.join("dst.txt");
+        std::fs::write(&src, "new content").unwrap();
+        std::fs::write(&dst, "old content").unwrap();
+
+        let mut view = RenameView::new(dir.to_path_buf(), src.clone());
+        let _ = view.update(Message::NewPathChanged("dst.txt".to_string()));
+
+        // 初回 Execute で上書き確認状態になる
+        let _ = view.update(Message::Execute);
+        assert_eq!(view.confirm_overwrite_target.as_deref(), Some("dst.txt"));
+        assert!(src.exists());
+        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "old content");
+
+        // CancelOverwrite でキャンセルされる
+        let _ = view.update(Message::CancelOverwrite);
+        assert!(view.confirm_overwrite_target.is_none());
+        assert!(src.exists());
+        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "old content");
+
+        // 再度 Execute → ConfirmOverwrite で上書き完了
+        let _ = view.update(Message::Execute);
+        assert_eq!(view.confirm_overwrite_target.as_deref(), Some("dst.txt"));
+        let _ = view.update(Message::ConfirmOverwrite);
+        assert!(view.confirm_overwrite_target.is_none());
+        assert!(view.error_msg.is_none());
+        assert!(!src.exists());
+        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "new content");
+    }
+
+    #[test]
+    fn test_execute_rename_untracked_creates_parent_dirs() {
+        let dir = TestTempDir::new("crustgit_rename_untracked_nested");
+        let src = dir.join("foo.txt");
+        std::fs::write(&src, "content").unwrap();
+
+        let mut view = RenameView::new(dir.to_path_buf(), src.clone());
+        let _ = view.update(Message::NewPathChanged("nested/dir/bar.txt".to_string()));
+
+        assert!(view.execute_rename_inner(false));
+        assert!(view.error_msg.is_none());
+        assert!(!src.exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("nested/dir/bar.txt")).unwrap(),
+            "content"
+        );
+    }
+
+    #[test]
+    fn test_execute_rename_untracked_case_rename() {
+        let dir = TestTempDir::new("crustgit_rename_untracked_case");
+        let src = dir.join("foo.txt");
+        std::fs::write(&src, "case content").unwrap();
+
+        let mut view = RenameView::new(dir.to_path_buf(), src);
+        let _ = view.update(Message::NewPathChanged("Foo.txt".to_string()));
+
+        assert!(view.execute_rename_inner(false));
+        assert!(view.error_msg.is_none());
+
+        let dst = dir.join("Foo.txt");
+        assert!(dst.exists());
+        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "case content");
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["Foo.txt".to_string()]);
+    }
+
+    #[test]
+    fn test_execute_rename_tracked_file_with_git_mv() {
+        let dir = TestTempDir::new("crustgit_rename_tracked");
+        run_git(&dir, &["init"]);
+        run_git(&dir, &["config", "user.name", "Test User"]);
+        run_git(&dir, &["config", "user.email", "test@example.com"]);
+
+        let src = dir.join("tracked.txt");
+        std::fs::write(&src, "tracked content").unwrap();
+        run_git(&dir, &["add", "tracked.txt"]);
+        run_git(&dir, &["commit", "-m", "init"]);
+
+        let mut view = RenameView::new(dir.to_path_buf(), src.clone());
+        let _ = view.update(Message::NewPathChanged("sub/renamed.txt".to_string()));
+
+        assert!(view.execute_rename_inner(false));
+        assert!(view.error_msg.is_none());
+        assert!(!src.exists());
+        let dst = dir.join("sub/renamed.txt");
+        assert!(dst.exists());
+        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "tracked content");
+        assert!(is_path_tracked(&dir, "sub/renamed.txt"));
+        assert!(!is_path_tracked(&dir, "tracked.txt"));
+    }
 }
