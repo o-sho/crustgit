@@ -296,7 +296,7 @@ impl LogsViewApp {
                 .on_input(Message::SearchQueryChanged)
                 .on_submit(Message::SearchSubmitted);
         }
-        let search_row = row![
+        let mut search_row = row![
             text("Search:").size(13),
             search_kind_widget,
             search_input,
@@ -306,6 +306,19 @@ impl LogsViewApp {
         ]
         .spacing(6)
         .align_y(Alignment::Center);
+        if self.search_kind == SearchKind::Path {
+            let icon = text(icons::INFO.to_string())
+                .font(ICON_FONT)
+                .size(13)
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::TextSecondary,
+                ));
+            search_row = search_row.push(info_tooltip(
+                icon,
+                tr(self.lang, TextKey::LogPathSearchTooltip),
+            ));
+        }
 
         let date_label = if self.start_date.is_empty() && self.end_date.is_empty() {
             "(All dates)".to_string()

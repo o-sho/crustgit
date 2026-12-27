@@ -181,6 +181,7 @@ pub enum TextKey {
     NoMergeResolutionChanges,
     IncludeDiffFromPrevCommit,
     IncludeDiffFromPrevCommitTooltip,
+    LogPathSearchTooltip,
     CommitHistoryEmpty,
     CopyLogButton,
     MessageHistoryButton,
@@ -833,6 +834,12 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         }
         (Lang::En, TextKey::IncludeDiffFromPrevCommitTooltip) => {
             "When unchecked, shows the diff directly between the two commits."
+        }
+        (Lang::Ja, TextKey::LogPathSearchTooltip) => {
+            "パス検索: *（任意の文字列）・?（任意の1文字）を使用可能。\nワイルドカード未指定時は部分一致。大文字・小文字を区別せず、\\ と / の両方に対応します。"
+        }
+        (Lang::En, TextKey::LogPathSearchTooltip) => {
+            "Path search: supports * (any chars) and ? (single char).\nWithout wildcards, matches substrings. Case-insensitive; both \\ and / are accepted."
         }
         (Lang::Ja, TextKey::LoadMoreCommits) => "さらに読み込む (+1000件)",
         (Lang::En, TextKey::LoadMoreCommits) => "Load more (+1000)",

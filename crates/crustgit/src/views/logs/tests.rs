@@ -977,6 +977,13 @@ fn test_busy_overlay_guards_and_export_finished_resets_flag() {
     assert!(!app.is_busy());
 }
 
+#[test]
+fn test_logs_view_renders_with_path_search_tooltip() {
+    let mut app = new_test_logs_app();
+    app.search_kind = SearchKind::Path;
+    let _ = app.view();
+}
+
 // --- logs_actions.rs 由来テスト ---
 
 fn dummy_commit(hash: &str) -> CommitEntry {
