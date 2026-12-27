@@ -833,7 +833,7 @@ impl ChangesApp {
         );
 
         let mut row_content = row![
-            text(&fc.status_code)
+            text(fc.status_code.trim())
                 .size(13)
                 .wrapping(text::Wrapping::None)
                 .color(code_color)
