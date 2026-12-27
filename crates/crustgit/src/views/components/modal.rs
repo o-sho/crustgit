@@ -273,7 +273,6 @@ pub fn message_modal<'a, Message: Clone + 'a>(
 }
 
 /// 重い非同期 Git 操作の実行中に画面操作を遮断しつつ待機状態を静的に表示するオーバーレイ。
-#[allow(dead_code)]
 pub fn busy_overlay<'a, Message: Clone + 'a>(
     label: impl Into<String>,
     noop: Message,
