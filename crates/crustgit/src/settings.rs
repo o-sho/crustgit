@@ -23,7 +23,6 @@ use crate::i18n::Lang;
 use crate::theme::ThemePreference;
 
 /// コミットメッセージ履歴の最大保持件数。
-#[allow(dead_code)]
 pub const MAX_COMMIT_MESSAGE_HISTORY: usize = 20;
 
 /// アプリケーション設定データ構造体。
@@ -116,7 +115,6 @@ impl AppSettings {
     }
 
     /// コミットメッセージを履歴の先頭に記録します（重複排除・最大20件）。
-    #[allow(dead_code)]
     pub fn record_commit_message(&mut self, msg: &str) {
         let trimmed = msg.trim();
         if trimmed.is_empty() {

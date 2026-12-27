@@ -98,7 +98,6 @@ pub struct LogFileChange {
 
 impl LogFileChange {
     /// 削除されたファイルかどうか（通常モードの `D` および `--cc` モードの `DD` 等）を返します。
-    #[allow(dead_code)]
     pub fn is_deleted(&self) -> bool {
         !self.status.is_empty() && self.status.chars().all(|c| c == 'D')
     }

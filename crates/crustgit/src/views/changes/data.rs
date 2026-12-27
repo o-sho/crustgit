@@ -92,14 +92,6 @@ pub struct ChangesSnapshot {
     pub ignored: Vec<FileChange>,
 }
 
-impl ChangesSnapshot {
-    /// 変更ファイルが一切存在しないか（クリーンか）を返します。
-    #[allow(dead_code)]
-    pub(super) fn is_clean(&self) -> bool {
-        self.unmerged.is_empty() && self.staged.is_empty() && self.unstaged.is_empty()
-    }
-}
-
 /// 作業ディレクトリから最新の ChangesSnapshot を取得・生成します。
 pub(super) fn load_changes_snapshot(
     working_dir: &Path,

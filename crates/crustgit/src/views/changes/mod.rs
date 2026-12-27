@@ -161,9 +161,6 @@ pub enum Message {
         result: Result<(), String>,
         launch_push_after: bool,
     },
-    /// 外部サブプロセス（Diff/Log/Push等）起動完了。
-    #[allow(dead_code)]
-    ExternalSpawned,
     /// フィルタ文字列変更。
     FilterChanged(String),
     /// 表示タブ切り替え。
@@ -192,7 +189,6 @@ pub enum Message {
     /// マウスカーソル移動追跡（コンテキストメニュー座標用）。
     CursorMoved(Point),
     /// キーボード修飾キー状態更新（Ctrl / Shift 判定用）。
-    #[allow(dead_code)]
     ModifiersChanged(Modifiers),
     /// コミットタイトル入力変更。
     CommitTitleChanged(String),

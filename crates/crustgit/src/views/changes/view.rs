@@ -1108,7 +1108,6 @@ impl ChangesApp {
 impl ChangesApp {
     /// 右クリックコンテキストメニューのオーバーレイを描画します（セクション種別・選択数に応じて項目を出し分け）。
     fn view_context_menu<'a>(&'a self, menu: &'a ContextMenuState) -> Element<'a, Message> {
-        let _lang = self.lang();
         let mut items = Column::new().spacing(2).width(210.0);
         let mut item_count = 0usize;
         let mut sep_count = 0usize;
@@ -1379,7 +1378,6 @@ impl ChangesApp {
 impl ChangesApp {
     /// 画面内モーダル（削除確認・Revert 確認・コミット履歴・エラー表示・Stash 作成）を描画します。
     fn view_modal<'a>(&'a self, modal: &'a ActiveModal) -> Element<'a, Message> {
-        let _lang = self.lang();
         // モーダル種別ごとのカード中身を構築
         let card_content: Element<'a, Message> = match modal {
             ActiveModal::DeleteConfirm(state) => {
@@ -1697,7 +1695,7 @@ fn status_code_color_with_colors(code: &str, colors: &FileRowColors) -> Color {
 }
 
 /// ステータスコードに応じた表示色を返します。
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn status_code_color(code: &str) -> Color {
     let colors = FileRowColors::from_theme(crate::theme::current_resolved_theme());
     status_code_color_with_colors(code, &colors)

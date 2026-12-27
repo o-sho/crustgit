@@ -89,32 +89,6 @@ impl<'a, Message: Clone + 'a> ScrollableTextEditor<'a, Message> {
         self
     }
 
-    #[allow(dead_code)]
-    pub fn line_height(mut self, line_height: impl Into<text::LineHeight>) -> Self {
-        self.line_height = line_height.into();
-        self.inner = self.build_inner(120.0, 40.0);
-        self
-    }
-
-    #[allow(dead_code)]
-    pub fn width(mut self, width: impl Into<Length>) -> Self {
-        self.width = width.into();
-        self
-    }
-
-    #[allow(dead_code)]
-    pub fn height(mut self, height: impl Into<Length>) -> Self {
-        self.height = height.into();
-        self
-    }
-
-    #[allow(dead_code)]
-    pub fn padding(mut self, padding: impl Into<Padding>) -> Self {
-        self.padding = padding.into();
-        self.inner = self.build_inner(120.0, 40.0);
-        self
-    }
-
     pub fn on_action(
         mut self,
         on_edit: impl Fn(text_editor::Action) -> Message + 'a,

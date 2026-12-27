@@ -17,7 +17,6 @@ use iced::Color;
 use serde::{Deserialize, Serialize};
 
 /// ユーザーが選択するテーマ設定（将来的に `AppSettings` へ永続化する想定）。
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemePreference {
     Dark,
@@ -29,7 +28,6 @@ pub enum ThemePreference {
 
 impl ThemePreference {
     /// 設定値を実際の描画テーマへ解決します。
-    #[allow(dead_code)]
     pub fn resolve(self) -> ResolvedTheme {
         match self {
             Self::System => detect_os_theme(),
@@ -40,7 +38,6 @@ impl ThemePreference {
 }
 
 /// 実際に描画へ使用する解決済みテーマ。
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolvedTheme {
     Dark,
@@ -49,7 +46,6 @@ pub enum ResolvedTheme {
 
 impl ResolvedTheme {
     /// `iced::Theme` へ変換します。
-    #[allow(dead_code)]
     pub fn iced_theme(self) -> iced::Theme {
         let (name, primary) = match self {
             Self::Dark => ("CrustGit Dark", DARK_PALETTE.primary_button_bg),
@@ -70,7 +66,6 @@ impl ResolvedTheme {
     }
 
     /// `iced::Theme` から解決済みテーマを取得します（`.style(|theme, _| ...)` 内での利用向け）。
-    #[allow(dead_code)]
     pub fn from_iced(theme: &iced::Theme) -> Self {
         if theme.extended_palette().is_dark {
             Self::Dark
@@ -85,7 +80,6 @@ impl ResolvedTheme {
 /// Windows では `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` の
 /// `AppsUseLightTheme`（`0` = Dark, `1` = Light）を参照し、取得失敗時は `Dark` を返します。
 /// 初回の判定結果をプロセス内でキャッシュするため、2 回目以降は `reg.exe` を起動しません。
-#[allow(dead_code)]
 pub fn detect_os_theme() -> ResolvedTheme {
     static OS_THEME: OnceLock<ResolvedTheme> = OnceLock::new();
     *OS_THEME.get_or_init(|| {
@@ -134,14 +128,12 @@ pub fn detect_os_theme() -> ResolvedTheme {
 ///
 /// 初回呼び出し時のみ `AppSettings::load().theme.resolve()` を実行し、以降はキャッシュ値を返します。
 /// 毎フレームの `view()` やスタイルクロージャ内から安全に呼び出せます。
-#[allow(dead_code)]
 pub fn current_resolved_theme() -> ResolvedTheme {
     static CURRENT_THEME: OnceLock<ResolvedTheme> = OnceLock::new();
     *CURRENT_THEME.get_or_init(|| crate::settings::AppSettings::load().theme.resolve())
 }
 
 /// アプリケーション全体で使用するセマンティックカラートークン。
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorKey {
     // --- テキスト階層 ---
@@ -198,6 +190,7 @@ pub enum ColorKey {
     GitDeleted,
     GitRenamed,
     GitConflict,
+    #[allow(dead_code)]
     GitUntracked,
 
     // --- インライン状態文字 ---
@@ -239,7 +232,7 @@ pub enum ColorKey {
 
 impl ColorKey {
     /// すべての `ColorKey` バリアントを列挙したスライス（テストや網羅検証用）。
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub const ALL: &'static [Self] = &[
         Self::TextPrimary,
         Self::TextSecondary,
@@ -314,13 +307,13 @@ impl ColorKey {
     ];
 
     /// 指定された `ResolvedTheme` に対応する `iced::Color` を返します。
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn color(self, theme: ResolvedTheme) -> Color {
         color(theme, self)
     }
 
     /// `iced::Theme` から直接 `iced::Color` を解決します。
-    #[allow(dead_code, clippy::wrong_self_convention)]
+    #[allow(clippy::wrong_self_convention)]
     pub fn from_iced(self, theme: &iced::Theme) -> Color {
         color(ResolvedTheme::from_iced(theme), self)
     }
@@ -517,7 +510,6 @@ const LIGHT_PALETTE: ThemePalette = ThemePalette {
 
 
 /// 指定されたテーマとカラーキーに対応する `iced::Color` を返します。
-#[allow(dead_code)]
 pub fn color(theme: ResolvedTheme, key: ColorKey) -> Color {
     let p = match theme {
         ResolvedTheme::Dark => &DARK_PALETTE,
@@ -620,7 +612,6 @@ pub fn color(theme: ResolvedTheme, key: ColorKey) -> Color {
 }
 
 /// Console（黒基調背景 `ColorKey::ConsoleBg`）向けの ANSI SGR カラーコード（30–37, 90–97）を解決します。
-#[allow(dead_code)]
 pub fn ansi_sgr_color(code: &str) -> Option<Color> {
     match code {
         "30" => Some(Color::from_rgb8(120, 120, 120)),

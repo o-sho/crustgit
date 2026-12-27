@@ -147,7 +147,6 @@ impl ChangesApp {
                     }
                 }
             }
-            Message::ExternalSpawned => {}
             Message::FilterChanged(v) => {
                 self.filter_text = v;
                 self.scroll_offset_y = 0.0;

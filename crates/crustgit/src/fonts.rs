@@ -12,20 +12,6 @@ pub use crustgit_common::icons;
 /// Microsoft Codicons 専用フォント。
 pub const ICON_FONT: Font = Font::with_name(crustgit_common::CODICON_FONT_NAME);
 
-/// 16px グリッド基準の標準アイコンサイズ定数。
-#[allow(dead_code)]
-pub const ICON_SM: f32 = 12.0;
-#[allow(dead_code)]
-pub const ICON_MD: f32 = 14.0;
-#[allow(dead_code)]
-pub const ICON_LG: f32 = 16.0;
-
-/// Codicons アイコン用の `iced::widget::Text` ヘルパー。
-#[allow(dead_code)]
-pub fn icon_text<'a>(icon: char, size: f32) -> iced::widget::Text<'a> {
-    iced::widget::text(icon.to_string()).font(ICON_FONT).size(size)
-}
-
 static UI_FONT: OnceLock<Font> = OnceLock::new();
 static MONO_FONT_CACHE: OnceLock<Font> = OnceLock::new();
 

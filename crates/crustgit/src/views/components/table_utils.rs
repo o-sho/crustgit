@@ -678,7 +678,6 @@ impl<'a> CachedText<'a> {
         self
     }
 
-    #[allow(dead_code)]
     pub fn font(mut self, font: Font) -> Self {
         self.font = Some(font);
         self

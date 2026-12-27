@@ -24,12 +24,6 @@ impl<'a> GitRepo<'a> {
         Self { working_dir }
     }
 
-    /// 束ねている作業ディレクトリパスを返します。
-    #[allow(dead_code)]
-    pub fn working_dir(&self) -> &'a Path {
-        self.working_dir
-    }
-
     /// 通常実行用の Git コマンドを生成します。
     pub fn command(&self, force_color: bool) -> Command {
         new_git_command(self.working_dir, force_color)

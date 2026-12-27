@@ -624,7 +624,6 @@ fn build_abort_steps(
 /// Revert 途中停止（コンフリクトまたはエラー）時のステップ別結果サマリーを構築します。
 #[allow(clippy::too_many_arguments)]
 fn build_revert_abort_outcome(
-    _working_dir: &Path,
     targets: &[ActionCommitTarget],
     failed_idx: usize,
     applied: usize,
@@ -732,7 +731,6 @@ pub(super) fn run_revert_sync(
                     let _ = repo.command(false).args(["revert", "--abort"]).output();
                 }
                 return build_revert_abort_outcome(
-                    working_dir,
                     commits_newest_first,
                     idx,
                     applied,
@@ -745,7 +743,6 @@ pub(super) fn run_revert_sync(
             Err(e) => {
                 log_chunks.push(format_command_spawn_error(&cmd_desc, &e));
                 return build_revert_abort_outcome(
-                    working_dir,
                     commits_newest_first,
                     idx,
                     applied,
@@ -2303,7 +2300,6 @@ pub(super) fn run_edit_message_sync(
 }
 
 /// 対象コミットの作成者が現在の Git ユーザーと異なる場合、表示用の作成者名を返します。
-#[allow(dead_code)]
 fn check_other_author(working_dir: &Path, commit: &CommitEntry) -> Option<String> {
     let git_email = GitRepo::new(working_dir).command(false)
         .args(["config", "user.email"])

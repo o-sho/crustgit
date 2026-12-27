@@ -27,8 +27,6 @@ use crate::i18n::{
 };
 use crate::settings::AppSettings;
 
-#[allow(unused_imports)]
-pub use data::{extract_repo_name, is_git_url};
 use data::{
     build_git_stream, cleanup_target_arg, detect_pull_conflict, detect_push_rejected,
     StreamSubData,
@@ -75,7 +73,6 @@ pub(super) enum ConfirmDialog {
 }
 
 /// ConsoleView が扱う個々の機能モード。
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(super) enum ConsoleMode {
     /// クローン操作。
@@ -269,8 +266,6 @@ pub struct ConsoleView {
     pub(super) pull_reject_suggestion: PullRejectSuggestion,
     /// Pull 実行時にコンフリクトを検知したかどうか。
     pub(super) pull_conflict_detected: bool,
-    /// 実行するコマンドのプレビュー文字列。
-    command_preview: String,
     /// コンソールログ出力行のリスト（ANSI エスケープ含む）。
     pub(super) logs: Vec<String>,
     /// ストリーミング出力受信用レシーバ。
@@ -396,7 +391,6 @@ impl ConsoleView {
             confirm_dialog: None,
             pull_reject_suggestion: PullRejectSuggestion::None,
             pull_conflict_detected: false,
-            command_preview: String::new(),
             logs: Vec::new(),
             stream_rx: None,
             run_id: 0,
@@ -405,7 +399,6 @@ impl ConsoleView {
     }
 
     /// `SubmoduleUpdate` モード時のオプション（`--remote` / `--recursive` / 対象パス）を設定します。
-    #[allow(dead_code)]
     pub fn with_submodule_opts(
         mut self,
         remote: bool,
@@ -426,7 +419,6 @@ impl ConsoleView {
     }
 
     /// Sparse Checkout 操作用のオプションを設定します。
-    #[allow(dead_code)]
     pub fn with_sparse_opts(mut self, disable: bool, no_cone: bool, paths: Vec<String>) -> Self {
         if let ConsoleMode::SparseCheckout {
             disable: ref mut d,
@@ -951,11 +943,6 @@ impl ConsoleView {
         // 実行状態へ遷移し、バックグラウンドストリーミングスレッドを開始
         self.pull_reject_suggestion = PullRejectSuggestion::None;
         self.pull_conflict_detected = false;
-        self.command_preview = if cmds.len() == 1 {
-            crate::logger::mask_url_credentials(&format!("git {}", cmds[0].join(" ")))
-        } else {
-            String::new()
-        };
         self.logs.clear();
         self.phase = ExecPhase::Running;
 

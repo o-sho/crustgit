@@ -97,7 +97,6 @@ pub fn ahead_behind_badge<'a, Message: 'a>(
 }
 
 /// カード・モーダル用の枠線付きコンテナスタイルを返します。
-#[allow(dead_code)]
 pub fn card_container_style(theme: &iced::Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(ColorKey::SurfaceCardBg.from_iced(theme))),
@@ -111,7 +110,6 @@ pub fn card_container_style(theme: &iced::Theme) -> container::Style {
 }
 
 /// パネル領域用の枠線付きコンテナスタイルを返します。
-#[allow(dead_code)]
 pub fn panel_container_style(theme: &iced::Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(ColorKey::SurfacePanelBg.from_iced(theme))),
@@ -125,7 +123,6 @@ pub fn panel_container_style(theme: &iced::Theme) -> container::Style {
 }
 
 /// コンテキストメニュー用の枠線付きコンテナスタイルを返します。
-#[allow(dead_code)]
 pub fn menu_container_style(theme: &iced::Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(ColorKey::MenuBg.from_iced(theme))),
@@ -139,7 +136,6 @@ pub fn menu_container_style(theme: &iced::Theme) -> container::Style {
 }
 
 /// ツールチップ用の枠線付きコンテナスタイルを返します。
-#[allow(dead_code)]
 pub fn tooltip_container_style(theme: &iced::Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(ColorKey::TooltipBg.from_iced(theme))),
@@ -153,23 +149,9 @@ pub fn tooltip_container_style(theme: &iced::Theme) -> container::Style {
 }
 
 /// モーダル背面オーバーレイの半透明スタイルを返します。
-#[allow(dead_code)]
 pub fn overlay_backdrop_style(theme: &iced::Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(ColorKey::OverlayBackdrop.from_iced(theme))),
-        ..Default::default()
-    }
-}
-
-/// スプリッターハンドルのコンテナスタイルを返します。
-#[allow(dead_code)]
-pub fn splitter_handle_style(theme: &iced::Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(ColorKey::SplitterHandle.from_iced(theme))),
-        border: Border {
-            radius: 1.0.into(),
-            ..Default::default()
-        },
         ..Default::default()
     }
 }
@@ -199,7 +181,6 @@ pub fn copy_icon_button<'a, Message: Clone + 'a>(
 }
 
 /// フラットボタンの共通スタイルを返します。
-#[allow(dead_code)]
 pub fn flat_button_style(theme: &iced::Theme, status: button::Status) -> button::Style {
     let (bg, text_color) = match status {
         button::Status::Active => (
@@ -231,7 +212,6 @@ pub fn flat_button_style(theme: &iced::Theme, status: button::Status) -> button:
 }
 
 /// テーブル行用の共通ボタンスタイル（選択中 > ホバー中 > 偶数行ゼブラ > 奇数行透明）。
-#[allow(dead_code)]
 pub fn table_row_button_style(
     theme: &iced::Theme,
     status: button::Status,

@@ -1,7 +1,6 @@
 //! 仮想スクロールの描画範囲算出ユーティリティ群。
 
 /// 固定行高リスト向けの仮想スクロール描画範囲 `(start, end, top_spacer, bottom_spacer)` を算出します。
-#[allow(dead_code)]
 pub fn compute_fixed_virtual_window(
     total_items: usize,
     row_height: f32,
@@ -22,7 +21,7 @@ pub fn compute_fixed_virtual_window(
 }
 
 /// 可変行高さに対応した仮想スクロールの描画範囲 `(start, end, top_spacer, bottom_spacer)` を算出します。
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn compute_virtual_window_variable<F>(
     row_count: usize,
     scroll_offset_y: f32,
@@ -71,7 +70,6 @@ where
 
 /// 事前計算済みの累積 Y 座標配列 `row_offsets`（長さ `row_count + 1`、`row_offsets[0] == 0.0`）から
 /// 仮想スクロールの描画範囲 `(start, end, top_spacer, bottom_spacer)` を `O(log N)` で算出します。
-#[allow(dead_code)]
 pub fn compute_virtual_window_from_offsets(
     row_offsets: &[f32],
     scroll_offset_y: f32,
