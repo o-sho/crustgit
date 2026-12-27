@@ -294,8 +294,6 @@ pub enum Message {
     EditorSplitterPressed,
     /// マウス左ボタン解放（ドラッグ終了）。
     MouseReleased,
-    /// モーダル背面イベント吸収用の何もしないメッセージ。
-    NoOp,
     /// ウィンドウの閉じるボタン押下（Git 操作実行中はクローズをブロック）。
     WindowCloseRequested(iced::window::Id),
 }

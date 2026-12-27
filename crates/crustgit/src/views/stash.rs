@@ -131,8 +131,6 @@ pub enum StashManagerMsg {
     ClearFileSelection,
     /// ヘッダーの更新（Refresh）ボタン押下。
     Refresh,
-    /// モーダル背景のイベント吸収用ダミーメッセージ。
-    NoOp,
     /// `git stash apply` / `pop` の非同期実行完了（リクエスト ID、pop かどうか、結果）。
     ApplyOrPopFinished(u64, bool, Result<ApplyOutcome, String>),
     /// コンテキストメニューから「Apply」が選択された。
@@ -392,8 +390,6 @@ impl StashManagerState {
                 self.detected_tools = detect_external_tools();
                 (self.trigger_load_list(), StashManagerOutcome::Open)
             }
-            // 背景オーバーレイ等でイベントを吸収するための NoOp
-            StashManagerMsg::NoOp => (Task::none(), StashManagerOutcome::Open),
             StashManagerMsg::ListLoaded(req_id, res) => {
                 // 古いリクエストの結果は無視
                 if req_id != self.list_request_id {
@@ -1090,7 +1086,7 @@ impl StashManagerState {
             .padding(16)
             .style(crate::views::card_container_style);
 
-            layers.push(crate::views::modal_backdrop(card, StashManagerMsg::NoOp));
+            layers.push(crate::views::modal_backdrop(card));
         } else if let Some(sel) = &self.drop_confirm {
             let body = column![
                 text(tr(lang, TextKey::StashDropConfirm)).size(13),
@@ -1116,7 +1112,6 @@ impl StashManagerState {
                         .on_press(StashManagerMsg::CancelDrop)
                         .into(),
                 ],
-                StashManagerMsg::NoOp,
             ));
         } else if self.clear_confirm {
             let warning_badge = badge_container(
@@ -1150,7 +1145,6 @@ impl StashManagerState {
                         .on_press(StashManagerMsg::CancelClearAll)
                         .into(),
                 ],
-                StashManagerMsg::NoOp,
             ));
         }
 
@@ -1244,8 +1238,6 @@ impl StashManagerState {
 pub enum StashManagerAppMsg {
     /// 内部の `StashManagerState` へ委譲するメッセージ。
     Inner(StashManagerMsg),
-    /// モーダル背景のイベント吸収用ダミーメッセージ。
-    NoOp,
     /// ウィンドウリサイズイベント（メニュークランプ用）。
     WindowResized(Size),
     /// エラーダイアログの「Close」ボタン押下。
@@ -1314,7 +1306,6 @@ impl StashManagerApp {
                     }
                 }
             }
-            StashManagerAppMsg::NoOp => Task::none(),
             StashManagerAppMsg::WindowResized(size) => {
                 self.state.set_window_size(size);
                 Task::none()
@@ -1353,7 +1344,6 @@ impl StashManagerApp {
                         .on_press(StashManagerAppMsg::DismissError)
                         .into(),
                 ],
-                StashManagerAppMsg::NoOp,
             ));
         } else if let Some(notice) = &self.notice_dialog {
             layers.push(crate::views::message_modal(
@@ -1371,7 +1361,6 @@ impl StashManagerApp {
                         .on_press(StashManagerAppMsg::DismissNotice)
                         .into(),
                 ],
-                StashManagerAppMsg::NoOp,
             ));
         }
 

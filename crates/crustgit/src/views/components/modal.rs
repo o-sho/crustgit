@@ -195,7 +195,6 @@ impl<'a, Message: Clone + 'a> From<ModalBlocker<'a, Message>> for Element<'a, Me
 /// モーダルコンテンツを半透明オーバーレイで中央配置し、背面へのマウス／タッチイベント（押下・解放・スクロール・移動）およびカーソル形状変化の貫通を遮断します。
 pub fn modal_backdrop<'a, Message: Clone + 'a>(
     content: impl Into<Element<'a, Message>>,
-    _noop: Message,
 ) -> Element<'a, Message> {
     ModalBlocker::new(
         container(content)
@@ -235,7 +234,6 @@ pub fn message_modal<'a, Message: Clone + 'a>(
     width: f32,
     copy: Option<ModalCopy<'a, Message>>,
     actions: Vec<Element<'a, Message>>,
-    noop: Message,
 ) -> Element<'a, Message> {
     let title_color_key = match severity {
         ModalSeverity::Info => ColorKey::TextPrimary,
@@ -269,17 +267,16 @@ pub fn message_modal<'a, Message: Clone + 'a>(
     .padding(16)
     .style(card_container_style);
 
-    modal_backdrop(card, noop)
+    modal_backdrop(card)
 }
 
 /// 重い非同期 Git 操作の実行中に画面操作を遮断しつつ待機状態を静的に表示するオーバーレイ。
 pub fn busy_overlay<'a, Message: Clone + 'a>(
     label: impl Into<String>,
-    noop: Message,
 ) -> Element<'a, Message> {
     let badge = container(text(label.into()).size(13))
         .padding([10, 18])
         .style(card_container_style);
 
-    modal_backdrop(badge, noop)
+    modal_backdrop(badge)
 }

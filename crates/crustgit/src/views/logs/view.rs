@@ -135,7 +135,6 @@ impl LogsViewApp {
         if self.is_busy() {
             layers.push(crate::views::busy_overlay(
                 tr(self.lang, TextKey::RunningLabel),
-                Message::Noop,
             ));
         }
 
@@ -420,7 +419,6 @@ impl LogsViewApp {
                 container(text("Loading commits...").size(13))
                     .padding([8, 16])
                     .style(crate::views::card_container_style),
-                Message::Noop,
             );
 
             stack![base, loading_overlay]
@@ -984,7 +982,6 @@ impl LogsViewApp {
                 container(text("Loading files...").size(13))
                     .padding([8, 16])
                     .style(crate::views::card_container_style),
-                Message::Noop,
             );
 
             stack![base, loading_overlay]
@@ -1366,7 +1363,7 @@ impl LogsViewApp {
         .style(crate::views::card_container_style);
 
         // 画面外クリックで意図せず入力内容が破棄されないよう、背景クリックでは閉じない
-        let base_modal = crate::views::modal_backdrop(card, Message::Noop);
+        let base_modal = crate::views::modal_backdrop(card);
 
         if let Some(p) = &d.picker {
             let picker_modal = crate::views::modal_backdrop_on_press(
@@ -1633,7 +1630,7 @@ impl LogsViewApp {
             .padding(16)
             .style(crate::views::card_container_style);
 
-        crate::views::modal_backdrop(card, Message::Noop)
+        crate::views::modal_backdrop(card)
     }
 
     fn view_result_steps<'a>(
@@ -1764,7 +1761,6 @@ impl LogsViewApp {
                     .on_press(Message::CloseNotice)
                     .into(),
             ],
-            Message::Noop,
         )
     }
 }

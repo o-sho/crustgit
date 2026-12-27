@@ -302,8 +302,6 @@ pub enum LogsActionMessage {
     ConfirmCreateBranch,
     /// 非同期 Git コマンドの実行が完了した。
     ActionCompleted(LogsActionOutcome),
-    /// モーダル背景（バックドロップ）上の操作を吸収し、背後の画面への貫通を防ぐための無操作メッセージ。
-    Noop,
 }
 
 /// 実行中のモーダルダイアログ状態。
@@ -1130,8 +1128,6 @@ impl LogsActionController {
         lang: Lang,
     ) -> (Task<LogsActionMessage>, Option<LogsActionOutcome>) {
         match msg {
-            // バックドロップ上のマウスイベント吸収用（何もしない）
-            LogsActionMessage::Noop => (Task::none(), None),
             // キャンセルまたはモーダル閉じる要求：モーダル状態を破棄
             LogsActionMessage::CloseModal => {
                 self.modal = None;
@@ -2197,7 +2193,7 @@ impl LogsActionController {
             .padding(16)
             .style(crate::views::card_container_style);
 
-        Some(crate::views::modal_backdrop(card, LogsActionMessage::Noop))
+        Some(crate::views::modal_backdrop(card))
     }
 }
 

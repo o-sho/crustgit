@@ -93,7 +93,6 @@ pub enum Message {
     CopyError(String),
     DismissError,
     WindowResized(Size),
-    NoOp,
 }
 
 /// 内蔵簡易 Merge ビューアを起動します（`docs/ui.md` 7.2節準拠）。
@@ -659,7 +658,6 @@ impl MergeViewApp {
                 }
                 Task::none()
             }
-            Message::NoOp => Task::none(),
         }
     }
 
@@ -1039,7 +1037,6 @@ impl MergeViewApp {
                         .on_press(Message::ConfirmZdiff3(false))
                         .into(),
                 ],
-                Message::NoOp,
             ));
         }
 
@@ -1061,7 +1058,6 @@ impl MergeViewApp {
                         .on_press(Message::DismissError)
                         .into(),
                 ],
-                Message::NoOp,
             ));
         }
 

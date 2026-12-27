@@ -1173,7 +1173,6 @@ impl BranchTagView {
                     .on_press(Message::DismissError)
                     .into(),
             ],
-            Message::NoOp,
         )
     }
 }
@@ -1415,7 +1414,7 @@ fn modal_backdrop<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, M
         .padding(18)
         .style(crate::views::card_container_style);
 
-    crate::views::modal_backdrop(card, Message::NoOp)
+    crate::views::modal_backdrop(card)
 }
 
 /// 指定文字数を超える文字列を中央省略（`head...tail`）形式に整形します。

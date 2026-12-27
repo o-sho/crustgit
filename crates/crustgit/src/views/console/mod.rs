@@ -235,7 +235,6 @@ pub enum Message {
     CloseWindow,
     StreamEvent(GitStreamEvent),
     WindowCloseRequested(iced::window::Id),
-    Noop,
 }
 
 /// Push 拒否時の Pull 提案種別。

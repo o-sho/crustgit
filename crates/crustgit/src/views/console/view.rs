@@ -38,7 +38,7 @@ impl ConsoleView {
             let modal = self.view_confirm_dialog(dialog);
             iced::widget::stack![
                 base,
-                crate::views::modal_backdrop(modal, Message::Noop),
+                crate::views::modal_backdrop(modal),
             ]
             .into()
         } else {

@@ -663,7 +663,6 @@ impl BranchTagView {
                 Ok(info) => return iced::clipboard::write(info),
                 Err(err) => self.error_dialog = Some(err),
             },
-            Message::NoOp => {}
         }
         Task::none()
     }

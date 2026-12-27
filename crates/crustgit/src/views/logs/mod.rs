@@ -256,8 +256,6 @@ pub enum Message {
     DateDialogApply,
     /// 日付範囲ダイアログをキャンセルして閉じる。
     DateDialogClose,
-    /// モーダル背景クリック吸収用の何もしないメッセージ。
-    Noop,
     /// 日付フィルタをクリアしてログを再取得する。
     ClearDateFilter,
     /// コミット取得上限を増やして追加読み込みする。

@@ -1021,7 +1021,6 @@ impl ChangesApp {
                     return self.trigger_refresh();
                 }
             }
-            Message::NoOp => {}
             Message::WindowCloseRequested(id) => {
                 if !self.busy {
                     return iced::window::close(id);

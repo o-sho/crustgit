@@ -386,7 +386,6 @@ impl ConsoleView {
                     return iced::window::close(id);
                 }
             }
-            Message::Noop => {}
         }
         Task::none()
     }

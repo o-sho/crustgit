@@ -271,7 +271,6 @@ pub(super) enum Message {
     CopyName(String),
     CopyCommitInfo(String),
     CopyCommitInfoLoaded(Result<String, String>),
-    NoOp,
 }
 
 /// Branch / Tag ビュー構造体。

@@ -139,8 +139,6 @@ pub enum Message {
     CloseErrorDialog,
     /// Close ボタン押下によるウィンドウ終了。
     CloseWindow,
-    /// モーダル背面イベント吸収用の何もしないメッセージ。
-    NoOp,
 }
 
 /// Submodules 管理画面ビュー構造体。
@@ -435,7 +433,6 @@ impl SubmodulesView {
             Message::CloseWindow => {
                 return iced::window::latest().and_then(iced::window::close);
             }
-            Message::NoOp => {}
         }
         Task::none()
     }
@@ -780,7 +777,6 @@ impl SubmodulesView {
                         .on_press(Message::CloseErrorDialog)
                         .into(),
                 ],
-                Message::NoOp,
             ));
         }
 

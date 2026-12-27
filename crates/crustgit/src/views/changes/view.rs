@@ -69,7 +69,6 @@ impl ChangesApp {
         if self.busy {
             layers.push(crate::views::busy_overlay(
                 tr(self.lang(), TextKey::RunningLabel),
-                Message::NoOp,
             ));
         }
 
@@ -1399,7 +1398,6 @@ impl ChangesApp {
                             .on_press(Message::CloseModal)
                             .into(),
                     ],
-                    Message::NoOp,
                 );
             }
             ActiveModal::RevertConfirm { paths, .. } => {
@@ -1422,7 +1420,6 @@ impl ChangesApp {
                             .on_press(Message::CloseModal)
                             .into(),
                     ],
-                    Message::NoOp,
                 );
             }
             ActiveModal::RevertSubmoduleConfirm {
@@ -1459,7 +1456,6 @@ impl ChangesApp {
                             .on_press(Message::CloseModal)
                             .into(),
                     ],
-                    Message::NoOp,
                 );
             }
             ActiveModal::AbortConfirm(status) => {
@@ -1481,7 +1477,6 @@ impl ChangesApp {
                             .on_press(Message::CloseModal)
                             .into(),
                     ],
-                    Message::NoOp,
                 );
             }
             ActiveModal::RemoveIndexLockConfirm(path) => {
@@ -1510,7 +1505,6 @@ impl ChangesApp {
                             .on_press(Message::CloseModal)
                             .into(),
                     ],
-                    Message::NoOp,
                 );
             }
             ActiveModal::AmendOverwriteConfirm(_) => {
@@ -1528,7 +1522,6 @@ impl ChangesApp {
                             .on_press(Message::CancelAmendOverwrite)
                             .into(),
                     ],
-                    Message::NoOp,
                 );
             }
             ActiveModal::CommitHistory => {
@@ -1571,13 +1564,11 @@ impl ChangesApp {
                             .on_press(Message::CloseModal)
                             .into(),
                     ],
-                    Message::NoOp,
                 );
             }
             ActiveModal::CreateStash(state) => {
                 return crate::views::modal_backdrop(
                     state.view(self.lang()).map(Message::CreateStash),
-                    Message::NoOp,
                 );
             }
             ActiveModal::SubmoduleConflictResolved(paths) => {
@@ -1603,7 +1594,6 @@ impl ChangesApp {
                             .on_press(Message::CloseModal)
                             .into(),
                     ],
-                    Message::NoOp,
                 );
             }
             ActiveModal::ResolveCurrentMarkersConfirm { marked_paths, .. } => {
@@ -1632,7 +1622,6 @@ impl ChangesApp {
                             .on_press(Message::CloseModal)
                             .into(),
                     ],
-                    Message::NoOp,
                 );
             }
         };
@@ -1641,7 +1630,7 @@ impl ChangesApp {
             .padding(16)
             .style(crate::views::card_container_style);
 
-        crate::views::modal_backdrop(card, Message::NoOp)
+        crate::views::modal_backdrop(card)
     }
 }
 

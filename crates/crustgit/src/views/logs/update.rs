@@ -639,7 +639,6 @@ impl LogsViewApp {
             Message::DateDialogClose => {
                 self.date_dialog = None;
             }
-            Message::Noop => {}
             Message::ClearDateFilter => {
                 if self.special_mode != SpecialViewMode::Normal {
                     return Task::none();
