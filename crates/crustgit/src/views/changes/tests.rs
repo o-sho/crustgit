@@ -1078,6 +1078,68 @@ fn test_git_op_finished_error_triggers_refresh_and_sets_modal() {
 }
 
 #[test]
+fn test_busy_overlay_blocks_refresh_and_views_without_panic() {
+    let mut app = ChangesApp {
+        working_dir: PathBuf::from("."),
+        working_dir_display: ".".to_string(),
+        window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+        snapshot: ChangesSnapshot::default(),
+        loading: false,
+        busy: true,
+        request_id: 5,
+        active_tab: ActiveTab::StagedUnstaged,
+        had_unmerged: false,
+        ignored_loaded: false,
+        ignored_fetched: false,
+        filter_text: String::new(),
+        filtered_unmerged_count: 0,
+        filtered_staged_count: 0,
+        filtered_unstaged_count: 0,
+        filtered_ignored_count: 0,
+        has_stageable_unstaged: false,
+        collapsed_staged: false,
+        collapsed_unstaged: false,
+        scroll_offset_y: 0.0,
+        unmerged_scroll_offset: 0.0,
+        changes_scroll_offset: 0.0,
+        ignored_scroll_offset: 0.0,
+        viewport_height: 600.0,
+        list_scroll_id: Id::unique(),
+        cached_rows: Vec::new(),
+        row_offsets: Vec::new(),
+        last_refresh_at: None,
+        selected_section: None,
+        selected_paths: HashSet::new(),
+        last_selected_path: None,
+        modifiers: Modifiers::empty(),
+        last_click: None,
+        commit_title: String::new(),
+        commit_body: text_editor::Content::new(),
+        footer_height: 180.0,
+        dragging_editor_splitter: false,
+        drag_start_y: 0.0,
+        drag_start_height: 180.0,
+        preset_applied_for_special: false,
+        pending_commit_message: None,
+        pending_resolved_submodules: Vec::new(),
+        amend: false,
+        new_branch: false,
+        new_branch_name: String::new(),
+        context_menu: None,
+        active_modal: None,
+        settings: AppSettings::default(),
+    };
+
+    // busy 中は Refresh が無視され request_id が増えない
+    let _ = app.update(Message::Refresh);
+    assert_eq!(app.request_id, 5);
+    assert!(!app.loading);
+
+    // busy 中に view() を呼んでもパニックしない
+    let _ = app.view();
+}
+
+#[test]
 fn test_file_has_conflict_markers_and_resolve_current_confirm_modal() {
     let dir = crate::test_support::TestTempDir::new("crustgit_test_conflict_markers");
     let marked = dir.join("marked.txt");

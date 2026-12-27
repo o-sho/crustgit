@@ -271,3 +271,16 @@ pub fn message_modal<'a, Message: Clone + 'a>(
 
     modal_backdrop(card, noop)
 }
+
+/// 重い非同期 Git 操作の実行中に画面操作を遮断しつつ待機状態を静的に表示するオーバーレイ。
+#[allow(dead_code)]
+pub fn busy_overlay<'a, Message: Clone + 'a>(
+    label: impl Into<String>,
+    noop: Message,
+) -> Element<'a, Message> {
+    let badge = container(text(label.into()).size(13))
+        .padding([10, 18])
+        .style(card_container_style);
+
+    modal_backdrop(badge, noop)
+}

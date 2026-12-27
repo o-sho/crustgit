@@ -64,6 +64,9 @@ impl ChangesApp {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Refresh => {
+                if self.busy {
+                    return Task::none();
+                }
                 self.context_menu = None;
                 return self.trigger_refresh();
             }
@@ -424,6 +427,9 @@ impl ChangesApp {
             Message::ToggleNewBranch(v) => self.new_branch = v,
             Message::NewBranchNameChanged(v) => self.new_branch_name = filter_ascii_ref(&v),
             Message::Commit { push_after } => {
+                if self.busy {
+                    return Task::none();
+                }
                 if self.snapshot.special_status == Some(SpecialStatus::Rebasing) {
                     return Task::none();
                 }
@@ -527,6 +533,9 @@ impl ChangesApp {
                 return self.spawn_git_commands(vec![cmd], false);
             }
             Message::ContinueSpecialState => {
+                if self.busy {
+                    return Task::none();
+                }
                 let Some(st) = self.snapshot.special_status else {
                     return Task::none();
                 };
@@ -1014,6 +1023,11 @@ impl ChangesApp {
                 }
             }
             Message::NoOp => {}
+            Message::WindowCloseRequested(id) => {
+                if !self.busy {
+                    return iced::window::close(id);
+                }
+            }
         }
         Task::none()
     }

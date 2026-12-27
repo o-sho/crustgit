@@ -12,7 +12,7 @@ pub mod virtual_scroll;
 
 pub use input_filter::{filter_ascii, filter_ascii_digits, filter_ascii_ref};
 pub use modal::{
-    message_modal, modal_backdrop, modal_backdrop_on_press, ModalCopy, ModalSeverity,
+    busy_overlay, message_modal, modal_backdrop, modal_backdrop_on_press, ModalCopy, ModalSeverity,
 };
 pub use styles::{
     ahead_behind_badge, badge_container, card_container_style, copy_icon_button,

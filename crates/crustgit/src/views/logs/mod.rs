@@ -377,6 +377,8 @@ pub enum Message {
     MouseReleased,
     /// ウィンドウリサイズ（メッセージ列の省略幅計算・仮想スクロール高さに使用）。
     WindowResized(iced::Size),
+    /// ウィンドウの閉じるボタン押下（実行中はクローズをブロック）。
+    WindowCloseRequested(iced::window::Id),
     /// 上段コミット一覧のスクロール位置・ビューポートサイズ変化。
     CommitsScrolled(scrollable::Viewport),
     /// 下段変更ファイル一覧のスクロール位置・ビューポートサイズ変化。
@@ -475,6 +477,8 @@ pub struct LogsViewApp {
     is_loading_logs: bool,
     /// 変更ファイル一覧の非同期読み込み中フラグ。
     is_loading_files: bool,
+    /// 非同期エクスポート処理の実行中フラグ。
+    is_exporting: bool,
     /// コミットログ取得リクエストの世代 ID（古いレスポンス破棄用）。
     logs_req_id: u64,
     /// 変更ファイル取得リクエストの世代 ID（古いレスポンス破棄用）。
@@ -574,6 +578,7 @@ impl LogsViewApp {
             multi_include_parent: false,
             is_loading_logs: true,
             is_loading_files: false,
+            is_exporting: false,
             logs_req_id: 0,
             files_req_id: 0,
             action_ctrl: LogsActionController::new(),
@@ -655,7 +660,8 @@ impl LogsViewApp {
         } else {
             iced::event::listen_with(listen_events_idle)
         };
-        Subscription::batch([kb, ms])
+        let close_sub = iced::window::close_requests().map(Message::WindowCloseRequested);
+        Subscription::batch([kb, ms, close_sub])
     }
 
     /// 現在選択中のコミットのフルハッシュ一覧と `last_clicked` に対応するハッシュを返します。
@@ -731,6 +737,11 @@ impl LogsViewApp {
             || self.result_modal.is_some()
             || self.notice_dialog.is_some()
     }
+
+    /// 履歴改変アクションまたはエクスポート処理が実行中かを返します。
+    fn is_busy(&self) -> bool {
+        self.action_ctrl.is_busy() || self.is_exporting
+    }
 }
 
 /// Logs ウィンドウを起動します。
@@ -746,6 +757,7 @@ pub fn run_logs_view(working_dir: PathBuf, anchor_path: PathBuf, target_ref: Opt
         size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
         position: iced::window::Position::Centered,
         min_size: Some(iced::Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
+        exit_on_close_request: false,
         ..Default::default()
     })
     .settings({

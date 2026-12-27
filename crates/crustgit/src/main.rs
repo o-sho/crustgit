@@ -73,7 +73,7 @@ fn main() {
         } => match action {
             // Changes 画面（変更ファイル管理・Stash 連携・コミット）
             Action::Changes => {
-                let win = build_window_settings(
+                let mut win = build_window_settings(
                     Size::new(
                         views::changes::DEFAULT_WINDOW_WIDTH,
                         views::changes::DEFAULT_WINDOW_HEIGHT,
@@ -83,6 +83,7 @@ fn main() {
                         views::changes::MIN_WINDOW_HEIGHT,
                     )),
                 );
+                win.exit_on_close_request = false;
                 let (app_fonts, default_font) = fonts::load_app_fonts_with_default();
                 let _ = iced::application(
                     move || views::changes::ChangesApp::new(working_dir.clone()),

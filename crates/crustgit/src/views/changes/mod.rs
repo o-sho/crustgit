@@ -300,6 +300,8 @@ pub enum Message {
     MouseReleased,
     /// モーダル背面イベント吸収用の何もしないメッセージ。
     NoOp,
+    /// ウィンドウの閉じるボタン押下（Git 操作実行中はクローズをブロック）。
+    WindowCloseRequested(iced::window::Id),
 }
 
 /// 競合解決モード。

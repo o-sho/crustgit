@@ -393,7 +393,7 @@ impl LogsViewApp {
         match message {
             // --- ヘッダー・ログ一覧の読み込み・フィルタ操作 ---
             Message::Refresh => {
-                if self.has_open_modal() {
+                if self.is_busy() || self.has_open_modal() {
                     return Task::none();
                 }
                 return self.trigger_refresh_all();
@@ -955,7 +955,8 @@ impl LogsViewApp {
                 return iced::clipboard::write(details);
             }
             Message::SelectAllCommits => {
-                if !self.commits.is_empty()
+                if !self.is_busy()
+                    && !self.commits.is_empty()
                     && self.date_dialog.is_none()
                     && self.notice_dialog.is_none()
                     && !self.action_ctrl.has_open_modal()
@@ -971,7 +972,8 @@ impl LogsViewApp {
                 }
             }
             Message::MoveCommitSelection(delta) => {
-                if !self.commits.is_empty()
+                if !self.is_busy()
+                    && !self.commits.is_empty()
                     && self.date_dialog.is_none()
                     && self.notice_dialog.is_none()
                     && !self.action_ctrl.has_open_modal()
@@ -1100,6 +1102,9 @@ impl LogsViewApp {
                 }
             }
             Message::ExportSelectedFiles => {
+                if self.is_busy() {
+                    return Task::none();
+                }
                 self.context_menu = None;
                 if let Some(newest) = self.selected_commits_oldest_to_newest().last().copied().cloned() {
                     let mut indices: Vec<usize> = self.file_selection.selected.iter().copied().collect();
@@ -1133,13 +1138,16 @@ impl LogsViewApp {
                 let Some(dest_dir) = dest_dir else {
                     return Task::none();
                 };
+                self.is_exporting = true;
                 let wd = self.working_dir.clone();
                 return Task::perform(
                     async move { export_commit_files_sync(&wd, &full_hash, &dest_dir, &paths) },
                     Message::ExportFinished,
                 );
             }
-            Message::ExportFinished(result) => match result {
+            Message::ExportFinished(result) => {
+                self.is_exporting = false;
+                match result {
                 Ok(summary) => {
                     let dest_str = summary.dest_dir.display().to_string();
                     if summary.failed_count > 0 {
@@ -1190,7 +1198,8 @@ impl LogsViewApp {
                         None,
                     )));
                 }
-            },
+            }
+            }
             Message::OpenContainingFolder => {
                 self.context_menu = None;
                 if let Some(&idx) = self.file_selection.selected.iter().next()
@@ -1311,6 +1320,9 @@ impl LogsViewApp {
                 self.notice_dialog = None;
             }
             Message::EscapePressed => {
+                if self.is_busy() {
+                    return Task::none();
+                }
                 if self.notice_dialog.is_some() {
                     self.notice_dialog = None;
                 } else if self.result_modal.is_some() {
@@ -1328,6 +1340,9 @@ impl LogsViewApp {
                 }
             }
             Message::EnterPressed => {
+                if self.is_busy() {
+                    return Task::none();
+                }
                 if self.notice_dialog.is_some()
                     || self.action_ctrl.has_open_modal()
                     || self.date_dialog.is_some()
@@ -1374,6 +1389,11 @@ impl LogsViewApp {
                 self.window_height = size.height;
                 self.files_table_cols.on_window_resized(size.width);
                 self.rebuild_target_options_cache();
+            }
+            Message::WindowCloseRequested(id) => {
+                if !self.is_busy() {
+                    return iced::window::close(id);
+                }
             }
             Message::CommitsScrolled(vp) => {
                 let new_offset = vp.absolute_offset().y;

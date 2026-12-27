@@ -937,6 +937,46 @@ fn test_enter_closes_result_modal_without_interfering_with_other_modals() {
     assert!(app.result_modal.is_none());
 }
 
+#[test]
+fn test_busy_overlay_guards_and_export_finished_resets_flag() {
+    let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
+    let initial_req_id = app.logs_req_id;
+
+    // 初期状態は busy ではない
+    assert!(!app.is_busy());
+
+    // オーバーレイの挙動検証用に通知ダイアログと結果モーダルを用意
+    app.notice_dialog = Some("notice".to_string());
+    app.result_modal = Some(ResultModalState::new(ActionResultSummary::success(
+        "Result",
+        "Done",
+        None,
+        false,
+    )));
+
+    // is_exporting == true のとき is_busy() が true になり、各種操作が抑止される
+    app.is_exporting = true;
+    assert!(app.is_busy());
+
+    let _ = app.update(Message::Refresh);
+    assert_eq!(app.logs_req_id, initial_req_id);
+
+    let _ = app.update(Message::EscapePressed);
+    assert!(app.notice_dialog.is_some());
+
+    app.notice_dialog = None;
+    let _ = app.update(Message::EnterPressed);
+    assert!(app.result_modal.is_some());
+
+    // is_busy() == true の状態で view() を呼んでもパニックしない
+    let _ = app.view();
+
+    // ExportFinished 受信で is_exporting が false に戻る
+    let _ = app.update(Message::ExportFinished(Err("failed".to_string())));
+    assert!(!app.is_exporting);
+    assert!(!app.is_busy());
+}
+
 // --- logs_actions.rs 由来テスト ---
 
 fn dummy_commit(hash: &str) -> CommitEntry {

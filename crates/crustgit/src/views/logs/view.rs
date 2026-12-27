@@ -132,6 +132,12 @@ impl LogsViewApp {
         if let Some(msg) = &self.notice_dialog {
             layers.push(self.view_notice_dialog(msg));
         }
+        if self.is_busy() {
+            layers.push(crate::views::busy_overlay(
+                tr(self.lang, TextKey::RunningLabel),
+                Message::Noop,
+            ));
+        }
 
         stack(layers)
             .width(Length::Fill)

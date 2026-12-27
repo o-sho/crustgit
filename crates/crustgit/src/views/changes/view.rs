@@ -29,11 +29,13 @@ impl ChangesApp {
     /// 通常時の `CursorMoved` は最新座標を `LAST_CURSOR_PACKED` に保存するだけに留めて
     /// `update()` / `view()` 再構築を抑止し、スプリッタードラッグ中のみ `Message` として流します。
     pub fn subscription(&self) -> iced::Subscription<Message> {
-        if self.dragging_editor_splitter {
+        let events = if self.dragging_editor_splitter {
             iced::event::listen_with(listen_events_dragging)
         } else {
             iced::event::listen_with(listen_events_idle)
-        }
+        };
+        let close_sub = iced::window::close_requests().map(Message::WindowCloseRequested);
+        iced::Subscription::batch([events, close_sub])
     }
 
     /// Elm `view` 関数（3層レイアウト + コンテキストメニュー + モーダル）。
@@ -63,6 +65,12 @@ impl ChangesApp {
         }
         if let Some(modal) = &self.active_modal {
             layers.push(self.view_modal(modal));
+        }
+        if self.busy {
+            layers.push(crate::views::busy_overlay(
+                tr(self.lang(), TextKey::RunningLabel),
+                Message::NoOp,
+            ));
         }
 
         stack(layers)

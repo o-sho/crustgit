@@ -23,6 +23,8 @@ pub use components::{
     message_modal, modal_backdrop, modal_backdrop_on_press, panel_container_style,
     table_row_button_style, ModalCopy, ModalSeverity,
 };
+#[allow(unused_imports)]
+pub use components::busy_overlay;
 
 /// 作業ツリー上のファイルを直接読み込むための特別リビジョン識別子。
 pub const WORKING_TREE_REV: &str = "WORKING_TREE";
