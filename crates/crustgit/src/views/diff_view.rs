@@ -1444,97 +1444,14 @@ pub fn launch_external_diff_with(
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
         let left_rel = req.old_path.as_deref().unwrap_or(&req.path);
-        let (left_path, left_is_readonly, right_path, right_is_readonly) = {
-            let (right_bytes_opt, rp, r_ro) = if req.right_rev == WORKING_TREE_REV {
-                let wt_opt = crate::temp_files::validate_safe_rel_path(&req.path)
-                    .ok()
-                    .map(|safe| req.working_dir.join(safe))
-                    .filter(|wt| wt.is_file());
-                if let Some(wt) = wt_opt {
-                    (None, wt, false)
-                } else {
-                    match write_temp_diff_file_with_fallback(
-                        &tmp_dir, &req.path, "right", pid, seq, "right", b"",
-                    ) {
-                        Ok(p) => (Some(Vec::new()), p, true),
-                        Err(e) => {
-                            crate::logger::log_line("ERROR", &e);
-                            return;
-                        }
-                    }
-                }
-            } else {
-                let bytes = fetch_revision_bytes(&req.working_dir, &req.right_rev, &req.path)
-                    .unwrap_or_default();
-                match write_temp_diff_file_with_fallback(
-                    &tmp_dir, &req.path, "right", pid, seq, "right", &bytes,
-                ) {
-                    Ok(p) => (Some(bytes), p, true),
-                    Err(e) => {
-                        crate::logger::log_line("ERROR", &e);
-                        return;
-                    }
+        let (left_path, left_is_readonly, right_path, right_is_readonly) =
+            match resolve_external_diff_panes(&req, &tmp_dir, pid, seq) {
+                Ok(panes) => panes,
+                Err(e) => {
+                    crate::logger::log_line("ERROR", &e);
+                    return;
                 }
             };
-
-            let (lp, l_ro) = if req.remerge_diff {
-                let right_bytes = right_bytes_opt.unwrap_or_default();
-                let bytes = match fetch_remerge_left_bytes(
-                    &req.working_dir,
-                    &req.right_rev,
-                    &req.path,
-                    req.old_path.as_deref(),
-                    &right_bytes,
-                ) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        crate::logger::log_line("ERROR", &e);
-                        return;
-                    }
-                };
-                match write_temp_diff_file_with_fallback(
-                    &tmp_dir, left_rel, "left", pid, seq, "left", &bytes,
-                ) {
-                    Ok(p) => (p, true),
-                    Err(e) => {
-                        crate::logger::log_line("ERROR", &e);
-                        return;
-                    }
-                }
-            } else if req.left_rev == WORKING_TREE_REV {
-                let wt_opt = crate::temp_files::validate_safe_rel_path(left_rel)
-                    .ok()
-                    .map(|safe| req.working_dir.join(safe))
-                    .filter(|wt| wt.is_file());
-                if let Some(wt) = wt_opt {
-                    (wt, false)
-                } else {
-                    match write_temp_diff_file_with_fallback(
-                        &tmp_dir, left_rel, "left", pid, seq, "left", b"",
-                    ) {
-                        Ok(p) => (p, true),
-                        Err(e) => {
-                            crate::logger::log_line("ERROR", &e);
-                            return;
-                        }
-                    }
-                }
-            } else {
-                let bytes =
-                    fetch_revision_bytes(&req.working_dir, &req.left_rev, left_rel).unwrap_or_default();
-                match write_temp_diff_file_with_fallback(
-                    &tmp_dir, left_rel, "left", pid, seq, "left", &bytes,
-                ) {
-                    Ok(p) => (p, true),
-                    Err(e) => {
-                        crate::logger::log_line("ERROR", &e);
-                        return;
-                    }
-                }
-            };
-
-            (lp, l_ro, rp, r_ro)
-        };
 
         let mut cmd = std::process::Command::new(&exe);
         match tool_kind {
@@ -1563,6 +1480,75 @@ pub fn launch_external_diff_with(
     });
 
     None
+}
+
+/// 外部 Diff の左右ペインのパスと読み取り専用フラグを解決します。
+fn resolve_external_diff_panes(
+    req: &DiffRequest,
+    tmp_dir: &Path,
+    pid: u32,
+    seq: usize,
+) -> Result<(PathBuf, bool, PathBuf, bool), String> {
+    let left_rel = req.old_path.as_deref().unwrap_or(&req.path);
+
+    let (right_bytes_opt, right_path, right_is_readonly) = if req.right_rev == WORKING_TREE_REV {
+        let wt_opt = crate::temp_files::validate_safe_rel_path(&req.path)
+            .ok()
+            .map(|safe| req.working_dir.join(safe))
+            .filter(|wt| wt.is_file());
+        if let Some(wt) = wt_opt {
+            (None, wt, false)
+        } else {
+            let p = write_temp_diff_file_with_fallback(
+                tmp_dir, &req.path, "right", pid, seq, "right", b"",
+            )?;
+            (Some(Vec::new()), p, true)
+        }
+    } else {
+        let bytes = fetch_revision_bytes(&req.working_dir, &req.right_rev, &req.path)
+            .unwrap_or_default();
+        let p = write_temp_diff_file_with_fallback(
+            tmp_dir, &req.path, "right", pid, seq, "right", &bytes,
+        )?;
+        (Some(bytes), p, true)
+    };
+
+    let (left_path, left_is_readonly) = if req.remerge_diff {
+        let right_bytes = right_bytes_opt.unwrap_or_default();
+        let bytes = fetch_remerge_left_bytes(
+            &req.working_dir,
+            &req.right_rev,
+            &req.path,
+            req.old_path.as_deref(),
+            &right_bytes,
+        )?;
+        let p = write_temp_diff_file_with_fallback(
+            tmp_dir, left_rel, "left", pid, seq, "left", &bytes,
+        )?;
+        (p, true)
+    } else if req.left_rev == WORKING_TREE_REV {
+        let wt_opt = crate::temp_files::validate_safe_rel_path(left_rel)
+            .ok()
+            .map(|safe| req.working_dir.join(safe))
+            .filter(|wt| wt.is_file());
+        if let Some(wt) = wt_opt {
+            (wt, false)
+        } else {
+            let p = write_temp_diff_file_with_fallback(
+                tmp_dir, left_rel, "left", pid, seq, "left", b"",
+            )?;
+            (p, true)
+        }
+    } else {
+        let bytes =
+            fetch_revision_bytes(&req.working_dir, &req.left_rev, left_rel).unwrap_or_default();
+        let p = write_temp_diff_file_with_fallback(
+            tmp_dir, left_rel, "left", pid, seq, "left", &bytes,
+        )?;
+        (p, true)
+    };
+
+    Ok((left_path, left_is_readonly, right_path, right_is_readonly))
 }
 
 /// WinMerge の `/dl`・`/dr` 用に `ファイル名 (リビジョンラベル)` 形式の表示文字列を組み立てます。
@@ -2049,6 +2035,59 @@ mod tests {
         #[allow(clippy::permissions_set_readonly_false)]
         perms.set_readonly(false);
         let _ = std::fs::set_permissions(&written, perms);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_resolve_external_diff_panes_working_tree_preserves_writable_file() {
+        let base = std::env::temp_dir().join(format!(
+            "crustgit_diff_resolve_wt_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let repo_dir = base.join("repo");
+        let tmp_dir = base.join("tmp");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+
+        let real_file = repo_dir.join("note.txt");
+        std::fs::write(&real_file, b"working tree content").unwrap();
+        assert!(
+            !std::fs::metadata(&real_file)
+                .unwrap()
+                .permissions()
+                .readonly()
+        );
+
+        let req = DiffRequest {
+            working_dir: repo_dir.clone(),
+            path: "note.txt".to_string(),
+            old_path: None,
+            left_rev: WORKING_TREE_REV.to_string(),
+            right_rev: WORKING_TREE_REV.to_string(),
+            left_label: "Working Tree".to_string(),
+            right_label: "Working Tree".to_string(),
+            remerge_diff: false,
+        };
+
+        let (left_path, left_ro, right_path, right_ro) =
+            resolve_external_diff_panes(&req, &tmp_dir, std::process::id(), 0).unwrap();
+
+        assert_eq!(left_path, real_file);
+        assert!(!left_ro);
+        assert_eq!(right_path, real_file);
+        assert!(!right_ro);
+        assert!(
+            !std::fs::metadata(&real_file)
+                .unwrap()
+                .permissions()
+                .readonly(),
+            "working tree file must remain writable"
+        );
+
         let _ = std::fs::remove_dir_all(&base);
     }
 }

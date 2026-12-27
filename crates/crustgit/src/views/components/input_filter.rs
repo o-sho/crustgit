@@ -20,3 +20,26 @@ pub fn filter_ascii(input: &str) -> String {
 pub fn filter_ascii_digits(input: &str) -> String {
     input.chars().filter(|c| c.is_ascii_digit()).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_filter_ascii_ref() {
+        let input = "feature/my_branch-1.0 全角 空白\t\n\x07~^:?*[\\end";
+        assert_eq!(filter_ascii_ref(input), "feature/my_branch-1.0end");
+    }
+
+    #[test]
+    fn test_filter_ascii() {
+        let input = "abc123!@#~$%^&*() 空白\t\r\n\x1b全角あいう";
+        assert_eq!(filter_ascii(input), "abc123!@#~$%^&*()");
+    }
+
+    #[test]
+    fn test_filter_ascii_digits() {
+        let input = "0123456789０１２３abc-+. \t\n";
+        assert_eq!(filter_ascii_digits(input), "0123456789");
+    }
+}

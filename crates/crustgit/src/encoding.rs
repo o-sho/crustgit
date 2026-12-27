@@ -282,4 +282,24 @@ mod tests {
         assert_eq!(dec_sjis.text, "テスト");
         assert_eq!(dec_sjis.format.git_gui_encoding(), Some("cp932"));
     }
+
+    #[test]
+    fn test_utf16be_bom() {
+        let bom_be = vec![0xFE, 0xFF, 0x00, b'A', 0x00, b'B'];
+        let decoded = detect_and_decode(&bom_be);
+        assert_eq!(decoded.format.encoding, UTF_16BE);
+        assert!(decoded.format.has_bom);
+        assert_eq!(decoded.text, "AB");
+        assert_eq!(decoded.format.git_gui_encoding(), Some("utf-16be"));
+    }
+
+    #[test]
+    fn test_invalid_shift_jis_is_lossy() {
+        // UTF-8 として不正、0x00 を含まない、かつ Shift-JIS としても不正なバイト列
+        let invalid_sjis = vec![0x81, 0xFF, 0x82];
+        let decoded = detect_and_decode(&invalid_sjis);
+        assert_eq!(decoded.format.encoding, SHIFT_JIS);
+        assert!(!decoded.format.is_binary);
+        assert!(decoded.format.is_lossy);
+    }
 }

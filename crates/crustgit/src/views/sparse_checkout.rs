@@ -1349,4 +1349,62 @@ mod tests {
         assert_eq!(icon_folder(), icons::FOLDER.to_string());
         assert_eq!(icon_file(), icons::FILE.to_string());
     }
+
+    #[test]
+    fn test_append_ancestor_git_config_files() {
+        let entries = vec![
+            (".gitignore".into(), false),
+            (".gitattributes".into(), false),
+            (".gitmodules".into(), false),
+            ("src".into(), true),
+            ("src/.gitignore".into(), false),
+            ("src/app".into(), true),
+            ("src/app/.gitattributes".into(), false),
+            ("src/app/main.rs".into(), false),
+            ("src/other".into(), true),
+            ("src/other/.gitignore".into(), false),
+            ("docs".into(), true),
+            ("docs/.gitattributes".into(), false),
+        ];
+        let nodes = build_tree(entries, &HashSet::new());
+        // すでにルート .gitignore が含まれている状態で重複しないことも検証する
+        let mut paths = vec!["src/app/main.rs".to_string(), ".gitignore".to_string()];
+        SparseCheckoutView::append_ancestor_git_config_files(&nodes, &mut paths);
+
+        assert!(paths.contains(&"src/app/main.rs".to_string()));
+        assert!(paths.contains(&".gitignore".to_string()));
+        assert!(paths.contains(&".gitattributes".to_string()));
+        assert!(paths.contains(&".gitmodules".to_string()));
+        assert!(paths.contains(&"src/.gitignore".to_string()));
+        assert!(paths.contains(&"src/app/.gitattributes".to_string()));
+
+        // 無関係な兄弟ディレクトリ配下のものは追加されない
+        assert!(!paths.contains(&"src/other/.gitignore".to_string()));
+        assert!(!paths.contains(&"docs/.gitattributes".to_string()));
+
+        // 重複がないこと
+        assert_eq!(
+            paths.iter().filter(|p| p.as_str() == ".gitignore").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn test_toggle_check_indeterminate_dir_checks_all() {
+        let mut active = HashSet::new();
+        active.insert("src/App".to_string());
+        let nodes = build_tree(sample_entries(), &active);
+        let mut view = make_view(nodes, false);
+
+        let src_row = view.cached_rows.iter().find(|r| r.full_path == "src").unwrap();
+        assert_eq!(src_row.check_state, CheckState::Indeterminate);
+
+        let _ = view.update(Message::ToggleCheck("src".into(), true));
+
+        let src_row = view.cached_rows.iter().find(|r| r.full_path == "src").unwrap();
+        assert_eq!(src_row.check_state, CheckState::Checked);
+        let src_node = view.nodes.iter().find(|n| n.full_path == "src").unwrap();
+        assert!(src_node.checked);
+        assert!(src_node.children.iter().all(|c| c.checked));
+    }
 }

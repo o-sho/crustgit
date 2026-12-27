@@ -100,4 +100,53 @@ mod tests {
         assert_eq!(spans[1].text, " failed");
         assert_eq!(spans[1].color, None);
     }
+
+    #[test]
+    fn test_parse_ansi_line_multi_param_and_incomplete_escape() {
+        let spans = parse_ansi_line("\x1b[1;31mbold red\x1b[22;0mnormal");
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].text, "bold red");
+        assert!(spans[0].bold);
+        assert_eq!(spans[0].color, crate::theme::ansi_sgr_color("31"));
+        assert_eq!(spans[1].text, "normal");
+        assert!(!spans[1].bold);
+        assert_eq!(spans[1].color, None);
+
+        // 終端 'm' がない不完全なエスケープシーケンスでパニックせず、残りがそのまま保持されること
+        let incomplete = parse_ansi_line("before\x1b[1;31");
+        assert_eq!(incomplete.len(), 2);
+        assert_eq!(incomplete[0].text, "before");
+        assert_eq!(incomplete[0].color, None);
+        assert!(!incomplete[0].bold);
+        assert_eq!(incomplete[1].text, "before\x1b[1;31");
+        assert_eq!(incomplete[1].color, None);
+        assert!(!incomplete[1].bold);
+    }
+
+    #[test]
+    fn test_infer_line_fallback_color() {
+        let err = Some(crate::theme::color(
+            crate::theme::ResolvedTheme::Dark,
+            crate::theme::ColorKey::TextError,
+        ));
+        let warn = Some(crate::theme::color(
+            crate::theme::ResolvedTheme::Dark,
+            crate::theme::ColorKey::TextWarning,
+        ));
+        let info = Some(crate::theme::color(
+            crate::theme::ResolvedTheme::Dark,
+            crate::theme::ColorKey::TextInfo,
+        ));
+
+        assert_eq!(infer_line_fallback_color("fatal: not a git repository"), err);
+        assert_eq!(infer_line_fallback_color("  FATAL: uppercase"), err);
+        assert_eq!(infer_line_fallback_color("error: something failed"), err);
+        assert_eq!(infer_line_fallback_color("\tError: mixed case"), err);
+        assert_eq!(infer_line_fallback_color("warning: LF will be replaced"), warn);
+        assert_eq!(infer_line_fallback_color("  WaRnInG: mixed"), warn);
+        assert_eq!(infer_line_fallback_color("hint: use git add"), info);
+        assert_eq!(infer_line_fallback_color("   HINT: uppercase"), info);
+        assert_eq!(infer_line_fallback_color("normal output line"), None);
+        assert_eq!(infer_line_fallback_color(""), None);
+    }
 }
