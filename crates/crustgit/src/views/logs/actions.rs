@@ -705,7 +705,7 @@ pub(super) fn run_revert_sync(
             cmd_desc.push_str(" -m 1");
         }
         cmd.args(["--", &target.full_hash]);
-        cmd_desc.push_str(&format!(" -- {}", target.short_hash));
+        cmd_desc.push_str(&format!(" -- {}", target.full_hash));
 
         match cmd.output() {
             Ok(o) if o.status.success() => {
@@ -786,7 +786,7 @@ pub(super) fn run_cherry_pick_sync(
     for (idx, target) in commits_oldest_first.iter().enumerate() {
         let mut cmd = GitRepo::new(working_dir).command(false);
         cmd.args(["cherry-pick", "-x", "--", &target.full_hash]);
-        let cmd_desc = format!("git cherry-pick -x -- {}", target.short_hash);
+        let cmd_desc = format!("git cherry-pick -x -- {}", target.full_hash);
 
         match cmd.output() {
             Ok(o) if o.status.success() => {
@@ -1384,7 +1384,7 @@ impl LogsActionController {
                         None,
                     ));
                 }
-                let cmd_desc = format!("git reset {} {short_hash}", mode.as_flag());
+                let cmd_desc = format!("git reset {} {full_hash}", mode.as_flag());
                 let out = GitRepo::new(&wd)
                     .command(false)
                     .args(["reset", mode.as_flag(), &full_hash])
@@ -1694,7 +1694,7 @@ impl LogsActionController {
                 let mut cmd = GitRepo::new(&wd).command(false);
                 cmd.args(["checkout", &newest_full_hash, "--"]);
                 cmd.args(&paths);
-                let cmd_desc = format!("git checkout {newest_short_hash} -- <{count} file(s)>");
+                let cmd_desc = format!("git checkout {newest_full_hash} -- <{count} file(s)>");
                 match cmd.output() {
                     Ok(o) if o.status.success() => {
                         LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(

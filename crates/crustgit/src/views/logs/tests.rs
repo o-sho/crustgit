@@ -2140,7 +2140,15 @@ fn test_run_cherry_pick_sync_second_commit_non_conflict_failure() {
         GitRepo::new(&dir).special_status().is_none(),
         "CHERRY_PICK_HEAD should be cleaned up after non-conflict failure"
     );
-
+    let detail = summary.detail_output.expect("detail_output must exist");
+    let cmd_lines: Vec<&str> = detail.lines().filter(|l| l.starts_with("> ")).collect();
+    assert_eq!(
+        cmd_lines,
+        vec![
+            format!("> git cherry-pick -x -- {c1}").as_str(),
+            format!("> git cherry-pick -x -- {c2}").as_str(),
+        ]
+    );
 }
 
 #[test]
@@ -2224,14 +2232,14 @@ fn test_run_revert_sync_applies_m1_only_to_merge_commit() {
 
     let targets = vec![
         ActionCommitTarget {
-            full_hash: normal_hash,
-            short_hash: normal_short.clone(),
+            full_hash: normal_hash.clone(),
+            short_hash: normal_short,
             subject: "normal commit".to_string(),
             is_merge: false,
         },
         ActionCommitTarget {
-            full_hash: merge_hash,
-            short_hash: merge_short.clone(),
+            full_hash: merge_hash.clone(),
+            short_hash: merge_short,
             subject: "merge feature".to_string(),
             is_merge: true,
         },
@@ -2252,8 +2260,8 @@ fn test_run_revert_sync_applies_m1_only_to_merge_commit() {
     assert_eq!(
         cmd_lines,
         vec![
-            format!("> git revert --no-edit -- {normal_short}").as_str(),
-            format!("> git revert --no-edit -m 1 -- {merge_short}").as_str(),
+            format!("> git revert --no-edit -- {normal_hash}").as_str(),
+            format!("> git revert --no-edit -m 1 -- {merge_hash}").as_str(),
         ]
     );
 
