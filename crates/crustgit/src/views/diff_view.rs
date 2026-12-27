@@ -1444,19 +1444,19 @@ pub fn launch_external_diff_with(
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
         let left_rel = req.old_path.as_deref().unwrap_or(&req.path);
-        let (left_path, right_path) = {
-            let (right_bytes_opt, rp) = if req.right_rev == WORKING_TREE_REV {
+        let (left_path, left_is_readonly, right_path, right_is_readonly) = {
+            let (right_bytes_opt, rp, r_ro) = if req.right_rev == WORKING_TREE_REV {
                 let wt_opt = crate::temp_files::validate_safe_rel_path(&req.path)
                     .ok()
                     .map(|safe| req.working_dir.join(safe))
                     .filter(|wt| wt.is_file());
                 if let Some(wt) = wt_opt {
-                    (None, wt)
+                    (None, wt, false)
                 } else {
                     match write_temp_diff_file_with_fallback(
                         &tmp_dir, &req.path, "right", pid, seq, "right", b"",
                     ) {
-                        Ok(p) => (Some(Vec::new()), p),
+                        Ok(p) => (Some(Vec::new()), p, true),
                         Err(e) => {
                             crate::logger::log_line("ERROR", &e);
                             return;
@@ -1469,7 +1469,7 @@ pub fn launch_external_diff_with(
                 match write_temp_diff_file_with_fallback(
                     &tmp_dir, &req.path, "right", pid, seq, "right", &bytes,
                 ) {
-                    Ok(p) => (Some(bytes), p),
+                    Ok(p) => (Some(bytes), p, true),
                     Err(e) => {
                         crate::logger::log_line("ERROR", &e);
                         return;
@@ -1477,7 +1477,7 @@ pub fn launch_external_diff_with(
                 }
             };
 
-            let lp = if req.remerge_diff {
+            let (lp, l_ro) = if req.remerge_diff {
                 let right_bytes = right_bytes_opt.unwrap_or_default();
                 let bytes = match fetch_remerge_left_bytes(
                     &req.working_dir,
@@ -1495,7 +1495,7 @@ pub fn launch_external_diff_with(
                 match write_temp_diff_file_with_fallback(
                     &tmp_dir, left_rel, "left", pid, seq, "left", &bytes,
                 ) {
-                    Ok(p) => p,
+                    Ok(p) => (p, true),
                     Err(e) => {
                         crate::logger::log_line("ERROR", &e);
                         return;
@@ -1507,12 +1507,12 @@ pub fn launch_external_diff_with(
                     .map(|safe| req.working_dir.join(safe))
                     .filter(|wt| wt.is_file());
                 if let Some(wt) = wt_opt {
-                    wt
+                    (wt, false)
                 } else {
                     match write_temp_diff_file_with_fallback(
                         &tmp_dir, left_rel, "left", pid, seq, "left", b"",
                     ) {
-                        Ok(p) => p,
+                        Ok(p) => (p, true),
                         Err(e) => {
                             crate::logger::log_line("ERROR", &e);
                             return;
@@ -1525,7 +1525,7 @@ pub fn launch_external_diff_with(
                 match write_temp_diff_file_with_fallback(
                     &tmp_dir, left_rel, "left", pid, seq, "left", &bytes,
                 ) {
-                    Ok(p) => p,
+                    Ok(p) => (p, true),
                     Err(e) => {
                         crate::logger::log_line("ERROR", &e);
                         return;
@@ -1533,7 +1533,7 @@ pub fn launch_external_diff_with(
                 }
             };
 
-            (lp, rp)
+            (lp, l_ro, rp, r_ro)
         };
 
         let mut cmd = std::process::Command::new(&exe);
@@ -1547,7 +1547,8 @@ pub fn launch_external_diff_with(
             DiffMergeToolKind::WinMerge => {
                 let dl = format_winmerge_pane_label(left_rel, &req.left_label);
                 let dr = format_winmerge_pane_label(&req.path, &req.right_label);
-                cmd.args(["/e", "/u", "/wl", "/dl", &dl, "/dr", &dr])
+                let args = build_winmerge_diff_args(left_is_readonly, right_is_readonly, &dl, &dr);
+                cmd.args(args)
                     .arg(&left_path)
                     .arg(&right_path);
             }
@@ -1581,7 +1582,28 @@ fn format_winmerge_pane_label(raw_rel_path: &str, rev_label: &str) -> String {
     }
 }
 
-/// 外部 Diff 用の一時ファイルを書き込みます。
+/// WinMerge 起動時のフラグ引数（`/e` `/u`、および必要に応じた `/wl` `/wr`、`/dl` `/dr`）を組み立てます。
+fn build_winmerge_diff_args(
+    left_is_readonly: bool,
+    right_is_readonly: bool,
+    dl: &str,
+    dr: &str,
+) -> Vec<String> {
+    let mut args = vec!["/e".to_string(), "/u".to_string()];
+    if left_is_readonly {
+        args.push("/wl".to_string());
+    }
+    if right_is_readonly {
+        args.push("/wr".to_string());
+    }
+    args.push("/dl".to_string());
+    args.push(dl.to_string());
+    args.push("/dr".to_string());
+    args.push(dr.to_string());
+    args
+}
+
+/// 外部 Diff 用の一時ファイルを書き込み、読み取り専用属性を付与します。
 ///
 /// Primary パス（ファイル名先頭 + `MAX_PATH` 制限内）で失敗した場合は最短フォールバック名で1回リトライします。
 fn write_temp_diff_file_with_fallback(
@@ -1601,8 +1623,8 @@ fn write_temp_diff_file_with_fallback(
         seq,
         fallback_stem,
     );
-    match std::fs::write(&primary, bytes) {
-        Ok(()) => Ok(primary),
+    let written = match std::fs::write(&primary, bytes) {
+        Ok(()) => primary,
         Err(primary_err) => {
             crate::logger::log_line(
                 "WARN",
@@ -1620,9 +1642,36 @@ fn write_temp_diff_file_with_fallback(
                         primary.display(),
                         fallback.display()
                     )
-                })
+                })?
+        }
+    };
+
+    match std::fs::metadata(&written) {
+        Ok(meta) => {
+            let mut perms = meta.permissions();
+            perms.set_readonly(true);
+            if let Err(e) = std::fs::set_permissions(&written, perms) {
+                crate::logger::log_line(
+                    "WARN",
+                    &format!(
+                        "Failed to set readonly on temp diff file ({}): {e}",
+                        written.display()
+                    ),
+                );
+            }
+        }
+        Err(e) => {
+            crate::logger::log_line(
+                "WARN",
+                &format!(
+                    "Failed to read metadata for temp diff file ({}): {e}",
+                    written.display()
+                ),
+            );
         }
     }
+
+    Ok(written)
 }
 
 #[cfg(test)]
@@ -1951,6 +2000,22 @@ mod tests {
     }
 
     #[test]
+    fn test_build_winmerge_diff_args() {
+        assert_eq!(
+            build_winmerge_diff_args(true, true, "a (HEAD)", "a (Index (:0))"),
+            vec!["/e", "/u", "/wl", "/wr", "/dl", "a (HEAD)", "/dr", "a (Index (:0))"]
+        );
+        assert_eq!(
+            build_winmerge_diff_args(true, false, "a (Index (:0))", "a (Working Tree)"),
+            vec!["/e", "/u", "/wl", "/dl", "a (Index (:0))", "/dr", "a (Working Tree)"]
+        );
+        assert_eq!(
+            build_winmerge_diff_args(false, false, "a (L)", "a (R)"),
+            vec!["/e", "/u", "/dl", "a (L)", "/dr", "a (R)"]
+        );
+    }
+
+    #[test]
     fn test_write_temp_diff_file_with_fallback_writes_primary() {
         let base = std::env::temp_dir().join(format!(
             "crustgit_diff_write_test_{}",
@@ -1972,7 +2037,18 @@ mod tests {
 
         assert_eq!(written, base.join("diff_view_left_42_7.rs"));
         assert_eq!(std::fs::read(&written).unwrap(), b"hello diff");
+        assert!(
+            std::fs::metadata(&written)
+                .unwrap()
+                .permissions()
+                .readonly(),
+            "temp diff file must be readonly"
+        );
 
+        let mut perms = std::fs::metadata(&written).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        let _ = std::fs::set_permissions(&written, perms);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

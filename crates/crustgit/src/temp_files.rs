@@ -188,6 +188,27 @@ pub fn fallback_diff_temp_path(tmp_dir: &Path, side: &str, pid: u32, seq: usize)
     tmp_dir.join(format!("{side}_{pid}_{seq}.tmp"))
 }
 
+/// 指定ファイルを削除します。Windows 等で読み取り専用属性により削除に失敗した場合は、
+/// `readonly` を解除してから1回リトライします。
+fn remove_file_force(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(first_err) => {
+            if let Ok(meta) = fs::metadata(path) {
+                let mut perms = meta.permissions();
+                if perms.readonly() {
+                    #[allow(clippy::permissions_set_readonly_false)]
+                    perms.set_readonly(false);
+                    if fs::set_permissions(path, perms).is_ok() {
+                        return fs::remove_file(path);
+                    }
+                }
+            }
+            Err(first_err)
+        }
+    }
+}
+
 /// 指定ディレクトリ内の古い通常ファイル（`max_age` 以上経過）をベストエフォートで削除します。
 pub fn cleanup_old_files_in_dir(dir: &Path, max_age: Duration) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -203,7 +224,7 @@ pub fn cleanup_old_files_in_dir(dir: &Path, max_age: Duration) {
             && let Ok(modified) = meta.modified()
                 && let Ok(elapsed) = now.duration_since(modified)
                     && elapsed >= max_age {
-                        let _ = fs::remove_file(&path);
+                        let _ = remove_file_force(&path);
                     }
     }
 }
@@ -273,7 +294,7 @@ fn remove_dir_contents_best_effort(dir: &Path, remove_self: bool) -> usize {
         let path = entry.path();
         if path.is_dir() {
             count += remove_dir_contents_best_effort(&path, true);
-        } else if path.is_file() && fs::remove_file(&path).is_ok() {
+        } else if path.is_file() && remove_file_force(&path).is_ok() {
             count += 1;
         }
     }
@@ -435,6 +456,54 @@ mod tests {
         let huge_dir = PathBuf::from("C:\\").join("x".repeat(250));
         let p = build_bounded_diff_temp_path(&huge_dir, "file.rs", "left", 1, 0, "left");
         assert_eq!(p, huge_dir.join("left_1_0.tmp"));
+    }
+
+    #[test]
+    fn test_clear_all_temp_files_removes_readonly_files() {
+        let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "crustgit_temp_files_ro_clear_{}_{}",
+            std::process::id(),
+            seq
+        ));
+        let _ = fs::remove_dir_all(&root);
+
+        let diff_tmp = root.join("crustgit").join("diff_tmp");
+        fs::create_dir_all(&diff_tmp).unwrap();
+        let ro_file = diff_tmp.join("left_1_0_ro.rs");
+        fs::write(&ro_file, b"readonly diff").unwrap();
+        let mut perms = fs::metadata(&ro_file).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&ro_file, perms).unwrap();
+
+        let removed = clear_all_temp_files_in(&root).unwrap();
+        assert_eq!(removed, 1);
+        assert!(!ro_file.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_cleanup_old_files_in_dir_removes_readonly_files() {
+        let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "crustgit_temp_files_ro_old_{}_{}",
+            std::process::id(),
+            seq
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let ro_file = dir.join("old_ro.rs");
+        fs::write(&ro_file, b"old readonly").unwrap();
+        let mut perms = fs::metadata(&ro_file).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&ro_file, perms).unwrap();
+
+        cleanup_old_files_in_dir(&dir, Duration::ZERO);
+        assert!(!ro_file.exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 
