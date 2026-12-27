@@ -49,6 +49,7 @@ pub fn parse_ansi_line(input: &str) -> Vec<AnsiSpan> {
             }
             rest = &after_esc[m_idx + 1..];
         } else {
+            rest = &rest[idx..];
             break;
         }
     }
@@ -118,7 +119,7 @@ mod tests {
         assert_eq!(incomplete[0].text, "before");
         assert_eq!(incomplete[0].color, None);
         assert!(!incomplete[0].bold);
-        assert_eq!(incomplete[1].text, "before\x1b[1;31");
+        assert_eq!(incomplete[1].text, "\x1b[1;31");
         assert_eq!(incomplete[1].color, None);
         assert!(!incomplete[1].bold);
     }

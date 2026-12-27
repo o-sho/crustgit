@@ -1888,15 +1888,7 @@ mod tests {
 
     #[test]
     fn test_load_and_compute_diff_remerge_with_rename() {
-        let base = std::env::temp_dir().join(format!(
-            "crustgit_test_diff_remerge_rename_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&base).unwrap();
+        let base = crate::test_support::TestTempDir::new("crustgit_test_diff_remerge_rename");
 
         let git = |args: &[&str]| {
             let out = GitRepo::new(&base).command(false)
@@ -1941,7 +1933,7 @@ mod tests {
 
         let merge_hash = git(&["rev-parse", "HEAD"]).trim().to_string();
         let req = DiffRequest {
-            working_dir: base.clone(),
+            working_dir: base.to_path_buf(),
             path: "new.txt".to_string(),
             old_path: Some("old.txt".to_string()),
             left_rev: format!("{merge_hash}^1"),
@@ -1968,8 +1960,6 @@ mod tests {
             }
             other => panic!("expected Ready, got {:?}", other),
         }
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -2003,12 +1993,7 @@ mod tests {
 
     #[test]
     fn test_write_temp_diff_file_with_fallback_writes_primary() {
-        let base = std::env::temp_dir().join(format!(
-            "crustgit_diff_write_test_{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
+        let base = crate::test_support::TestTempDir::new("crustgit_diff_write_test");
 
         let written = write_temp_diff_file_with_fallback(
             &base,
@@ -2030,24 +2015,11 @@ mod tests {
                 .readonly(),
             "temp diff file must be readonly"
         );
-
-        let mut perms = std::fs::metadata(&written).unwrap().permissions();
-        #[allow(clippy::permissions_set_readonly_false)]
-        perms.set_readonly(false);
-        let _ = std::fs::set_permissions(&written, perms);
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
     fn test_resolve_external_diff_panes_working_tree_preserves_writable_file() {
-        let base = std::env::temp_dir().join(format!(
-            "crustgit_diff_resolve_wt_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let base = crate::test_support::TestTempDir::new("crustgit_diff_resolve_wt");
         let repo_dir = base.join("repo");
         let tmp_dir = base.join("tmp");
         std::fs::create_dir_all(&repo_dir).unwrap();
@@ -2087,7 +2059,5 @@ mod tests {
                 .readonly(),
             "working tree file must remain writable"
         );
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -1,6 +1,5 @@
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::Ordering;
 
 use crate::git::repo::GitRepo;
 use crate::views::compute_fixed_virtual_window;
@@ -127,15 +126,7 @@ fn test_format_export_io_error_detail() {
 
 #[test]
 fn test_export_commit_files_sync_single_multi_and_errors() {
-    let unique = format!(
-        "crustgit_test_export_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let root = std::env::temp_dir().join(unique);
+    let root = crate::test_support::TestTempDir::new("crustgit_test_export");
     let repo_dir = root.join("repo");
     std::fs::create_dir_all(repo_dir.join("sub/dir")).unwrap();
 
@@ -234,7 +225,6 @@ fn test_export_commit_files_sync_single_multi_and_errors() {
     assert!(err.contains("Failed to export 1 file(s)"));
     assert!(err.contains("does_not_exist.txt"));
 
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 fn make_test_commit(hash: &str, parents: Vec<&str>) -> CommitEntry {
@@ -999,10 +989,7 @@ fn test_normalize_exe_for_git_sh() {
 
 #[test]
 fn test_is_on_head_first_parent() {
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("crustgit_test_first_parent_{seq}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_support::TestTempDir::new("crustgit_test_first_parent");
 
     let run = |args: &[&str]| -> String {
         let out = GitRepo::new(&dir).command(false)
@@ -1056,15 +1043,11 @@ fn test_is_on_head_first_parent() {
     assert!(!is_on_head_first_parent(&dir, &f2));
     assert!(!is_on_head_first_parent(&dir, &f1));
 
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn test_is_on_head_first_parent_forward_and_diverged() {
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("crustgit_test_first_parent_fwd_{seq}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_support::TestTempDir::new("crustgit_test_first_parent_fwd");
 
     let run = |args: &[&str]| -> String {
         let out = GitRepo::new(&dir).command(false)
@@ -1177,7 +1160,6 @@ fn test_is_on_head_first_parent_forward_and_diverged() {
     assert!(!is_on_head_first_parent(&dir, &m2));
     assert!(!is_on_head_first_parent(&dir, &merge_head));
 
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1254,15 +1236,7 @@ fn test_parse_commit_log_output_multiline_and_merge() {
 
 #[test]
 fn test_fetch_merge_resolution_file_changes_uses_remerge_diff() {
-    let base = std::env::temp_dir().join(format!(
-        "crustgit_test_remerge_list_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&base).unwrap();
+    let base = crate::test_support::TestTempDir::new("crustgit_test_remerge_list");
 
     let git = |args: &[&str]| {
         let out = GitRepo::new(&base).command(false)
@@ -1317,7 +1291,6 @@ fn test_fetch_merge_resolution_file_changes_uses_remerge_diff() {
     assert_eq!(changes[0].added, Some(1));
     assert_eq!(changes[0].deleted, Some(5));
 
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -1495,16 +1468,7 @@ fn test_log_file_change_is_deleted() {
 
 #[test]
 fn test_fetch_commit_file_changes_merge_commit() {
-    let unique = format!(
-        "crustgit_test_merge_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let repo_dir = std::env::temp_dir().join(unique);
-    std::fs::create_dir_all(&repo_dir).unwrap();
+    let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_merge");
 
     let run_git = |args: &[&str]| {
         let out = crate::git::command::new_bare_git_command()
@@ -1540,7 +1504,6 @@ fn test_fetch_commit_file_changes_merge_commit() {
     let merge_hash = run_git(&["rev-parse", "HEAD"]);
 
     let changes = fetch_commit_file_changes(&repo_dir, &[merge_hash], false).unwrap();
-    let _ = std::fs::remove_dir_all(&repo_dir);
 
     assert_eq!(changes.len(), 2);
     let paths: Vec<&str> = changes.iter().map(|c| c.path.as_str()).collect();
@@ -1551,16 +1514,7 @@ fn test_fetch_commit_file_changes_merge_commit() {
 
 #[test]
 fn test_fetch_commit_file_changes_conflict_resolved_merge_no_duplicates() {
-    let unique = format!(
-        "crustgit_test_merge_conflict_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let repo_dir = std::env::temp_dir().join(unique);
-    std::fs::create_dir_all(&repo_dir).unwrap();
+    let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_merge_conflict");
 
     let run_git = |args: &[&str]| {
         let out = crate::git::command::new_bare_git_command()
@@ -1609,7 +1563,6 @@ fn test_fetch_commit_file_changes_conflict_resolved_merge_no_duplicates() {
     let merge_hash = run_git(&["rev-parse", "HEAD"]);
 
     let changes = fetch_commit_file_changes(&repo_dir, &[merge_hash], false).unwrap();
-    let _ = std::fs::remove_dir_all(&repo_dir);
 
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].path, "shared.txt");
@@ -1618,16 +1571,7 @@ fn test_fetch_commit_file_changes_conflict_resolved_merge_no_duplicates() {
 
 #[test]
 fn test_fetch_commit_file_changes_multi_commit_two_point_vs_include_parent() {
-    let unique = format!(
-        "crustgit_test_multi_diff_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let repo_dir = std::env::temp_dir().join(unique);
-    std::fs::create_dir_all(&repo_dir).unwrap();
+    let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_multi_diff");
 
     let run_git = |args: &[&str]| {
         let out = crate::git::command::new_bare_git_command()
@@ -1670,7 +1614,6 @@ fn test_fetch_commit_file_changes_multi_commit_two_point_vs_include_parent() {
 
     // 直前のコミットからの差分も含める（c2^1 -> c3）: oldest.txt と newest.txt
     let with_parent = fetch_commit_file_changes(&repo_dir, &[c2, c3], true).unwrap();
-    let _ = std::fs::remove_dir_all(&repo_dir);
 
     let paths: Vec<&str> = with_parent.iter().map(|c| c.path.as_str()).collect();
     assert_eq!(paths, vec!["newest.txt", "oldest.txt"]);
@@ -1678,16 +1621,7 @@ fn test_fetch_commit_file_changes_multi_commit_two_point_vs_include_parent() {
 
 #[test]
 fn test_fetch_first_parent_hashes() {
-    let unique = format!(
-        "crustgit_test_first_parent_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let repo_dir = std::env::temp_dir().join(unique);
-    std::fs::create_dir_all(&repo_dir).unwrap();
+    let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_first_parent");
 
     let run_git = |args: &[&str]| {
         let out = crate::git::command::new_bare_git_command()
@@ -1725,7 +1659,6 @@ fn test_fetch_first_parent_hashes() {
 
     let fp = fetch_first_parent_hashes(&repo_dir, "main", None);
     let fp_limited = fetch_first_parent_hashes(&repo_dir, "main", Some(1));
-    let _ = std::fs::remove_dir_all(&repo_dir);
 
     assert!(fp.contains(&m1));
     assert!(fp.contains(&c1));
@@ -1738,16 +1671,7 @@ fn test_fetch_first_parent_hashes() {
 
 #[test]
 fn test_fetch_commit_logs_hash_search_prefix_and_beyond_limit() {
-    let unique = format!(
-        "crustgit_test_hash_search_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let repo_dir = std::env::temp_dir().join(unique);
-    std::fs::create_dir_all(&repo_dir).unwrap();
+    let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_hash_search");
 
     let run_git = |args: &[&str]| {
         let out = crate::git::command::new_bare_git_command()
@@ -1868,21 +1792,11 @@ fn test_fetch_commit_logs_hash_search_prefix_and_beyond_limit() {
     .unwrap();
     assert!(res_non_hex.is_empty());
 
-    let _ = std::fs::remove_dir_all(&repo_dir);
 }
 
 #[test]
 fn test_resolve_branch_full_ref_prefers_branch_over_same_name_tag() {
-    let unique = format!(
-        "crustgit_test_same_name_ref_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let repo_dir = std::env::temp_dir().join(unique);
-    std::fs::create_dir_all(&repo_dir).unwrap();
+    let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_same_name_ref");
 
     let run_git = |args: &[&str]| {
         let out = crate::git::command::new_bare_git_command()
@@ -1950,21 +1864,11 @@ fn test_resolve_branch_full_ref_prefers_branch_over_same_name_tag() {
     .unwrap();
     assert_eq!(entries.first().map(|e| e.full_hash.as_str()), Some(branch_hash.as_str()));
 
-    let _ = std::fs::remove_dir_all(&repo_dir);
 }
 
 #[test]
 fn test_is_remote_ref_handles_full_and_short_refs() {
-    let unique = format!(
-        "crustgit_test_is_remote_ref_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let repo_dir = std::env::temp_dir().join(unique);
-    std::fs::create_dir_all(&repo_dir).unwrap();
+    let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_is_remote_ref");
 
     let run_git = |args: &[&str]| {
         let out = crate::git::command::new_bare_git_command()
@@ -1997,20 +1901,11 @@ fn test_is_remote_ref_handles_full_and_short_refs() {
     assert!(!is_remote_ref(&repo_dir, "refs/heads/main"));
     assert!(!is_remote_ref(&repo_dir, "refs/tags/v1"));
 
-    let _ = std::fs::remove_dir_all(&repo_dir);
 }
 
 #[test]
 fn test_resolve_upstream_branch_with_same_name_tag() {
-    let unique = format!(
-        "crustgit_test_upstream_same_name_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let base_dir = std::env::temp_dir().join(unique);
+    let base_dir = crate::test_support::TestTempDir::new("crustgit_test_upstream_same_name");
     let remote_dir = base_dir.join("remote.git");
     let repo_dir = base_dir.join("local");
     std::fs::create_dir_all(&remote_dir).unwrap();
@@ -2064,21 +1959,11 @@ fn test_resolve_upstream_branch_with_same_name_tag() {
         Some("origin/main".to_string())
     );
 
-    let _ = std::fs::remove_dir_all(&base_dir);
 }
 
 #[test]
 fn test_fetch_logs_header_snapshot_branches_with_same_name_tag() {
-    let unique = format!(
-        "crustgit_test_snapshot_same_name_tag_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let repo_dir = std::env::temp_dir().join(unique);
-    std::fs::create_dir_all(&repo_dir).unwrap();
+    let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_snapshot_same_name_tag");
 
     let run_git = |args: &[&str]| {
         let out = crate::git::command::new_bare_git_command()
@@ -2141,15 +2026,11 @@ fn test_fetch_logs_header_snapshot_branches_with_same_name_tag() {
         snap.branches
     );
 
-    let _ = std::fs::remove_dir_all(&repo_dir);
 }
 
 #[test]
 fn test_run_cherry_pick_sync_second_commit_non_conflict_failure() {
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("crustgit_test_cp_partial_fail_{seq}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_support::TestTempDir::new("crustgit_test_cp_partial_fail");
 
     let run = |args: &[&str]| -> String {
         let out = GitRepo::new(&dir)
@@ -2220,7 +2101,6 @@ fn test_run_cherry_pick_sync_second_commit_non_conflict_failure() {
         "CHERRY_PICK_HEAD should be cleaned up after non-conflict failure"
     );
 
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -2259,10 +2139,7 @@ fn test_action_commit_target_sets_is_merge() {
 
 #[test]
 fn test_run_revert_sync_applies_m1_only_to_merge_commit() {
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("crustgit_test_revert_mixed_merge_{seq}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_support::TestTempDir::new("crustgit_test_revert_mixed_merge");
 
     let run = |args: &[&str]| -> String {
         let out = GitRepo::new(&dir)
@@ -2343,7 +2220,6 @@ fn test_run_revert_sync_applies_m1_only_to_merge_commit() {
     assert!(!dir.join("normal.txt").exists());
     assert!(!dir.join("feature.txt").exists());
 
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

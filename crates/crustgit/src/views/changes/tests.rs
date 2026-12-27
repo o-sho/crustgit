@@ -1079,11 +1079,7 @@ fn test_git_op_finished_error_triggers_refresh_and_sets_modal() {
 
 #[test]
 fn test_file_has_conflict_markers_and_resolve_current_confirm_modal() {
-    let dir = std::env::temp_dir().join(format!(
-        "crustgit_test_conflict_markers_{}",
-        std::process::id()
-    ));
-    let _ = fs::create_dir_all(&dir);
+    let dir = crate::test_support::TestTempDir::new("crustgit_test_conflict_markers");
     let marked = dir.join("marked.txt");
     let clean = dir.join("clean.txt");
     let binary = dir.join("bin.dat");
@@ -1104,7 +1100,7 @@ fn test_file_has_conflict_markers_and_resolve_current_confirm_modal() {
     assert!(file_has_conflict_markers(&utf16));
 
     let mut app = ChangesApp {
-        working_dir: dir.clone(),
+        working_dir: dir.to_path_buf(),
         working_dir_display: dir.to_string_lossy().to_string(),
         window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
         snapshot: ChangesSnapshot {
@@ -1186,8 +1182,6 @@ fn test_file_has_conflict_markers_and_resolve_current_confirm_modal() {
         }
         other => panic!("Expected ResolveCurrentMarkersConfirm, got {other:?}"),
     }
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1688,11 +1682,7 @@ fn test_parse_gitlinks_ls_z_and_submodule_snapshot() {
 
 #[test]
 fn test_read_squash_msg_when_no_special_status() {
-    let dir = std::env::temp_dir().join(format!(
-        "crustgit_test_squash_msg_{}",
-        std::process::id()
-    ));
-    let _ = fs::create_dir_all(&dir);
+    let dir = crate::test_support::TestTempDir::new("crustgit_test_squash_msg");
     let squash_path = dir.join("SQUASH_MSG");
     fs::write(
         &squash_path,
@@ -1705,8 +1695,6 @@ fn test_read_squash_msg_when_no_special_status() {
         msg.as_deref(),
         Some("Squashed commit of the following:\n\ncommit 1234567\nAuthor: Test <test@example.com>\n\n    feat: add squash support")
     );
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
