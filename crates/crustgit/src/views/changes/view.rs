@@ -498,7 +498,11 @@ impl ChangesApp {
         // - Unmerged / Ignored タブは全行固定高さ（ROW_HEIGHT）のため O(1) 算出を使用
         // - StagedUnstaged タブはヘッダー行を含むため累積 Y 座標配列から O(log N) で算出
         let overscan = 2usize;
-        let effective_scroll = (self.scroll_offset_y - LIST_VERTICAL_PADDING).max(0.0);
+        let max_effective =
+            (self.total_cached_height() - self.viewport_height.max(100.0)).max(0.0);
+        let effective_scroll = (self.scroll_offset_y - LIST_VERTICAL_PADDING)
+            .max(0.0)
+            .min(max_effective);
         let (start, end, top_spacer, bottom_spacer) = match self.active_tab {
             ActiveTab::Unmerged | ActiveTab::Ignored => {
                 crate::views::compute_fixed_virtual_window(
@@ -661,7 +665,7 @@ impl ChangesApp {
             )
             .on_press(Message::ClearSelection),
         )
-        .id(self.list_scroll_id.clone())
+        .id(self.current_scroll_id())
         .on_scroll(Message::ListScrolled)
         .width(Length::Fill)
         .height(Length::Fill);

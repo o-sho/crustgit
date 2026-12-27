@@ -105,6 +105,7 @@ impl ChangesApp {
                         self.snapshot = snap;
                         self.prune_selection_to_snapshot();
                         self.rebuild_cached_rows();
+                        return self.clamp_scroll_offset();
                     }
                     Err(e) => self.active_modal = Some(ActiveModal::Error(e)),
                 }
@@ -156,7 +157,7 @@ impl ChangesApp {
                 self.context_menu = None;
                 self.rebuild_cached_rows();
                 return operation::scroll_to(
-                    self.list_scroll_id.clone(),
+                    self.current_scroll_id(),
                     operation::AbsoluteOffset { x: 0.0, y: 0.0 },
                 );
             }
@@ -172,24 +173,30 @@ impl ChangesApp {
                     ActiveTab::StagedUnstaged => self.changes_scroll_offset,
                     ActiveTab::Ignored => self.ignored_scroll_offset,
                 };
-                self.scroll_offset_y = restored_scroll;
                 self.selected_section = None;
                 self.selected_paths.clear();
                 self.last_selected_path = None;
                 self.context_menu = None;
-                let scroll_task = operation::scroll_to(
-                    self.list_scroll_id.clone(),
-                    operation::AbsoluteOffset {
-                        x: 0.0,
-                        y: restored_scroll,
-                    },
-                );
-                if tab == ActiveTab::Ignored && !self.ignored_loaded {
+                let fetch_ignored = tab == ActiveTab::Ignored && !self.ignored_loaded;
+                if fetch_ignored {
                     self.ignored_loaded = true;
-                    self.rebuild_cached_rows();
-                    return Task::batch([self.trigger_refresh(), scroll_task]);
                 }
                 self.rebuild_cached_rows();
+                let max_y = (self.total_cached_height() + super::LIST_VERTICAL_PADDING * 2.0
+                    - self.viewport_height.max(100.0))
+                .max(0.0);
+                let clamped_scroll = restored_scroll.clamp(0.0, max_y);
+                self.scroll_offset_y = clamped_scroll;
+                let scroll_task = operation::scroll_to(
+                    self.current_scroll_id(),
+                    operation::AbsoluteOffset {
+                        x: 0.0,
+                        y: clamped_scroll,
+                    },
+                );
+                if fetch_ignored {
+                    return Task::batch([self.trigger_refresh(), scroll_task]);
+                }
                 return scroll_task;
             }
             Message::ListScrolled(vp) => {
@@ -215,6 +222,7 @@ impl ChangesApp {
                     ContextSection::Unmerged | ContextSection::Ignored => {}
                 }
                 self.rebuild_cached_rows();
+                return self.clamp_scroll_offset();
             }
             Message::RowClicked { section, index } => {
                 let Some(fc) = (match section {
@@ -1010,6 +1018,7 @@ impl ChangesApp {
                 self.window_size = size;
                 let max_h = (size.height - 180.0).max(128.0);
                 self.footer_height = self.footer_height.clamp(128.0, max_h);
+                return self.clamp_scroll_offset();
             }
             Message::WindowFocused => {
                 if !self.loading

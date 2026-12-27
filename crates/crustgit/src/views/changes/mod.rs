@@ -341,7 +341,9 @@ pub struct ChangesApp {
     pub(super) changes_scroll_offset: f32,
     pub(super) ignored_scroll_offset: f32,
     pub(super) viewport_height: f32,
-    pub(super) list_scroll_id: Id,
+    pub(super) unmerged_scroll_id: Id,
+    pub(super) changes_scroll_id: Id,
+    pub(super) ignored_scroll_id: Id,
     /// 仮想スクロール用にフラット化した表示行キャッシュ。
     pub(super) cached_rows: Vec<CachedRow>,
     /// 仮想スクロール用の累積 Y 座標配列（長さ `cached_rows.len() + 1`）。
@@ -411,7 +413,9 @@ impl ChangesApp {
             changes_scroll_offset: 0.0,
             ignored_scroll_offset: 0.0,
             viewport_height: 600.0,
-            list_scroll_id: Id::unique(),
+            unmerged_scroll_id: Id::unique(),
+            changes_scroll_id: Id::unique(),
+            ignored_scroll_id: Id::unique(),
             cached_rows: Vec::new(),
             row_offsets: Vec::new(),
             last_refresh_at: None,
@@ -443,6 +447,41 @@ impl ChangesApp {
     /// 現在の UI 言語設定を返します。
     pub(super) fn lang(&self) -> Lang {
         self.settings.language
+    }
+
+    /// 現在のアクティブタブに対応するスクロールウィジェット ID を返します。
+    pub(super) fn current_scroll_id(&self) -> Id {
+        match self.active_tab {
+            ActiveTab::Unmerged => self.unmerged_scroll_id.clone(),
+            ActiveTab::StagedUnstaged => self.changes_scroll_id.clone(),
+            ActiveTab::Ignored => self.ignored_scroll_id.clone(),
+        }
+    }
+
+    /// 現在の表示キャッシュ行の総高さ（px）を返します。
+    pub(super) fn total_cached_height(&self) -> f32 {
+        match self.active_tab {
+            ActiveTab::StagedUnstaged => self.row_offsets.last().copied().unwrap_or(0.0),
+            ActiveTab::Unmerged | ActiveTab::Ignored => self.cached_rows.len() as f32 * ROW_HEIGHT,
+        }
+    }
+
+    /// 現在の `scroll_offset_y` を有効範囲 `[0.0, max_y]` にクランプし、必要なら `scroll_to` を発行します。
+    pub(super) fn clamp_scroll_offset(&mut self) -> Task<Message> {
+        let max_y = (self.total_cached_height() + LIST_VERTICAL_PADDING * 2.0
+            - self.viewport_height.max(100.0))
+        .max(0.0);
+        let clamped = self.scroll_offset_y.clamp(0.0, max_y);
+        let needs_scroll_to = (self.scroll_offset_y - clamped).abs() >= 0.5;
+        self.scroll_offset_y = clamped;
+        if needs_scroll_to {
+            iced::widget::operation::scroll_to(
+                self.current_scroll_id(),
+                iced::widget::operation::AbsoluteOffset { x: 0.0, y: clamped },
+            )
+        } else {
+            Task::none()
+        }
     }
 
     /// スナップショットの非同期再読み込みを開始します。

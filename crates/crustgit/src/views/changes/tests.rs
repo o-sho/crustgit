@@ -600,7 +600,9 @@ fn test_cross_section_selection_prohibited() {
         changes_scroll_offset: 0.0,
         ignored_scroll_offset: 0.0,
         viewport_height: 600.0,
-        list_scroll_id: Id::unique(),
+        unmerged_scroll_id: Id::unique(),
+        changes_scroll_id: Id::unique(),
+        ignored_scroll_id: Id::unique(),
         cached_rows: Vec::new(),
         row_offsets: Vec::new(),
         last_refresh_at: None,
@@ -712,7 +714,9 @@ fn test_special_status_guards_amend_and_rebasing_commit() {
         changes_scroll_offset: 0.0,
         ignored_scroll_offset: 0.0,
         viewport_height: 600.0,
-        list_scroll_id: Id::unique(),
+        unmerged_scroll_id: Id::unique(),
+        changes_scroll_id: Id::unique(),
+        ignored_scroll_id: Id::unique(),
         cached_rows: Vec::new(),
         row_offsets: Vec::new(),
         last_refresh_at: None,
@@ -831,7 +835,9 @@ fn test_amend_overwrite_confirm_modal_flow() {
         changes_scroll_offset: 0.0,
         ignored_scroll_offset: 0.0,
         viewport_height: 600.0,
-        list_scroll_id: Id::unique(),
+        unmerged_scroll_id: Id::unique(),
+        changes_scroll_id: Id::unique(),
+        ignored_scroll_id: Id::unique(),
         cached_rows: Vec::new(),
         row_offsets: Vec::new(),
         last_refresh_at: None,
@@ -903,7 +909,9 @@ fn test_commit_title_sanitizes_newlines_and_window_resize_clamps_footer_height()
         changes_scroll_offset: 0.0,
         ignored_scroll_offset: 0.0,
         viewport_height: 600.0,
-        list_scroll_id: Id::unique(),
+        unmerged_scroll_id: Id::unique(),
+        changes_scroll_id: Id::unique(),
+        ignored_scroll_id: Id::unique(),
         cached_rows: Vec::new(),
         row_offsets: Vec::new(),
         last_refresh_at: None,
@@ -975,7 +983,9 @@ fn test_merging_allows_commit_with_empty_staged() {
         changes_scroll_offset: 0.0,
         ignored_scroll_offset: 0.0,
         viewport_height: 600.0,
-        list_scroll_id: Id::unique(),
+        unmerged_scroll_id: Id::unique(),
+        changes_scroll_id: Id::unique(),
+        ignored_scroll_id: Id::unique(),
         cached_rows: Vec::new(),
         row_offsets: Vec::new(),
         last_refresh_at: None,
@@ -1037,7 +1047,9 @@ fn test_git_op_finished_error_triggers_refresh_and_sets_modal() {
         changes_scroll_offset: 0.0,
         ignored_scroll_offset: 0.0,
         viewport_height: 600.0,
-        list_scroll_id: Id::unique(),
+        unmerged_scroll_id: Id::unique(),
+        changes_scroll_id: Id::unique(),
+        ignored_scroll_id: Id::unique(),
         cached_rows: Vec::new(),
         row_offsets: Vec::new(),
         last_refresh_at: None,
@@ -1104,7 +1116,9 @@ fn test_busy_overlay_blocks_refresh_and_views_without_panic() {
         changes_scroll_offset: 0.0,
         ignored_scroll_offset: 0.0,
         viewport_height: 600.0,
-        list_scroll_id: Id::unique(),
+        unmerged_scroll_id: Id::unique(),
+        changes_scroll_id: Id::unique(),
+        ignored_scroll_id: Id::unique(),
         cached_rows: Vec::new(),
         row_offsets: Vec::new(),
         last_refresh_at: None,
@@ -1206,7 +1220,9 @@ fn test_file_has_conflict_markers_and_resolve_current_confirm_modal() {
         changes_scroll_offset: 0.0,
         ignored_scroll_offset: 0.0,
         viewport_height: 600.0,
-        list_scroll_id: Id::unique(),
+        unmerged_scroll_id: Id::unique(),
+        changes_scroll_id: Id::unique(),
+        ignored_scroll_id: Id::unique(),
         cached_rows: Vec::new(),
         row_offsets: Vec::new(),
         last_refresh_at: None,
@@ -1276,7 +1292,9 @@ fn test_continue_special_state_rejects_empty_title_for_merging() {
         changes_scroll_offset: 0.0,
         ignored_scroll_offset: 0.0,
         viewport_height: 600.0,
-        list_scroll_id: Id::unique(),
+        unmerged_scroll_id: Id::unique(),
+        changes_scroll_id: Id::unique(),
+        ignored_scroll_id: Id::unique(),
         cached_rows: Vec::new(),
         row_offsets: Vec::new(),
         last_refresh_at: None,
@@ -1363,7 +1381,9 @@ fn test_prune_selection_to_snapshot_and_submodule_helpers() {
         changes_scroll_offset: 0.0,
         ignored_scroll_offset: 0.0,
         viewport_height: 600.0,
-        list_scroll_id: Id::unique(),
+        unmerged_scroll_id: Id::unique(),
+        changes_scroll_id: Id::unique(),
+        ignored_scroll_id: Id::unique(),
         cached_rows: Vec::new(),
         row_offsets: Vec::new(),
         last_refresh_at: None,
@@ -1434,7 +1454,9 @@ fn make_test_app_for_tabs() -> ChangesApp {
         changes_scroll_offset: 0.0,
         ignored_scroll_offset: 0.0,
         viewport_height: 600.0,
-        list_scroll_id: Id::unique(),
+        unmerged_scroll_id: Id::unique(),
+        changes_scroll_id: Id::unique(),
+        ignored_scroll_id: Id::unique(),
         cached_rows: Vec::new(),
         row_offsets: Vec::new(),
         last_refresh_at: None,
@@ -1554,6 +1576,14 @@ fn test_switch_tab_ignored_loads_clears_selection_and_preserves_scroll() {
     assert_eq!(app.ignored_tab_label(), "Ignored (1)");
 
     // Ignored タブでスクロール後に StagedUnstaged へ戻すと元のスクロール位置が復元される
+    app.viewport_height = 100.0;
+    app.snapshot.staged = (0..15)
+        .map(|i| make_test_fc("M ", &format!("s{i}.rs")))
+        .collect();
+    app.snapshot.ignored = (0..15)
+        .map(|i| make_test_fc("!!", &format!("i{i}.log")))
+        .collect();
+    app.rebuild_cached_rows();
     app.scroll_offset_y = 48.0;
     let _ = app.update(Message::SwitchTab(ActiveTab::StagedUnstaged));
     assert_eq!(app.ignored_scroll_offset, 48.0);
@@ -1808,4 +1838,57 @@ fn test_section_header_row_offsets_include_top_margin_for_second_header() {
 
     // 描画がパニックしないことも確認
     let _ = app.view_file_list();
+}
+
+#[test]
+fn test_snapshot_loaded_clamps_stale_scroll_offset_and_views_without_panic() {
+    let mut app = make_test_app_for_tabs();
+    app.scroll_offset_y = 500.0;
+    app.viewport_height = 400.0;
+
+    let _ = app.update(Message::SnapshotLoaded {
+        request_id: app.request_id,
+        result: Ok(ChangesSnapshot {
+            staged: vec![make_test_fc("M ", "only_one.rs")],
+            ..Default::default()
+        }),
+    });
+
+    assert_eq!(app.scroll_offset_y, 0.0);
+    let _ = app.view_file_list();
+}
+
+#[test]
+fn test_toggle_section_clamps_scroll_offset_when_height_shrinks() {
+    let mut app = make_test_app_for_tabs();
+    app.viewport_height = 200.0;
+    let staged: Vec<FileChange> = (0..40)
+        .map(|i| make_test_fc("M ", &format!("file_{i}.rs")))
+        .collect();
+    let _ = app.update(Message::SnapshotLoaded {
+        request_id: app.request_id,
+        result: Ok(ChangesSnapshot {
+            staged,
+            ..Default::default()
+        }),
+    });
+
+    app.scroll_offset_y = 600.0;
+    let _ = app.update(Message::ToggleSection(ContextSection::Staged));
+    assert_eq!(app.scroll_offset_y, 0.0);
+}
+
+#[test]
+fn test_current_scroll_id_differs_per_tab() {
+    let mut app = make_test_app_for_tabs();
+    app.active_tab = ActiveTab::Unmerged;
+    let id_unmerged = app.current_scroll_id();
+    app.active_tab = ActiveTab::StagedUnstaged;
+    let id_changes = app.current_scroll_id();
+    app.active_tab = ActiveTab::Ignored;
+    let id_ignored = app.current_scroll_id();
+
+    assert_ne!(id_unmerged, id_changes);
+    assert_ne!(id_changes, id_ignored);
+    assert_ne!(id_unmerged, id_ignored);
 }
