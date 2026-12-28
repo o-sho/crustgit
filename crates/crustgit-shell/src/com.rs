@@ -4,7 +4,7 @@
 //! エクスプローラーのコンテキストメニュー表示およびコマンド実行を処理します。
 
 use std::cell::RefCell;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
@@ -30,8 +30,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::Graphics::Gdi::{DeleteObject, HBITMAP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, InsertMenuItemW, InsertMenuW, HMENU, MENUITEMINFOW, MENU_ITEM_MASK,
-    MF_BYPOSITION, MF_SEPARATOR, MIIM_BITMAP, MIIM_ID, MIIM_STRING, SW_SHOWNORMAL,
+    CreatePopupMenu, DestroyMenu, InsertMenuItemW, InsertMenuW, RemoveMenu, HMENU, MENUITEMINFOW,
+    MENU_ITEM_MASK, MF_BYPOSITION, MF_SEPARATOR, MIIM_BITMAP, MIIM_ID, MIIM_STRING, SW_SHOWNORMAL,
 };
 
 use crate::icon::create_icon_menu_bitmap;
@@ -170,7 +170,9 @@ impl IClassFactory_Impl for CrustGitClassFactory_Impl {
         if flock.as_bool() {
             DLL_REF_COUNT.fetch_add(1, Ordering::AcqRel);
         } else {
-            DLL_REF_COUNT.fetch_sub(1, Ordering::AcqRel);
+            let _ = DLL_REF_COUNT.fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                count.checked_sub(1)
+            });
         }
         Ok(())
     }
@@ -253,7 +255,7 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
         hmenu: HMENU,
         indexmenu: u32,
         idcmdfirst: u32,
-        _idcmdlast: u32,
+        idcmdlast: u32,
         uflags: u32,
     ) -> windows::core::Result<()> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -274,13 +276,19 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
         };
 
         // サブメニューへ各エントリを順番に挿入
+        let mut max_id_offset: Option<u32> = None;
         for (pos, entry) in built.entries.iter().enumerate() {
             let pos_u32 = pos as u32;
             match entry {
                 // 状態警告ヘッダー（クリックで Changes を起動、アンバーの Codicons WARNING アイコンを付与）
                 MenuEntry::Warning { id_offset, label } => {
+                    let Some(cmd_id) = idcmdfirst
+                        .checked_add(*id_offset)
+                        .filter(|&id| id <= idcmdlast)
+                    else {
+                        break;
+                    };
                     let mut wide = to_wide_null(label);
-                    let cmd_id = idcmdfirst + *id_offset;
                     let hbmp = crate::icon::create_colored_icon_menu_bitmap(
                         icons::WARNING,
                         (0.96, 0.62, 0.04),
@@ -303,7 +311,9 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                         hbmpItem: hbmp,
                         ..Default::default()
                     };
-                    let _ = unsafe { InsertMenuItemW(h_submenu, pos_u32, true, &mii) };
+                    if unsafe { InsertMenuItemW(h_submenu, pos_u32, true, &mii) }.is_ok() {
+                        max_id_offset = Some(max_id_offset.map_or(*id_offset, |m| m.max(*id_offset)));
+                    }
                 }
                 // セパレータ
                 MenuEntry::Separator => {
@@ -323,8 +333,13 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                     label,
                     action,
                 } => {
+                    let Some(cmd_id) = idcmdfirst
+                        .checked_add(*id_offset)
+                        .filter(|&id| id <= idcmdlast)
+                    else {
+                        break;
+                    };
                     let mut wide = to_wide_null(label);
-                    let cmd_id = idcmdfirst + *id_offset;
                     let hbmp = create_icon_menu_bitmap(action_icon(*action));
                     let has_bmp = !hbmp.is_invalid();
                     if has_bmp {
@@ -345,13 +360,15 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                         hbmpItem: hbmp,
                         ..Default::default()
                     };
-                    let _ = unsafe { InsertMenuItemW(h_submenu, pos_u32, true, &mii) };
+                    if unsafe { InsertMenuItemW(h_submenu, pos_u32, true, &mii) }.is_ok() {
+                        max_id_offset = Some(max_id_offset.map_or(*id_offset, |m| m.max(*id_offset)));
+                    }
                 }
             }
         }
 
         // トップレベルの "CrustGit" サブメニュー項目を上下セパレータ付きで親メニューへ挿入
-        let _ = unsafe {
+        let sep_inserted = unsafe {
             InsertMenuW(
                 hmenu,
                 indexmenu,
@@ -359,7 +376,8 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                 0,
                 PCWSTR::null(),
             )
-        };
+        }
+        .is_ok();
 
         let hbmp = create_crustgit_menu_bitmap();
         let has_root_bmp = !hbmp.is_invalid();
@@ -384,6 +402,12 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
         };
         let ok = unsafe { InsertMenuItemW(hmenu, indexmenu + 1, true, &mii) };
         if ok.is_err() {
+            unsafe {
+                let _ = DestroyMenu(h_submenu);
+                if sep_inserted {
+                    let _ = RemoveMenu(hmenu, indexmenu, MF_BYPOSITION);
+                }
+            }
             return Err(Error::from(E_FAIL));
         }
 
@@ -397,7 +421,7 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             )
         };
 
-        let count = built.command_count();
+        let count = max_id_offset.map_or(0, |m| m + 1);
         if count == 0 {
             Ok(())
         } else {
@@ -435,11 +459,11 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             };
 
             let args = format_cli_args(action, &built.working_dir, &built.anchor_path);
-            let exe_w = to_wide_null(&exe_path.to_string_lossy());
+            let exe_w = os_str_to_wide_null(exe_path.as_os_str());
             let args_w = to_wide_null(&args);
-            let dir_w = to_wide_null(&built.working_dir.to_string_lossy());
+            let dir_w = os_str_to_wide_null(built.working_dir.as_os_str());
 
-            unsafe {
+            let result = unsafe {
                 ShellExecuteW(
                     ici.hwnd,
                     w!("open"),
@@ -447,7 +471,10 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                     PCWSTR(args_w.as_ptr()),
                     PCWSTR(dir_w.as_ptr()),
                     SW_SHOWNORMAL,
-                );
+                )
+            };
+            if (result.0 as isize) <= 32 {
+                return Err(Error::from(E_FAIL));
             }
 
             Ok(())
@@ -475,10 +502,12 @@ fn make_success_hresult(code: u32) -> HRESULT {
 
 /// UTF-8 文字列をヌル終端 UTF-16 バッファに変換します。
 fn to_wide_null(s: &str) -> Vec<u16> {
-    OsString::from(s)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
+    os_str_to_wide_null(OsStr::new(s))
+}
+
+/// `OsStr` を `to_string_lossy()` を介さずヌル終端 UTF-16 バッファに変換します。
+fn os_str_to_wide_null(s: &OsStr) -> Vec<u16> {
+    s.encode_wide().chain(std::iter::once(0)).collect()
 }
 
 /// `IDataObject` から選択されたアイテム（ファイルまたはフォルダ）のパス、フォルダ判定、単一選択判定を取得します。
@@ -501,6 +530,13 @@ fn extract_anchor_from_data_object(dtobj: &IDataObject) -> Option<(PathBuf, bool
 
     let hdrop = HDROP(ptr);
     let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) };
+    if count == 0 {
+        unsafe {
+            let _ = GlobalUnlock(hglobal);
+            ReleaseStgMedium(&mut medium);
+        }
+        return None;
+    }
     let is_single_select = count == 1;
     let len = unsafe { DragQueryFileW(hdrop, 0, None) };
     let path = if len > 0 {
