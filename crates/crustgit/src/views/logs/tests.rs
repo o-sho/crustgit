@@ -232,6 +232,72 @@ fn test_export_commit_files_sync_single_multi_and_errors() {
 
 }
 
+/// `git cat-file --batch` でバイナリ（NUL・改行含む）・ネストファイルが完全一致し、
+/// 途中に存在しないファイルが混ざってもストリーム同期が崩れないことを検証する。
+#[test]
+fn test_export_commit_files_sync_batch_binary_and_stream_sync() {
+    let root = crate::test_support::TestTempDir::new("crustgit_test_export_batch");
+    let repo_dir = root.join("repo");
+    std::fs::create_dir_all(repo_dir.join("a/b/c")).unwrap();
+
+    let run_git = |args: &[&str]| -> String {
+        let out = crate::git::repo::GitRepo::new(&repo_dir)
+            .command(false)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+
+    let binary_bytes: Vec<u8> = vec![0x00, 0x01, b'\r', b'\n', 0xff, 0x00, b'A', b'\n', 0x7f];
+    let text_bytes: Vec<u8> = b"line1\nline2\r\nline3\n".to_vec();
+    std::fs::write(repo_dir.join("a/b/c/data.bin"), &binary_bytes).unwrap();
+    std::fs::write(repo_dir.join("a/text.txt"), &text_bytes).unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "add binary and nested text"]);
+    let head = run_git(&["rev-parse", "HEAD"]);
+
+    let dest = root.join("out_batch");
+    let summary = export_commit_files_sync(
+        &repo_dir,
+        &head,
+        &dest,
+        &[
+            "a/b/c/data.bin".to_string(),
+            "no/such/file.txt".to_string(),
+            "a/text.txt".to_string(),
+        ],
+    )
+    .expect("batch export should succeed with partial failure");
+
+    assert_eq!(summary.exported_count, 2);
+    assert_eq!(summary.failed_count, 1);
+    assert!(
+        summary
+            .first_error
+            .as_deref()
+            .unwrap_or("")
+            .contains("no/such/file.txt"),
+        "unexpected first_error: {:?}",
+        summary.first_error
+    );
+    assert_eq!(
+        std::fs::read(dest.join("a/b/c/data.bin")).unwrap(),
+        binary_bytes
+    );
+    assert_eq!(std::fs::read(dest.join("a/text.txt")).unwrap(), text_bytes);
+}
+
 fn make_test_commit(hash: &str, parents: Vec<&str>) -> CommitEntry {
     CommitEntry {
         full_hash: hash.to_string(),

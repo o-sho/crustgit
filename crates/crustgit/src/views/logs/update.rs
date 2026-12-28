@@ -1768,6 +1768,13 @@ pub(super) fn export_commit_files_sync(
 
     let clean_dest_dir = crate::git::command::strip_unc_prefix(dest_dir);
 
+    let mut batch: Option<(
+        std::process::Child,
+        std::process::ChildStdin,
+        std::io::BufReader<std::process::ChildStdout>,
+    )> = None;
+    let mut header_line = String::new();
+
     for rel in paths {
         let target_path = match resolve_export_target_path(&clean_dest_dir, rel) {
             Ok(p) => p,
@@ -1801,21 +1808,116 @@ pub(super) fn export_commit_files_sync(
             let _ = &mut seen_paths_ci;
         }
 
-        let out = match crate::git::repo::GitRepo::new(working_dir)
-            .command(false)
-            .args(["show", &format!("{full_hash}:{rel}")])
-            .output()
-        {
-            Ok(o) => o,
+        use std::io::{BufRead, Read, Write};
+        use std::process::Stdio;
+
+        if batch.is_none() {
+            let mut child = match crate::git::repo::GitRepo::new(working_dir)
+                .command(false)
+                .args(["cat-file", "--batch"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    record_error(rel, format!("Failed to run git cat-file --batch: {e}"));
+                    break;
+                }
+            };
+            let Some(stdin) = child.stdin.take() else {
+                let _ = child.wait();
+                record_error(
+                    rel,
+                    "Failed to open stdin for git cat-file --batch".to_string(),
+                );
+                break;
+            };
+            let Some(stdout) = child.stdout.take() else {
+                drop(stdin);
+                let _ = child.wait();
+                record_error(
+                    rel,
+                    "Failed to open stdout for git cat-file --batch".to_string(),
+                );
+                break;
+            };
+            batch = Some((child, stdin, std::io::BufReader::new(stdout)));
+        }
+
+        let (_, stdin, reader) = batch.as_mut().expect("batch process initialized");
+        if let Err(e) = writeln!(stdin, "{full_hash}:{rel}").and_then(|()| stdin.flush()) {
+            record_error(rel, format!("Failed to write to git cat-file --batch: {e}"));
+            break;
+        }
+
+        header_line.clear();
+        let bytes_read = match reader.read_line(&mut header_line) {
+            Ok(n) => n,
             Err(e) => {
-                record_error(rel, format!("Failed to run git show: {e}"));
-                continue;
+                record_error(
+                    rel,
+                    format!("Failed to read header from git cat-file --batch: {e}"),
+                );
+                break;
+            }
+        };
+        if bytes_read == 0 {
+            record_error(rel, "Unexpected EOF from git cat-file --batch".to_string());
+            break;
+        }
+
+        let header = header_line.trim_end_matches(&['\r', '\n'][..]);
+        if header.ends_with(" missing") {
+            record_error(rel, format!("Object not found in commit: {full_hash}:{rel}"));
+            continue;
+        }
+
+        let mut parts = header.split(' ');
+        let (Some(_oid), Some(obj_type), Some(size_str), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            record_error(
+                rel,
+                format!("Malformed git cat-file --batch header: {header}"),
+            );
+            break;
+        };
+
+        let size = match size_str.parse::<usize>() {
+            Ok(s) => s,
+            Err(e) => {
+                record_error(
+                    rel,
+                    format!("Invalid object size '{size_str}' in git cat-file --batch header: {e}"),
+                );
+                break;
             }
         };
 
-        if !out.status.success() {
-            let err = crate::git::output::format_git_command_error(&out, "git show");
-            record_error(rel, err);
+        let mut buf = vec![0u8; size];
+        if let Err(e) = reader.read_exact(&mut buf) {
+            record_error(
+                rel,
+                format!("Failed to read object body from git cat-file --batch: {e}"),
+            );
+            break;
+        }
+        let mut terminator = [0u8; 1];
+        if let Err(e) = reader.read_exact(&mut terminator) {
+            record_error(
+                rel,
+                format!("Failed to read object terminator from git cat-file --batch: {e}"),
+            );
+            break;
+        }
+
+        if obj_type != "blob" {
+            record_error(
+                rel,
+                format!("Unexpected git object type '{obj_type}' for {rel}"),
+            );
             continue;
         }
 
@@ -1828,12 +1930,17 @@ pub(super) fn export_commit_files_sync(
             }
         }
 
-        if let Err(e) = std::fs::write(&fs_target_path, &out.stdout) {
+        if let Err(e) = std::fs::write(&fs_target_path, &buf) {
             record_error(rel, format_export_io_error(&target_path, "write", &e));
             continue;
         }
 
         exported_count += 1;
+    }
+
+    if let Some((mut child, stdin, _reader)) = batch {
+        drop(stdin);
+        let _ = child.wait();
     }
 
     if exported_count == 0 && failed_count > 0 {
