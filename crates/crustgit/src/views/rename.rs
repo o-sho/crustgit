@@ -144,9 +144,14 @@ impl RenameView {
         }
 
         if Path::new(&target).is_absolute()
-            || Path::new(&target)
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir))
+            || Path::new(&target).components().any(|c| {
+                matches!(
+                    c,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
         {
             self.error_msg = Some(tr(self.lang, TextKey::RenameTargetOutsideRepo).to_string());
             return false;

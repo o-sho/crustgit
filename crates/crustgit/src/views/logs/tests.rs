@@ -256,6 +256,7 @@ fn test_export_commit_files_sync_batch_binary_and_stream_sync() {
     };
 
     run_git(&["init", "-b", "main"]);
+    run_git(&["config", "core.autocrlf", "false"]);
     run_git(&["config", "user.name", "Test User"]);
     run_git(&["config", "user.email", "test@example.com"]);
 
@@ -3055,6 +3056,7 @@ fn test_run_restore_files_sync_restores_multiple_files_and_records_detail() {
     };
 
     run_git(&["init", "-b", "main"]);
+    run_git(&["config", "core.autocrlf", "false"]);
     run_git(&["config", "user.name", "Test User"]);
     run_git(&["config", "user.email", "test@example.com"]);
 
