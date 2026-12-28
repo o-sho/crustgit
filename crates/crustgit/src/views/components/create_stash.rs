@@ -72,6 +72,11 @@ impl CreateStashState {
         }
     }
 
+    /// `git stash push` をバックグラウンドで実行中かどうかを返します。
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
     /// メッセージを処理し、非同期タスクと結果（`CreateStashOutcome`）を返します。
     pub fn update(&mut self, msg: CreateStashMsg) -> (Task<CreateStashMsg>, CreateStashOutcome) {
         match msg {
@@ -90,8 +95,13 @@ impl CreateStashState {
                 self.keep_index = v;
                 (Task::none(), CreateStashOutcome::Open)
             }
-            // キャンセル時は即座にモーダルを閉じる
-            CreateStashMsg::Cancel => (Task::none(), CreateStashOutcome::Closed),
+            // キャンセル時は即座にモーダルを閉じる（ただし実行中は無視する）
+            CreateStashMsg::Cancel => {
+                if self.loading {
+                    return (Task::none(), CreateStashOutcome::Open);
+                }
+                (Task::none(), CreateStashOutcome::Closed)
+            }
             CreateStashMsg::Submit => {
                 // 既に実行中なら二重実行を防ぐ
                 if self.loading {

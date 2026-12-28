@@ -1935,3 +1935,160 @@ fn test_current_scroll_id_differs_per_tab() {
     assert_ne!(id_changes, id_ignored);
     assert_ne!(id_unmerged, id_ignored);
 }
+
+/// `build_resolve_plan` が大量パス（8KB 超）をチャンク分割してコマンド生成することを検証する。
+#[test]
+fn test_build_resolve_plan_chunks_large_path_lists() {
+    let long_paths: Vec<String> = (0..200)
+        .map(|i| format!("deeply/nested/directory/path_{i:04}_{}.txt", "x".repeat(80)))
+        .collect();
+    let is_even = |p: &str| {
+        p.split('_')
+            .nth(1)
+            .and_then(|s| s.parse::<usize>().ok())
+            .is_some_and(|n| n % 2 == 0)
+    };
+
+    // Ours: rm_paths と co_paths の両方が複数チャンクへ分割される
+    let ours_plan = build_resolve_plan(
+        ResolveMode::Ours,
+        &long_paths,
+        |p| Some((if is_even(p) { "DU" } else { "UU" }, false)),
+        |_| true,
+        |_| true,
+        |_| false,
+        |_, _| None,
+        |_| None,
+    );
+    let rm_count = ours_plan
+        .commands
+        .iter()
+        .filter(|c| c.first().map(String::as_str) == Some("rm"))
+        .count();
+    let co_count = ours_plan
+        .commands
+        .iter()
+        .filter(|c| c.first().map(String::as_str) == Some("checkout"))
+        .count();
+    let add_count = ours_plan
+        .commands
+        .iter()
+        .filter(|c| c.first().map(String::as_str) == Some("add"))
+        .count();
+    assert!(rm_count >= 2, "expected rm commands to be chunked, got {rm_count}");
+    assert!(co_count >= 2, "expected checkout commands to be chunked, got {co_count}");
+    assert!(add_count >= 2, "expected add commands to be chunked, got {add_count}");
+
+    // Theirs: co_paths が複数チャンクへ分割される
+    let theirs_plan = build_resolve_plan(
+        ResolveMode::Theirs,
+        &long_paths,
+        |_| Some(("UU", false)),
+        |_| true,
+        |_| true,
+        |_| false,
+        |_, _| None,
+        |_| None,
+    );
+    let theirs_co_count = theirs_plan
+        .commands
+        .iter()
+        .filter(|c| c.first().map(String::as_str) == Some("checkout"))
+        .count();
+    assert!(
+        theirs_co_count >= 2,
+        "expected theirs checkout commands to be chunked, got {theirs_co_count}"
+    );
+
+    // Current: rm_paths と add_paths の両方が複数チャンクへ分割される
+    let current_plan = build_resolve_plan(
+        ResolveMode::Current,
+        &long_paths,
+        |_| Some(("UU", false)),
+        is_even,
+        |_| true,
+        |_| false,
+        |_, _| None,
+        |_| None,
+    );
+    let cur_rm_count = current_plan
+        .commands
+        .iter()
+        .filter(|c| c.first().map(String::as_str) == Some("rm"))
+        .count();
+    let cur_add_count = current_plan
+        .commands
+        .iter()
+        .filter(|c| c.first().map(String::as_str) == Some("add"))
+        .count();
+    assert!(
+        cur_rm_count >= 2 && cur_add_count >= 2,
+        "expected current rm/add commands to be chunked, got rm={cur_rm_count}, add={cur_add_count}"
+    );
+}
+
+/// 長文エラー・大量パス確認・複数 Submodule・CommitHistory（空・少数）の各モーダル `view()` がパニックしないことを検証する。
+#[test]
+fn test_modals_view_do_not_panic_with_long_or_few_items() {
+    let mut app = make_test_app_for_tabs();
+
+    // Error（長文）
+    app.active_modal = Some(ActiveModal::Error("error line\n".repeat(200)));
+    let _ = app.view();
+
+    // ResolveCurrentMarkersConfirm（大量パス）
+    let many_paths: Vec<String> = (0..100).map(|i| format!("src/conflict_{i}.rs")).collect();
+    app.active_modal = Some(ActiveModal::ResolveCurrentMarkersConfirm {
+        paths: many_paths.clone(),
+        marked_paths: many_paths,
+    });
+    let _ = app.view();
+
+    // SubmoduleConflictResolved（複数パス）
+    app.active_modal = Some(ActiveModal::SubmoduleConflictResolved(
+        (0..20).map(|i| format!("libs/sub_{i}")).collect(),
+    ));
+    let _ = app.view();
+
+    // CommitHistory（空）
+    app.settings.commit_message_history.clear();
+    app.active_modal = Some(ActiveModal::CommitHistory);
+    let _ = app.view();
+
+    // CommitHistory（少数）
+    app.settings.commit_message_history = vec![
+        "feat: first".to_string(),
+        "fix: second\n\ndetails".to_string(),
+    ];
+    app.active_modal = Some(ActiveModal::CommitHistory);
+    let _ = app.view();
+}
+
+/// `Create Stash` 実行中（`loading == true`）は Cancel が無視され、ウィンドウクローズも抑止されることを検証する。
+#[test]
+fn test_create_stash_loading_guards_cancel_and_window_close() {
+    use crate::views::components::create_stash::{CreateStashMsg, CreateStashState};
+
+    let mut app = make_test_app_for_tabs();
+    let mut state = CreateStashState::new(PathBuf::from("."));
+    assert!(!state.is_loading());
+
+    // Submit により loading 状態へ移行
+    let _ = state.update(CreateStashMsg::Submit);
+    assert!(state.is_loading());
+
+    app.active_modal = Some(ActiveModal::CreateStash(state));
+    assert!(app.is_busy_for_close());
+
+    // loading 中の Cancel は無視され、モーダルは開いたまま
+    let _ = app.update(Message::CreateStash(CreateStashMsg::Cancel));
+    assert!(matches!(
+        &app.active_modal,
+        Some(ActiveModal::CreateStash(s)) if s.is_loading()
+    ));
+
+    // loading 中の WindowCloseRequested でも閉じられない（is_busy_for_close が true）
+    let _ = app.update(Message::WindowCloseRequested(iced::window::Id::unique()));
+    assert!(app.is_busy_for_close());
+    assert!(matches!(app.active_modal, Some(ActiveModal::CreateStash(_))));
+}

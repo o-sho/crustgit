@@ -1031,7 +1031,7 @@ impl ChangesApp {
                 }
             }
             Message::WindowCloseRequested(id) => {
-                if !self.busy {
+                if !self.is_busy_for_close() {
                     return iced::window::close(id);
                 }
             }
@@ -1042,6 +1042,15 @@ impl ChangesApp {
 
 
 impl ChangesApp {
+    /// ウィンドウクローズを抑止すべき実行中状態かどうかを返します。
+    pub(super) fn is_busy_for_close(&self) -> bool {
+        self.busy
+            || matches!(
+                &self.active_modal,
+                Some(ActiveModal::CreateStash(s)) if s.is_loading()
+            )
+    }
+
     /// 自身の実行ファイルを別サブコマンド（`logs`, `push`, `--internal-merge` 等）として起動します。
     fn spawn_sub_exe(&self, args: &[&str]) {
         match std::env::current_exe() {
@@ -1441,9 +1450,8 @@ where
                 }
             }
             if !rm_paths.is_empty() {
-                let mut rm = vec!["rm".into(), "-f".into(), "--".into()];
-                rm.extend(rm_paths);
-                plan.commands.push(rm);
+                plan.commands
+                    .extend(build_chunked_git_commands(&["rm", "-f", "--"], &rm_paths));
             }
             if !co_paths.is_empty() {
                 let side_flag = match mode {
@@ -1451,12 +1459,12 @@ where
                     ResolveMode::Theirs => "--theirs",
                     ResolveMode::Current => unreachable!(),
                 };
-                let mut co = vec!["checkout".into(), side_flag.into(), "--".into()];
-                co.extend(co_paths.clone());
-                plan.commands.push(co);
-                let mut add = vec!["add".into(), "--".into()];
-                add.extend(co_paths);
-                plan.commands.push(add);
+                plan.commands.extend(build_chunked_git_commands(
+                    &["checkout", side_flag, "--"],
+                    &co_paths,
+                ));
+                plan.commands
+                    .extend(build_chunked_git_commands(&["add", "--"], &co_paths));
             }
         }
         ResolveMode::Current => {
@@ -1479,14 +1487,12 @@ where
                 }
             }
             if !rm_paths.is_empty() {
-                let mut rm = vec!["rm".into(), "-f".into(), "--".into()];
-                rm.extend(rm_paths);
-                plan.commands.push(rm);
+                plan.commands
+                    .extend(build_chunked_git_commands(&["rm", "-f", "--"], &rm_paths));
             }
             if !add_paths.is_empty() {
-                let mut add = vec!["add".into(), "--".into()];
-                add.extend(add_paths);
-                plan.commands.push(add);
+                plan.commands
+                    .extend(build_chunked_git_commands(&["add", "--"], &add_paths));
             }
         }
     }

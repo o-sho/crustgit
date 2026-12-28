@@ -1543,7 +1543,7 @@ impl ChangesApp {
                 }
                 column![
                     text(tr(self.lang(), TextKey::MessageHistoryButton)).size(16),
-                    scrollable(list).height(240.0),
+                    container(scrollable(list).height(Length::Shrink)).max_height(240.0),
                     row![
                         space::horizontal(),
                         button(text(tr(self.lang(), TextKey::CloseButton))).on_press(Message::CloseModal),
@@ -1557,7 +1557,8 @@ impl ChangesApp {
                 return crate::views::message_modal(
                     crate::views::ModalSeverity::Error,
                     tr(self.lang(), TextKey::ErrorLabel),
-                    scrollable(text(err.as_str()).size(13)).height(Length::Shrink),
+                    container(scrollable(text(err.as_str()).size(13)).height(Length::Shrink))
+                        .max_height(260.0),
                     440.0,
                     Some(crate::views::ModalCopy {
                         tooltip_label: tr(self.lang(), TextKey::CopyButton),
@@ -1579,9 +1580,15 @@ impl ChangesApp {
                 let path_list = paths.join("\n");
                 let body = column![
                     text(tr(self.lang(), TextKey::SubmoduleConflictResolvedHint)).size(13),
-                    text(path_list)
-                        .font(crate::fonts::mono_font())
-                        .size(12),
+                    container(
+                        scrollable(
+                            text(path_list)
+                                .font(crate::fonts::mono_font())
+                                .size(12),
+                        )
+                        .height(Length::Shrink),
+                    )
+                    .max_height(160.0),
                 ]
                 .spacing(8);
                 return crate::views::message_modal(
@@ -1604,12 +1611,15 @@ impl ChangesApp {
                 let path_list = marked_paths.join("\n");
                 let body = column![
                     text(tr(self.lang(), TextKey::ConfirmResolveCurrentMarkersMessage)).size(13),
-                    scrollable(
-                        text(path_list)
-                            .font(crate::fonts::mono_font())
-                            .size(12),
+                    container(
+                        scrollable(
+                            text(path_list)
+                                .font(crate::fonts::mono_font())
+                                .size(12),
+                        )
+                        .height(Length::Shrink),
                     )
-                    .height(Length::Shrink),
+                    .max_height(200.0),
                 ]
                 .spacing(8);
                 return crate::views::message_modal(
