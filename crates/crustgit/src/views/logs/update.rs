@@ -1100,7 +1100,9 @@ impl LogsViewApp {
             }
             Message::OpenActionRestoreFiles => {
                 self.context_menu = None;
-                if let Some(newest) = self.selected_commits_oldest_to_newest().last().copied().cloned() {
+                let selected_commits = self.selected_commits_oldest_to_newest();
+                let is_multi_commit = selected_commits.len() > 1;
+                if let Some(newest) = selected_commits.last().copied().cloned() {
                     let paths: Vec<String> = self
                         .file_selection
                         .selected
@@ -1111,7 +1113,7 @@ impl LogsViewApp {
                         .collect();
                     if !paths.is_empty() {
                         self.action_ctrl
-                            .open_restore_files(&newest, paths, self.lang);
+                            .open_restore_files(&newest, paths, is_multi_commit, self.lang);
                     }
                 }
             }

@@ -1267,10 +1267,14 @@ pub fn tr_ref_conflict(lang: Lang, conflict: &crate::git::refs::RefConflictKind)
     }
 }
 
-pub fn tr_revert_commits_desc(lang: Lang, branch: &str) -> String {
+pub fn tr_revert_commits_desc(lang: Lang, branch: &str, count: usize) -> String {
     match lang {
-        Lang::Ja => format!("'{branch}' 上に次のコミットの Revert コミットを作成します: "),
-        Lang::En => format!("Create new revert commit(s) on '{branch}' for: "),
+        Lang::Ja => {
+            format!("'{branch}' 上に次の {count} 件のコミットの Revert コミットを作成します:")
+        }
+        Lang::En => {
+            format!("Create revert commit(s) on '{branch}' for the following {count} commit(s):")
+        }
     }
 }
 
@@ -1295,10 +1299,28 @@ pub fn tr_delete_local_tag_confirm(lang: Lang, tag_name: &str) -> String {
     }
 }
 
-pub fn tr_restore_files_desc(lang: Lang, count: usize) -> (&'static str, String) {
-    match lang {
-        Lang::Ja => ("コミット ", format!(" から {count} 件のファイルを作業ツリーへ復元しますか？")),
-        Lang::En => ("Restore from commit ", format!(" ({count} file(s)) into working tree?")),
+pub fn tr_restore_files_desc(
+    lang: Lang,
+    count: usize,
+    is_multi_commit: bool,
+) -> (&'static str, String) {
+    match (lang, is_multi_commit) {
+        (Lang::Ja, false) => (
+            "コミット ",
+            format!(" から {count} 件のファイルを作業ツリーへ復元しますか？"),
+        ),
+        (Lang::En, false) => (
+            "Restore from commit ",
+            format!(" ({count} file(s)) into working tree?"),
+        ),
+        (Lang::Ja, true) => (
+            "複数選択中の最新コミット ",
+            format!(" から {count} 件のファイルを作業ツリーへ復元しますか？"),
+        ),
+        (Lang::En, true) => (
+            "Restore from the newest selected commit ",
+            format!(" ({count} file(s)) into working tree?"),
+        ),
     }
 }
 

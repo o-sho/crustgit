@@ -313,9 +313,7 @@ enum LogsActionModal {
         commits_newest_first: Vec<ActionCommitTarget>,
         /// 選択コミットにマージコミットが含まれるか（`-m 1` 付与判定用）。
         has_merge: bool,
-        /// 確認ダイアログ表示用の短縮ハッシュ一覧（カンマ区切り）。
-        short_list: String,
-        /// 事前整形済みの確認文プレフィックス。
+        /// 事前整形済みの確認文。
         description: String,
     },
     /// ブランチ先端移動（Reset）確認・モード選択モーダル。
@@ -1038,17 +1036,12 @@ impl LogsActionController {
             .map(ActionCommitTarget::from)
             .collect();
         let has_merge = selected.iter().any(|c| c.is_merge());
-        let short_list = selected
-            .iter()
-            .rev()
-            .map(|c| c.short_hash.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let description =
+            tr_revert_commits_desc(lang, current_branch, commits_newest_first.len());
         self.modal = Some(LogsActionModal::Revert {
             commits_newest_first,
             has_merge,
-            short_list,
-            description: tr_revert_commits_desc(lang, current_branch),
+            description,
         });
     }
 
@@ -1155,11 +1148,17 @@ impl LogsActionController {
     }
 
     /// 指定コミットからのファイル復元確認モーダルを開きます。
-    pub fn open_restore_files(&mut self, newest: &CommitEntry, paths: Vec<String>, lang: Lang) {
+    pub fn open_restore_files(
+        &mut self,
+        newest: &CommitEntry,
+        paths: Vec<String>,
+        is_multi_commit: bool,
+        lang: Lang,
+    ) {
         if paths.is_empty() {
             return;
         }
-        let (desc_prefix, desc_suffix) = tr_restore_files_desc(lang, paths.len());
+        let (desc_prefix, desc_suffix) = tr_restore_files_desc(lang, paths.len(), is_multi_commit);
         let more_label = (paths.len() > 10).then(|| tr_restore_more_files(lang, paths.len() - 10));
         self.modal = Some(LogsActionModal::RestoreFiles {
             newest_full_hash: newest.full_hash.clone(),
@@ -1804,22 +1803,30 @@ impl LogsActionController {
         let body: Element<'_, LogsActionMessage> = match modal {
             // --- 1. Revert 確認モーダル ---
             LogsActionModal::Revert {
+                commits_newest_first,
                 has_merge,
-                short_list,
                 description,
-                ..
             } => {
-                let mut col = Column::new().spacing(10).width(440);
+                let mut col = Column::new().spacing(10).width(480);
                 // タイトル・対象コミット説明
                 col = col.push(text(tr(lang, TextKey::RevertCommitsTitle)).size(16));
+                col = col.push(text(description.as_str()).size(13));
+                // 対象コミット一覧（縦積み・高さ上限＋スクロール）
+                let mut list = Column::new().spacing(2);
+                for target in commits_newest_first {
+                    list = list.push(
+                        row![
+                            text(target.short_hash.as_str())
+                                .font(crate::fonts::mono_font())
+                                .size(12),
+                            text(target.subject.as_str()).size(12),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                    );
+                }
                 col = col.push(
-                    row![
-                        text(description.as_str()).size(13),
-                        text(short_list.as_str())
-                            .font(crate::fonts::mono_font())
-                            .size(13),
-                    ]
-                    .align_y(Alignment::Center),
+                    container(scrollable(list).height(Length::Shrink)).max_height(160.0),
                 );
                 // マージコミットを含む場合の `-m 1` 注記（アンバー背景＋白文字バッジ）
                 if *has_merge {
@@ -1948,7 +1955,7 @@ impl LogsActionController {
                 paths,
                 ..
             } => {
-                let mut col = Column::new().spacing(10).width(460);
+                let mut col = Column::new().spacing(10).width(500);
                 // タイトル・復元対象件数説明
                 col = col.push(text(tr(lang, TextKey::RestoreFilesTitle)).size(16));
                 col = col.push(
@@ -1969,7 +1976,9 @@ impl LogsActionController {
                 if let Some(more) = more_label {
                     list = list.push(text(more.as_str()).size(12));
                 }
-                col = col.push(scrollable(list).height(Length::Fixed(100.0)));
+                col = col.push(
+                    container(scrollable(list).height(Length::Shrink)).max_height(140.0),
+                );
                 col = col.push(modal_alert_badge(
                     tr(lang, TextKey::RestoreOverwriteWarning),
                     ColorKey::BadgeWarningBg,

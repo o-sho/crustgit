@@ -3117,4 +3117,80 @@ fn test_copy_details_resets_busy_flag_on_finished() {
     assert!(!app.is_busy());
 }
 
+/// Restore 確認モーダルの単一・複数コミット選択時の文言と、
+/// Restore / Revert 確認モーダル描画がパニックしないことを検証する。
+#[test]
+fn test_restore_and_revert_modal_texts_and_render() {
+    use crate::i18n::{tr_restore_files_desc, tr_revert_commits_desc};
+
+    // tr_restore_files_desc: 単一コミット選択時
+    assert_eq!(
+        tr_restore_files_desc(Lang::Ja, 3, false),
+        (
+            "コミット ",
+            " から 3 件のファイルを作業ツリーへ復元しますか？".to_string()
+        )
+    );
+    assert_eq!(
+        tr_restore_files_desc(Lang::En, 3, false),
+        (
+            "Restore from commit ",
+            " (3 file(s)) into working tree?".to_string()
+        )
+    );
+
+    // tr_restore_files_desc: 複数コミット選択時
+    assert_eq!(
+        tr_restore_files_desc(Lang::Ja, 2, true),
+        (
+            "複数選択中の最新コミット ",
+            " から 2 件のファイルを作業ツリーへ復元しますか？".to_string()
+        )
+    );
+    assert_eq!(
+        tr_restore_files_desc(Lang::En, 2, true),
+        (
+            "Restore from the newest selected commit ",
+            " (2 file(s)) into working tree?".to_string()
+        )
+    );
+
+    // tr_revert_commits_desc
+    assert_eq!(
+        tr_revert_commits_desc(Lang::Ja, "main", 5),
+        "'main' 上に次の 5 件のコミットの Revert コミットを作成します:"
+    );
+    assert_eq!(
+        tr_revert_commits_desc(Lang::En, "main", 5),
+        "Create revert commit(s) on 'main' for the following 5 commit(s):"
+    );
+
+    let mut ctrl = LogsActionController::new();
+    let commits: Vec<CommitEntry> = (0..20)
+        .map(|i| {
+            let mut c = dummy_commit(&format!("{i:040x}"));
+            c.subject = format!("commit subject #{i}");
+            c
+        })
+        .collect();
+    let refs: Vec<&CommitEntry> = commits.iter().collect();
+
+    // Revert: 1 件・20 件
+    ctrl.open_revert(&refs[..1], "main", Lang::Ja);
+    assert!(ctrl.view_modal(Lang::Ja).is_some());
+    ctrl.open_revert(&refs, "main", Lang::En);
+    assert!(ctrl.view_modal(Lang::En).is_some());
+
+    // Restore: 1 件（単一コミット）・複数コミット選択
+    ctrl.open_restore_files(&commits[0], vec!["a.rs".to_string()], false, Lang::Ja);
+    assert!(ctrl.view_modal(Lang::Ja).is_some());
+    ctrl.open_restore_files(
+        &commits[0],
+        vec!["a.rs".to_string(), "b.rs".to_string()],
+        true,
+        Lang::En,
+    );
+    assert!(ctrl.view_modal(Lang::En).is_some());
+}
+
 
