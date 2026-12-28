@@ -1150,18 +1150,27 @@ pub fn fetch_commit_file_changes_batch(
             .spawn()
             .map_err(|e| format!("Failed to spawn {label}: {e}"))?;
 
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(stdin_payload.as_bytes())
-                .map_err(|e| format!("Failed to write stdin for {label}: {e}"))?;
-        }
+        let stdin = child.stdin.take();
+        let payload = stdin_payload.as_bytes();
+        let (write_res, output_res) = std::thread::scope(|s| {
+            let writer = s.spawn(move || {
+                if let Some(mut stdin) = stdin {
+                    stdin.write_all(payload)
+                } else {
+                    Ok(())
+                }
+            });
+            let output_res = child.wait_with_output();
+            (writer.join(), output_res)
+        });
 
-        let output = child
-            .wait_with_output()
-            .map_err(|e| format!("Failed to wait for {label}: {e}"))?;
+        let output = output_res.map_err(|e| format!("Failed to wait for {label}: {e}"))?;
         if !output.status.success() {
             return Err(format_git_command_error(&output, label));
         }
+        write_res
+            .map_err(|_| format!("Stdin writer thread panicked for {label}"))?
+            .map_err(|e| format!("Failed to write stdin for {label}: {e}"))?;
         Ok(output.stdout)
     };
 
