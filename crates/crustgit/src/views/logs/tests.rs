@@ -3034,3 +3034,68 @@ fn test_copy_details_limit_exceeded_shows_notice_and_keeps_idle() {
     assert!(!app.is_busy());
 }
 
+/// `run_restore_files_sync` が複数ファイルを指定コミット時点へ復元し、詳細出力にコマンド形式を記録することを検証する。
+#[test]
+fn test_run_restore_files_sync_restores_multiple_files_and_records_detail() {
+    let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_restore_files_sync");
+
+    let run_git = |args: &[&str]| -> String {
+        let out = GitRepo::new(&repo_dir)
+            .command(false)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(repo_dir.join("a.txt"), "v1-a\n").unwrap();
+    std::fs::write(repo_dir.join("b.txt"), "v1-b\n").unwrap();
+    run_git(&["add", "a.txt", "b.txt"]);
+    run_git(&["commit", "-m", "v1"]);
+    let v1_full = run_git(&["rev-parse", "HEAD"]);
+    let v1_short: String = v1_full.chars().take(7).collect();
+
+    std::fs::write(repo_dir.join("a.txt"), "v2-a\n").unwrap();
+    std::fs::write(repo_dir.join("b.txt"), "v2-b\n").unwrap();
+    run_git(&["add", "a.txt", "b.txt"]);
+    run_git(&["commit", "-m", "v2"]);
+
+    let paths = vec!["a.txt".to_string(), "b.txt".to_string()];
+    let outcome = run_restore_files_sync(&repo_dir, &v1_full, &v1_short, &paths, Lang::En);
+
+    match outcome {
+        LogsActionOutcome::RefreshWithResult(summary) => {
+            assert_eq!(summary.status, ActionResultStatus::Success);
+            assert!(summary.offer_open_changes);
+            let detail = summary
+                .detail_output
+                .expect("detail_output should be present");
+            assert!(
+                detail.contains(&format!("> git checkout {v1_full} -- <2 file(s)>")),
+                "unexpected detail_output: {detail}"
+            );
+        }
+        other => panic!("expected RefreshWithResult, got {other:?}"),
+    }
+
+    assert_eq!(
+        std::fs::read_to_string(repo_dir.join("a.txt")).unwrap(),
+        "v1-a\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo_dir.join("b.txt")).unwrap(),
+        "v1-b\n"
+    );
+}
+
+

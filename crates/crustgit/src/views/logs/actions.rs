@@ -856,6 +856,58 @@ pub(super) fn run_cherry_pick_sync(
     }
 }
 
+/// 指定コミットから作業ツリーへファイルをチャンク分割しつつ復元します（`git checkout <hash> -- <paths>`）。
+pub(super) fn run_restore_files_sync(
+    working_dir: &Path,
+    newest_full_hash: &str,
+    newest_short_hash: &str,
+    paths: &[String],
+    lang: Lang,
+) -> LogsActionOutcome {
+    let count = paths.len();
+    let chunks =
+        crate::git::command::build_chunked_git_commands(&["checkout", newest_full_hash, "--"], paths);
+    let single_chunk = chunks.len() <= 1;
+    let mut log_chunks: Vec<String> = Vec::with_capacity(chunks.len());
+
+    for chunk in &chunks {
+        let chunk_files = chunk.len() - 3;
+        let cmd_desc = if single_chunk {
+            format!("git checkout {newest_full_hash} -- <{count} file(s)>")
+        } else {
+            format!("git checkout {newest_full_hash} -- <{chunk_files} file(s)>")
+        };
+        match GitRepo::new(working_dir).command(false).args(chunk).output() {
+            Ok(o) if o.status.success() => {
+                log_chunks.push(format_command_output(&cmd_desc, &o));
+            }
+            Ok(o) => {
+                log_chunks.push(format_command_output(&cmd_desc, &o));
+                return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                    tr(lang, TextKey::RestoreFilesResultTitle),
+                    summarize_git_error(&o, "git checkout"),
+                    Some(log_chunks.join("\n\n")),
+                ));
+            }
+            Err(e) => {
+                log_chunks.push(format_command_spawn_error(&cmd_desc, &e));
+                return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                    tr(lang, TextKey::RestoreFilesResultTitle),
+                    e.to_string(),
+                    Some(log_chunks.join("\n\n")),
+                ));
+            }
+        }
+    }
+
+    LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
+        tr(lang, TextKey::RestoreFilesResultTitle),
+        tr_restore_completed(lang, count, newest_short_hash),
+        Some(log_chunks.join("\n\n")),
+        true,
+    ))
+}
+
 /// `crustgit.exe changes <working_dir>` を別プロセスで起動します。
 pub(super) fn spawn_changes_window(working_dir: &Path) -> Result<(), String> {
     match std::env::current_exe() {
@@ -1688,33 +1740,9 @@ impl LogsActionController {
     ) -> Task<LogsActionMessage> {
         self.is_busy = true;
         let wd = working_dir.to_path_buf();
-        let count = paths.len();
         Task::perform(
             async move {
-                let mut cmd = GitRepo::new(&wd).command(false);
-                cmd.args(["checkout", &newest_full_hash, "--"]);
-                cmd.args(&paths);
-                let cmd_desc = format!("git checkout {newest_full_hash} -- <{count} file(s)>");
-                match cmd.output() {
-                    Ok(o) if o.status.success() => {
-                        LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
-                            tr(lang, TextKey::RestoreFilesResultTitle),
-                            tr_restore_completed(lang, count, &newest_short_hash),
-                            Some(format_command_output(&cmd_desc, &o)),
-                            true,
-                        ))
-                    }
-                    Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::RestoreFilesResultTitle),
-                        summarize_git_error(&o, "git checkout"),
-                        Some(format_command_output(&cmd_desc, &o)),
-                    )),
-                    Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::RestoreFilesResultTitle),
-                        e.to_string(),
-                        Some(format_command_spawn_error(&cmd_desc, &e)),
-                    )),
-                }
+                run_restore_files_sync(&wd, &newest_full_hash, &newest_short_hash, &paths, lang)
             },
             LogsActionMessage::ActionCompleted,
         )

@@ -163,7 +163,7 @@ fn test_build_unstage_cmd_unborn_and_normal() {
 fn test_build_chunked_git_commands_splits_long_lists() {
     let long_path = "a/".repeat(2500) + "file.txt";
     let paths = vec![long_path.clone(), long_path.clone(), long_path.clone()];
-    let cmds = build_chunked_git_commands(&["add", "--"], &paths);
+    let cmds = crate::git::command::build_chunked_git_commands(&["add", "--"], &paths);
     assert_eq!(cmds.len(), 3);
     for cmd in cmds {
         assert_eq!(cmd[0], "add");

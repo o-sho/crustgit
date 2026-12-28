@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use iced::widget::operation;
 use iced::{Point, Task};
 
-use crate::git::command::strip_unc_prefix;
+use crate::git::command::{build_chunked_git_commands, strip_unc_prefix};
 use crate::git::constants::EMPTY_TREE_HASH;
 use crate::git::refs::RefTargetKind;
 use crate::git::repo::GitRepo;
@@ -1491,35 +1491,6 @@ where
         }
     }
     plan
-}
-
-/// コマンドライン長上限（Windows 32KB）を回避するための 1 チャンクあたりの最大パス文字数合計。
-const GIT_CMD_MAX_PATH_BYTES: usize = 8192;
-
-/// `prefix`（例: `["add", "--"]`）と `paths` から、安全な引数長ごとに分割した Git コマンド列を構築します。
-pub(super) fn build_chunked_git_commands(prefix: &[&str], paths: &[String]) -> Vec<Vec<String>> {
-    if paths.is_empty() {
-        return Vec::new();
-    }
-    let mut cmds = Vec::new();
-    let mut current: Vec<String> = prefix.iter().map(|s| (*s).to_string()).collect();
-    let mut current_bytes = 0usize;
-    let prefix_len = prefix.len();
-
-    for p in paths {
-        let p_bytes = p.len() + 1;
-        if current.len() > prefix_len && current_bytes + p_bytes > GIT_CMD_MAX_PATH_BYTES {
-            cmds.push(current);
-            current = prefix.iter().map(|s| (*s).to_string()).collect();
-            current_bytes = 0;
-        }
-        current_bytes += p_bytes;
-        current.push(p.clone());
-    }
-    if current.len() > prefix_len {
-        cmds.push(current);
-    }
-    cmds
 }
 
 /// セクションに応じたバイナリ判定（Staged は Index/HEAD、Unstaged は作業ツリー実体）を行います。
