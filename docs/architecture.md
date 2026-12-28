@@ -303,7 +303,7 @@ enum ViewState<T> {
   - ダブルクリック／`Diff` 時はツール設定に関わらず `--internal-submodule-diff` を別プロセス起動する。
   - `Revert` 時は `git submodule update --force -- <path>` を実行し、内部 dirty 時は `reset --hard` / `clean -fd` の実行可否も確認ダイアログで選択可能とする。
 - **一括コマンドのチャンク分割**:
-  - Stage / Unstage / Revert / Delete のパス引数は安全長（8,192 bytes 単位）でチャンク分割し、Windows のコマンドライン長上限を回避する。
+  - Stage / Unstage / Revert / Delete およびコンフリクト一括解消（`Resolve`: `Ours` / `Theirs` / `Current`）のパス引数は、共通関数 `git::command::build_chunked_git_commands` により安全長（8,192 bytes 単位）でチャンク分割し、Windows のコマンドライン長上限を回避する（Logs 画面の `Restore` でも同様にチャンク分割する）。
 - **ヘッダー・セクション見出し・フィルター**:
   - 通常時（非特殊状態・`index.lock` なし）は `Status: Normal` 行を省略し、`Branch:` 行右端に `[↻]` を配置する。
   - ブランチ名のみ青（`rgb(15, 95, 200)`）＋太字で強調する（Logs 画面ヘッダー・Branch / Tag 画面の現在ブランチ表示とも共通）。
@@ -403,7 +403,10 @@ enum ViewState<T> {
 #### 変更ファイル取得・3 ペインレイアウト
 - **変更ファイル取得（`request_id` 世代管理）**:
   - 単一・複数選択共通: 最古選択コミットの第 1 親（`<oldest>^1`、初回コミット時は空ツリーハッシュ `4b825dc642cb6eb9a060e54bf8d69288fbee4904`）と最新選択コミット（`<newest>`）の 2 点間比較（`git diff-tree --no-commit-id -r`）で取得する。
-  - `Copy Details` 操作は一度に最大 100 件の上限ガードを設け（超過時は通知モーダルを表示）、`git diff-tree --stdin -r --root -m --first-parent -z --format=tformat:%x1e%H%x1e` を `--name-status` / `--numstat` の 2 プロセス並列で一括取得し、実行中は待機オーバーレイ（`is_copying_details`）で多重実行・操作を保護する。
+  - `Copy Details` 操作:
+    - 一度に最大 100 件の上限ガードを設け（超過時は通知モーダルを表示）、`git diff-tree --stdin -r --root -m --first-parent -z --format=tformat:%x1e%H%x1e` を `--name-status` / `--numstat` の 2 プロセス並列で一括取得する。
+    - `stdin` 書き込みは並列スレッドで実行し、Windows でのパイプデッドロックを回避する。
+    - 実行中（クリップボード書き込み完了 `CopyDetailsFinished` まで）は待機オーバーレイ（`is_copying_details`）およびクローズ保護を維持する。
   - パス名の昇順（`path.to_ascii_lowercase()` 優先、同値時は `path` 昇順）でソートする。
   - **パス名フィルタ（ペイン③上部）**:
     - `Filter:` 入力欄（`x` クリアボタン付き）を配置し、`path` およびリネーム元パス（`old_path`）に対する大文字・小文字非区別部分一致で絞り込む。
@@ -478,7 +481,7 @@ enum ViewState<T> {
       - 相対パスに `..` や絶対パス要素が含まれる場合はパストラバーサル防止のため拒否する。
       - Windows 環境では `\\?\` 拡張長パスによる `MAX_PATH` 回避、および `MAX_PATH`/予約デバイス名/禁止文字/大文字・小文字衝突/ロック・権限エラー等の詳細ハンドリングを実施する。
       - 完了後にエクスポート先フォルダを OS 標準ファイラで開く。
-    - `Restore to this commit`: `git checkout <hash> -- <file>` 完了時は自動起動せず、結果モーダル上の `[Changes を開く]` ボタンから明示的に起動する。
+    - `Restore to this commit`: `git::command::build_chunked_git_commands` でチャンク分割した `git checkout <hash> -- <file>` を実行し、完了時は自動起動せず、結果モーダル上の `[Changes を開く]` ボタンから明示的に起動する。
     - `Blame`: `git::query::launch_git_gui_blame` を shell 版と共用し、削除ファイル `D`・Submodule 以外の単一ファイル選択時に `<newest>` 時点の内容を `git cat-file -p` で取得して文字コード判定のうえ `git gui blame <hash> <file>` を起動する（`git gui blame` のパーサ不具合回避のため `--` なし）。
     - `Diff`: `<oldest>^` vs `<newest>` を起動する（「マージ時の手動修正のみ表示」ON 時はマージ元先端 `<hash>^2` vs マージ結果 `<hash>`、Submodule は `--internal-submodule-diff`）。
 
@@ -557,11 +560,12 @@ enum ViewState<T> {
 | ツール | 自動検出パス・レジストリ探索順 | Diff 起動引数 | Merge 起動引数 |
 |---|---|---|---|
 | **VS Code** (`Code.exe`) | 1. `%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe`<br>2. `%ProgramFiles%\Microsoft VS Code\Code.exe`<br>3. `PATH` 内 `code.cmd` からの相対解決 | `Code.exe --wait --diff "$LOCAL" "$REMOTE"` | `Code.exe --wait --merge "$REMOTE" "$LOCAL" "$BASE" "$MERGED"` |
-| **WinMerge** (`WinMergeU.exe`) | 1. レジストリ `HKLM`/`HKCU` の `App Paths\WinMergeU.exe` `(Default)`<br>2. `%ProgramFiles%\WinMerge\WinMergeU.exe`<br>3. `%ProgramFiles(x86)%\WinMerge\WinMergeU.exe`<br>4. `%LOCALAPPDATA%\Programs\WinMerge\WinMergeU.exe` | `WinMergeU.exe /e /u /wl /dl "Left" /dr "Right" "$LOCAL" "$REMOTE"` | `WinMergeU.exe /e /u /wl /wm /dl "Ours" /dm "Base" /dr "Theirs" "$LOCAL" "$BASE" "$REMOTE" /o "$MERGED"` |
+| **WinMerge** (`WinMergeU.exe`) | 1. レジストリ `HKLM`/`HKCU` の `App Paths\WinMergeU.exe` `(Default)`<br>2. `%ProgramFiles%\WinMerge\WinMergeU.exe`<br>3. `%ProgramFiles(x86)%\WinMerge\WinMergeU.exe`<br>4. `%LOCALAPPDATA%\Programs\WinMerge\WinMergeU.exe` | `WinMergeU.exe /e /u [/wl] [/wr] /dl "Left" /dr "Right" "$LOCAL" "$REMOTE"`（編集不可ペインに応じて `/wl`・`/wr` を動的付与） | `WinMergeU.exe /e /u /wl /wm /dl "Ours" /dm "Base" /dr "Theirs" "$LOCAL" "$BASE" "$REMOTE" /o "$MERGED"` |
 
 - **一時ファイルの生成・寿命管理・クリーンアップ (`temp_files.rs`)**:
   - **外部 Diff / Merge 用一時ファイル**:
     - コミット間・Staged・Stash の Diff 時は `%TEMP%\crustgit\diff_tmp\`、3-way 外部 Merge 時は `%TEMP%\crustgit\merge_tmp\` へ一時ファイルを書き出して渡す。
+    - 編集対象外のペイン一時ファイルには読み取り専用属性を付与し、削除前（クリーンアップ時）に読み取り専用属性を解除して削除する。
     - 初回・新規・削除時は 0 バイト空ファイルとする。
     - ファイル名は制御文字・パス区切りを無害化し、作業ツリー結合時は `..` や絶対パスを拒否する。
     - WinMerge タブ結合等の即終了対策として終了待ち削除は行わず、次回起動時に 24 時間以上経過したファイルをベストエフォートで削除する。
@@ -574,9 +578,11 @@ enum ViewState<T> {
     - 運用ログ `%TEMP%\crustgit\crustgit.log` は保護し削除対象外とする。
 - **About 画面**:
   - アプリ名・バージョン・ライセンス、`git --version` 結果、使用中ログフォルダを開く `[Open Log Folder]` を配置する。
-- **共通サブダイアログ**:
+- **共通サブダイアログ・実行中保護**:
   - 対象: `Create Tag`, `Create New Branch`, `Create Stash`, `Stash Manager`, `Rename`, `Delete` 確認（`-D` 再確認・Submodule Revert 確認含む）, `Delete Tag` 複数選択, `Cherry-pick` 確認, `Edit Message`, エラー表示（`stderr`＋コピー）。
   - 画面内オーバーレイモーダル（`stack!`）として実装する（`Stash Manager` のみ別プロセス独立ウィンドウ `crustgit.exe stash-manager` として起動）。
+  - Changes / Logs の確認・エラー・履歴モーダル（`Error` / `ResolveCurrentMarkersConfirm` / `SubmoduleConflictResolved` / `CommitHistory` / `Revert` / `Cherry-pick` / `Restore`）は、`Length::Shrink`＋`max_height` のスクロール領域で構成し、画面外はみ出しと不要な余白を防ぐ。
+  - Changes / Logs ともに重い非同期処理中（Changes の `Create Stash` 実行中を含む）は、待機オーバーレイ表示および `WindowCloseRequested` のブロックでクローズ保護を行う。
   - 確定・閉じるボタンは下部固定フッターに右詰め配置し、汎用 `[OK]` を避け目的明確なラベル＋`[Cancel]` を使用する。
 
 ---

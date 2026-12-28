@@ -34,7 +34,7 @@ OS にインストールされた `git.exe` を直接駆動する、軽量な Wi
   - コミット操作: `Amend` / `New Branch` / `Commit & Push`
 - **Logs 画面**:
   - 3 ペイン構成（履歴・詳細・変更ファイル）
-  - 検索・日付フィルタ
+  - 検索（`Message` / `Author` / `Hash` / `Path`）・日付フィルタ
   - 操作: `Reset` / `Revert` / `Cherry-pick` / `Edit Message` / タグ操作 / `Export` 等
 - **Branch / Tag 画面**:
   - ローカル・リモート・タグの一覧管理
