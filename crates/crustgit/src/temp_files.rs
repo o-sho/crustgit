@@ -194,7 +194,10 @@ fn remove_file_force(path: &Path) -> std::io::Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(first_err) => {
-            if let Ok(meta) = fs::metadata(path) {
+            if let Ok(meta) = fs::symlink_metadata(path) {
+                if meta.file_type().is_symlink() {
+                    return Err(first_err);
+                }
                 let mut perms = meta.permissions();
                 if perms.readonly() {
                     #[allow(clippy::permissions_set_readonly_false)]
@@ -217,15 +220,18 @@ pub fn cleanup_old_files_in_dir(dir: &Path, max_age: Duration) {
     let now = SystemTime::now();
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_file() {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
             continue;
         }
-        if let Ok(meta) = entry.metadata()
-            && let Ok(modified) = meta.modified()
-                && let Ok(elapsed) = now.duration_since(modified)
-                    && elapsed >= max_age {
-                        let _ = remove_file_force(&path);
-                    }
+        if let Ok(modified) = meta.modified()
+            && let Ok(elapsed) = now.duration_since(modified)
+            && elapsed >= max_age
+        {
+            let _ = remove_file_force(&path);
+        }
     }
 }
 
@@ -254,7 +260,10 @@ fn clear_all_temp_files_in(base_temp_dir: &Path) -> Result<usize, String> {
     if let Ok(entries) = fs::read_dir(&crustgit_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if !path.is_file() {
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_file() {
                 continue;
             }
             if let Some(name) = path.file_name().and_then(|n| n.to_str())
@@ -268,7 +277,10 @@ fn clear_all_temp_files_in(base_temp_dir: &Path) -> Result<usize, String> {
     if let Ok(entries) = fs::read_dir(base_temp_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if !path.is_file() {
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_file() {
                 continue;
             }
             if let Some(name) = path.file_name().and_then(|n| n.to_str())
@@ -292,9 +304,18 @@ fn remove_dir_contents_best_effort(dir: &Path, remove_self: bool) -> usize {
     let mut count = 0usize;
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let file_type = meta.file_type();
+        if file_type.is_symlink() {
+            // シンボリックリンク／Windows ジャンクションは追跡せずリンク自体のみ削除する。
+            if fs::remove_file(&path).is_ok() || fs::remove_dir(&path).is_ok() {
+                count += 1;
+            }
+        } else if file_type.is_dir() {
             count += remove_dir_contents_best_effort(&path, true);
-        } else if path.is_file() && remove_file_force(&path).is_ok() {
+        } else if file_type.is_file() && remove_file_force(&path).is_ok() {
             count += 1;
         }
     }
@@ -477,6 +498,73 @@ mod tests {
 
         cleanup_old_files_in_dir(&dir, Duration::ZERO);
         assert!(!ro_file.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_symlinks_are_not_followed_or_targets_modified() {
+        use std::os::unix::fs::symlink;
+
+        let root = TestTempDir::new("crustgit_temp_files_symlink_root");
+        let outside = TestTempDir::new("crustgit_temp_files_symlink_outside");
+
+        // 外部ファイル（readonly）と外部ディレクトリを作成
+        let outside_file = outside.join("secret.txt");
+        fs::write(&outside_file, b"do not touch").unwrap();
+        let mut perms = fs::metadata(&outside_file).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&outside_file, perms).unwrap();
+
+        let outside_dir = outside.join("secret_dir");
+        fs::create_dir_all(&outside_dir).unwrap();
+        let outside_dir_file = outside_dir.join("inner.txt");
+        fs::write(&outside_dir_file, b"do not delete").unwrap();
+
+        // 1. remove_file_force: リンク削除時に外部ファイルの readonly を変更しない
+        let direct_link = root.join("direct_link.txt");
+        symlink(&outside_file, &direct_link).unwrap();
+        remove_file_force(&direct_link).unwrap();
+        assert!(!fs::symlink_metadata(&direct_link).is_ok());
+        assert!(outside_file.exists());
+        assert!(fs::metadata(&outside_file).unwrap().permissions().readonly());
+
+        // 2. cleanup_old_files_in_dir: シンボリックリンクはスキップし、リンク先も保持
+        let old_dir = root.join("old_dir");
+        fs::create_dir_all(&old_dir).unwrap();
+        let old_link = old_dir.join("link_to_secret.txt");
+        symlink(&outside_file, &old_link).unwrap();
+        cleanup_old_files_in_dir(&old_dir, Duration::ZERO);
+        assert!(fs::symlink_metadata(&old_link).is_ok());
+        assert!(outside_file.exists());
+        assert!(fs::metadata(&outside_file).unwrap().permissions().readonly());
+
+        // 3. clear_all_temp_files_in: ファイル/ディレクトリ symlink を追跡しない
+        let crustgit_dir = root.join("crustgit");
+        let diff_tmp = crustgit_dir.join("diff_tmp");
+        fs::create_dir_all(&diff_tmp).unwrap();
+
+        let diff_file_link = diff_tmp.join("left_1_0_link.txt");
+        let diff_dir_link = diff_tmp.join("linked_dir");
+        let edit_msg_link = crustgit_dir.join("edit_msg_999_0.txt");
+        let sparse_link = root.join("crustgit_sparse_paths_999.txt");
+        symlink(&outside_file, &diff_file_link).unwrap();
+        symlink(&outside_dir, &diff_dir_link).unwrap();
+        symlink(&outside_file, &edit_msg_link).unwrap();
+        symlink(&outside_file, &sparse_link).unwrap();
+
+        let removed = clear_all_temp_files_in(&root).unwrap();
+        // diff_tmp 内の2リンクのみ削除され、edit_msg / sparse のリンクはスキップされる
+        assert_eq!(removed, 2);
+        assert!(fs::symlink_metadata(&diff_file_link).is_err());
+        assert!(fs::symlink_metadata(&diff_dir_link).is_err());
+        assert!(fs::symlink_metadata(&edit_msg_link).is_ok());
+        assert!(fs::symlink_metadata(&sparse_link).is_ok());
+
+        // 外部ファイル・ディレクトリおよび readonly 属性がすべて保持されていること
+        assert!(outside_file.exists());
+        assert!(fs::metadata(&outside_file).unwrap().permissions().readonly());
+        assert!(outside_dir.exists());
+        assert!(outside_dir_file.exists());
     }
 }
 
