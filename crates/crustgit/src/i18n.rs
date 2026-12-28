@@ -31,7 +31,7 @@ pub fn detect_os_language() -> Lang {
         if primary_lang == 0x11 {
             return Lang::Ja;
         }
-        return Lang::En;
+        Lang::En
     }
     #[cfg(not(target_os = "windows"))]
     {

@@ -226,16 +226,16 @@ fn query_app_paths_reg(exe_name: &str) -> Option<PathBuf> {
             cmd.args(["query", &key, "/ve"])
                 .stdin(Stdio::null())
                 .creation_flags(0x08000000);
-            if let Ok(out) = cmd.output() {
-                if out.status.success() {
-                    let stdout = String::from_utf8_lossy(&out.stdout);
-                    for line in stdout.lines() {
-                        if let Some((_, val)) = line.split_once("REG_SZ") {
-                            let trimmed = val.trim().trim_matches('"');
-                            let p = Path::new(trimmed);
-                            if p.is_file() {
-                                return Some(p.to_path_buf());
-                            }
+            if let Ok(out) = cmd.output()
+                && out.status.success()
+            {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                for line in stdout.lines() {
+                    if let Some((_, val)) = line.split_once("REG_SZ") {
+                        let trimmed = val.trim().trim_matches('"');
+                        let p = Path::new(trimmed);
+                        if p.is_file() {
+                            return Some(p.to_path_buf());
                         }
                     }
                 }

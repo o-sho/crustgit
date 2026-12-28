@@ -231,10 +231,11 @@ impl IShellExtInit_Impl for CrustGitShellExt_Impl {
                 .map(|(path, is_dir, is_single_select)| (path, is_dir, false, is_single_select));
 
             // 2. 選択アイテムが無い場合（フォルダ背景の右クリック）は PIDL からフォルダパスを取得
-            if resolved.is_none() && !pidlfolder.is_null() {
-                if let Some(dir_path) = extract_path_from_pidl(pidlfolder) {
-                    resolved = Some((dir_path, true, true, true));
-                }
+            if resolved.is_none()
+                && !pidlfolder.is_null()
+                && let Some(dir_path) = extract_path_from_pidl(pidlfolder)
+            {
+                resolved = Some((dir_path, true, true, true));
             }
 
             // 3. 解決したパスとコンテキストからメニュー構造を組み立てて保持する

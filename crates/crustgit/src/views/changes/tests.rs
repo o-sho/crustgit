@@ -762,10 +762,10 @@ fn test_special_status_guards_amend_and_rebasing_commit() {
     // 1. SnapshotLoaded で特殊状態になった場合、amend が false にリセットされること
     let _ = app.update(Message::SnapshotLoaded {
         request_id: 1,
-        result: Ok(ChangesSnapshot {
+        result: Box::new(Ok(ChangesSnapshot {
             special_status: Some(SpecialStatus::Merging),
             ..Default::default()
-        }),
+        })),
     });
     assert!(!app.amend);
 
@@ -776,10 +776,10 @@ fn test_special_status_guards_amend_and_rebasing_commit() {
     // 3. Rebasing 中は Message::Commit が早期 return し busy にもエラーにもならないこと
     let _ = app.update(Message::SnapshotLoaded {
         request_id: 1,
-        result: Ok(ChangesSnapshot {
+        result: Box::new(Ok(ChangesSnapshot {
             special_status: Some(SpecialStatus::Rebasing),
             ..Default::default()
-        }),
+        })),
     });
     let _ = app.update(Message::Commit { push_after: false });
     assert!(!app.busy);
@@ -1438,7 +1438,7 @@ fn test_prune_selection_to_snapshot_and_submodule_helpers() {
 
     let _ = app.update(Message::SnapshotLoaded {
         request_id: 1,
-        result: Ok(ChangesSnapshot {
+        result: Box::new(Ok(ChangesSnapshot {
             unstaged: vec![FileChange {
                 status_code: " M".to_string(),
                 path: "a.rs".to_string(),
@@ -1448,7 +1448,7 @@ fn test_prune_selection_to_snapshot_and_submodule_helpers() {
                 submodule_summary: None,
             }],
             ..Default::default()
-        }),
+        })),
     });
     assert_eq!(app.selected_section, Some(ContextSection::Unstaged));
     assert_eq!(app.selected_paths, HashSet::from(["a.rs".to_string()]));
@@ -1531,10 +1531,10 @@ fn test_auto_switch_unmerged_tab_on_snapshot_transitions() {
     // 0 -> 1+: 自動で Unmerged タブへ切り替わる
     let _ = app.update(Message::SnapshotLoaded {
         request_id: 1,
-        result: Ok(ChangesSnapshot {
+        result: Box::new(Ok(ChangesSnapshot {
             unmerged: vec![make_test_fc("UU", "conflict.rs")],
             ..Default::default()
-        }),
+        })),
     });
     assert_eq!(app.active_tab, ActiveTab::Unmerged);
     assert!(app.had_unmerged);
@@ -1544,10 +1544,10 @@ fn test_auto_switch_unmerged_tab_on_snapshot_transitions() {
     assert_eq!(app.active_tab, ActiveTab::StagedUnstaged);
     let _ = app.update(Message::SnapshotLoaded {
         request_id: 1,
-        result: Ok(ChangesSnapshot {
+        result: Box::new(Ok(ChangesSnapshot {
             unmerged: vec![make_test_fc("UU", "conflict.rs")],
             ..Default::default()
-        }),
+        })),
     });
     assert_eq!(app.active_tab, ActiveTab::StagedUnstaged);
     assert!(app.had_unmerged);
@@ -1557,7 +1557,7 @@ fn test_auto_switch_unmerged_tab_on_snapshot_transitions() {
     assert_eq!(app.active_tab, ActiveTab::Unmerged);
     let _ = app.update(Message::SnapshotLoaded {
         request_id: 1,
-        result: Ok(ChangesSnapshot::default()),
+        result: Box::new(Ok(ChangesSnapshot::default())),
     });
     assert_eq!(app.active_tab, ActiveTab::StagedUnstaged);
     assert!(!app.had_unmerged);
@@ -1596,10 +1596,10 @@ fn test_switch_tab_ignored_loads_clears_selection_and_preserves_scroll() {
     let req_id = app.request_id;
     let _ = app.update(Message::SnapshotLoaded {
         request_id: req_id,
-        result: Ok(ChangesSnapshot {
+        result: Box::new(Ok(ChangesSnapshot {
             ignored: vec![make_test_fc("!!", "target/")],
             ..Default::default()
-        }),
+        })),
     });
     assert!(app.ignored_fetched);
     assert_eq!(app.ignored_tab_label(), "Ignored (1)");
@@ -1889,10 +1889,10 @@ fn test_snapshot_loaded_clamps_stale_scroll_offset_and_views_without_panic() {
 
     let _ = app.update(Message::SnapshotLoaded {
         request_id: app.request_id,
-        result: Ok(ChangesSnapshot {
+        result: Box::new(Ok(ChangesSnapshot {
             staged: vec![make_test_fc("M ", "only_one.rs")],
             ..Default::default()
-        }),
+        })),
     });
 
     assert_eq!(app.scroll_offset_y, 0.0);
@@ -1909,10 +1909,10 @@ fn test_toggle_section_clamps_scroll_offset_when_height_shrinks() {
         .collect();
     let _ = app.update(Message::SnapshotLoaded {
         request_id: app.request_id,
-        result: Ok(ChangesSnapshot {
+        result: Box::new(Ok(ChangesSnapshot {
             staged,
             ..Default::default()
-        }),
+        })),
     });
 
     app.scroll_offset_y = 600.0;

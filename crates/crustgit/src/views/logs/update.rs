@@ -1791,11 +1791,11 @@ pub(super) fn export_commit_files_sync(
 
         #[cfg(target_os = "windows")]
         {
-            if let Ok(safe_rel) = crate::temp_files::validate_safe_rel_path(rel) {
-                if let Err(e) = validate_windows_rel_path(&safe_rel) {
-                    record_error(rel, e);
-                    continue;
-                }
+            if let Ok(safe_rel) = crate::temp_files::validate_safe_rel_path(rel)
+                && let Err(e) = validate_windows_rel_path(&safe_rel)
+            {
+                record_error(rel, e);
+                continue;
             }
             let normalized_ci = rel.replace('\\', "/").to_lowercase();
             if !seen_paths_ci.insert(normalized_ci) {

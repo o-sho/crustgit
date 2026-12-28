@@ -76,7 +76,7 @@ impl ChangesApp {
                     return Task::none();
                 }
                 self.loading = false;
-                match result {
+                match *result {
                     Ok(snap) => {
                         // 特殊状態（Merge/Rebase 等）の初回読み込み時のみ、デフォルトコミットメッセージを自動入力
                         if snap.special_status.is_some() || snap.default_commit_message.is_some() {

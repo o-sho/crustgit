@@ -98,19 +98,19 @@ pub fn detect_os_theme() -> ResolvedTheme {
             .stdin(Stdio::null())
             .creation_flags(0x08000000);
 
-            if let Ok(out) = cmd.output() {
-                if out.status.success() {
-                    let stdout = String::from_utf8_lossy(&out.stdout);
-                    for line in stdout.lines() {
-                        if line.contains("AppsUseLightTheme") {
-                            if let Some(val) = line.split_whitespace().last() {
-                                if val == "0x1" || val == "1" {
-                                    return ResolvedTheme::Light;
-                                }
-                                if val == "0x0" || val == "0" {
-                                    return ResolvedTheme::Dark;
-                                }
-                            }
+            if let Ok(out) = cmd.output()
+                && out.status.success()
+            {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                for line in stdout.lines() {
+                    if line.contains("AppsUseLightTheme")
+                        && let Some(val) = line.split_whitespace().last()
+                    {
+                        if val == "0x1" || val == "1" {
+                            return ResolvedTheme::Light;
+                        }
+                        if val == "0x0" || val == "0" {
+                            return ResolvedTheme::Dark;
                         }
                     }
                 }

@@ -154,7 +154,7 @@ pub enum Message {
     /// スナップショット読み込み完了。
     SnapshotLoaded {
         request_id: u64,
-        result: Result<ChangesSnapshot, String>,
+        result: Box<Result<ChangesSnapshot, String>>,
     },
     /// Git コマンド列完了。
     GitOpFinished {
@@ -497,7 +497,7 @@ impl ChangesApp {
             async move { load_changes_snapshot(&dir, include_ignored) },
             move |result| Message::SnapshotLoaded {
                 request_id: req_id,
-                result,
+                result: Box::new(result),
             },
         )
     }
