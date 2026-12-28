@@ -230,34 +230,28 @@ enum ViewState {
 
 /// 内蔵簡易 Diff ビューアを別プロセス（独立 OS ウィンドウ）として起動します。
 pub fn spawn_builtin_diff(req: &DiffRequest) {
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
     let clean_dir = strip_unc_prefix(&req.working_dir);
-    let mut cmd = std::process::Command::new(exe);
-    cmd.arg("--internal-diff")
-        .arg(&clean_dir)
-        .arg(&req.path)
-        .arg("--left-rev")
-        .arg(&req.left_rev)
-        .arg("--right-rev")
-        .arg(&req.right_rev)
-        .arg("--left-label")
-        .arg(&req.left_label)
-        .arg("--right-label")
-        .arg(&req.right_label);
+    let mut args: Vec<std::ffi::OsString> = vec![
+        "--internal-diff".into(),
+        clean_dir.into_os_string(),
+        req.path.clone().into(),
+        "--left-rev".into(),
+        req.left_rev.clone().into(),
+        "--right-rev".into(),
+        req.right_rev.clone().into(),
+        "--left-label".into(),
+        req.left_label.clone().into(),
+        "--right-label".into(),
+        req.right_label.clone().into(),
+    ];
     if let Some(old) = &req.old_path {
-        cmd.arg("--old-path").arg(old);
+        args.push("--old-path".into());
+        args.push(old.into());
     }
     if req.remerge_diff {
-        cmd.arg("--remerge-diff");
+        args.push("--remerge-diff".into());
     }
-    if let Err(e) = cmd.spawn() {
-        crate::logger::log_line(
-            "ERROR",
-            &format!("Failed to spawn builtin diff viewer: {e}"),
-        );
-    }
+    let _ = crate::process::spawn_self_detached(&args, None);
 }
 
 /// `DiffViewApp` のメッセージ。

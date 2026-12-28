@@ -930,28 +930,11 @@ pub(super) fn run_restore_files_sync(
 
 /// `crustgit.exe changes <working_dir>` を別プロセスで起動します。
 pub(super) fn spawn_changes_window(working_dir: &Path) -> Result<(), String> {
-    match std::env::current_exe() {
-        Ok(exe) => match std::process::Command::new(exe)
-            .arg("changes")
-            .arg(working_dir)
-            .spawn()
-        {
-            Ok(_) => Ok(()),
-            Err(e) => {
-                let msg = format!(
-                    "Failed to launch Changes window for {}: {e}",
-                    working_dir.display()
-                );
-                crate::logger::log_line("ERROR", &msg);
-                Err(msg)
-            }
-        },
-        Err(e) => {
-            let msg = format!("Failed to resolve current executable path for Changes window: {e}");
-            crate::logger::log_line("ERROR", &msg);
-            Err(msg)
-        }
-    }
+    let args: [std::ffi::OsString; 2] = [
+        "changes".into(),
+        working_dir.as_os_str().to_os_string(),
+    ];
+    crate::process::spawn_self_detached(&args, None)
 }
 
 /// Logs 画面の履歴改変・復元アクションおよびモーダル状態を管理するコントローラ。

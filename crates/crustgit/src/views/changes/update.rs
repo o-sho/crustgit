@@ -26,35 +26,11 @@ use super::{
 
 /// 指定パスをエクスプローラーで開きます（`select_file` が `true` の場合は `/select,` でファイルを選択）。
 fn open_in_explorer(path: &Path, select_file: bool) {
-    #[cfg(target_os = "windows")]
-    {
-        let normalized = path.to_string_lossy().replace('/', "\\");
-        let mut cmd = Command::new("explorer.exe");
-        if select_file {
-            cmd.arg(format!("/select,{normalized}"));
-        } else {
-            cmd.arg(normalized);
-        }
-        if let Err(e) = cmd.spawn() {
-            logger::log_line(
-                "ERROR",
-                &format!("Failed to launch explorer.exe for {}: {e}", path.display()),
-            );
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let target = if select_file {
-            path.parent().unwrap_or(path)
-        } else {
-            path
-        };
-        if let Err(e) = Command::new("xdg-open").arg(target).spawn() {
-            logger::log_line(
-                "ERROR",
-                &format!("Failed to launch xdg-open for {}: {e}", target.display()),
-            );
-        }
+    if let Err(e) = crate::process::open_in_explorer(path, select_file) {
+        logger::log_line(
+            "ERROR",
+            &format!("Failed to open explorer for {}: {e}", path.display()),
+        );
     }
 }
 
@@ -589,26 +565,15 @@ impl ChangesApp {
                 ));
             }
             Message::OpenStashManagerTodo => {
-                if let Ok(exe) = std::env::current_exe() {
-                    let dir = self.working_dir.clone();
-                    return Task::perform(
-                        async move {
-                            let mut cmd = Command::new(exe);
-                            cmd.current_dir(&dir)
-                                .arg("stash-manager")
-                                .arg(&dir);
-                            #[cfg(target_os = "windows")]
-                            {
-                                use std::os::windows::process::CommandExt;
-                                cmd.creation_flags(0x08000000);
-                            }
-                            if let Ok(mut child) = cmd.spawn() {
-                                let _ = child.wait();
-                            }
-                        },
-                        |_| Message::Refresh,
-                    );
-                }
+                let dir = self.working_dir.clone();
+                return Task::perform(
+                    async move {
+                        let args: [std::ffi::OsString; 2] =
+                            ["stash-manager".into(), dir.as_os_str().to_os_string()];
+                        let _ = crate::process::spawn_self_and_wait(&args, Some(&dir));
+                    },
+                    |_| Message::Refresh,
+                );
             }
             Message::CreateStash(msg) => {
                 if let Some(ActiveModal::CreateStash(state)) = &mut self.active_modal {
@@ -1053,28 +1018,7 @@ impl ChangesApp {
 
     /// 自身の実行ファイルを別サブコマンド（`logs`, `push`, `--internal-merge` 等）として起動します。
     fn spawn_sub_exe(&self, args: &[&str]) {
-        match std::env::current_exe() {
-            Ok(exe) => {
-                let mut cmd = Command::new(exe);
-                cmd.current_dir(&self.working_dir)
-                    .env_remove("CRUSTGIT_ASKPASS")
-                    .args(args);
-                #[cfg(target_os = "windows")]
-                {
-                    use std::os::windows::process::CommandExt;
-                    cmd.creation_flags(0x08000000);
-                }
-                if let Err(e) = cmd.spawn() {
-                    logger::log_line(
-                        "ERROR",
-                        &format!("Failed to spawn sub-process ({}): {e}", args.join(" ")),
-                    );
-                }
-            }
-            Err(e) => {
-                logger::log_line("ERROR", &format!("Failed to resolve current_exe: {e}"));
-            }
-        }
+        let _ = crate::process::spawn_self_detached(args, Some(&self.working_dir));
     }
 
     /// 対象ファイル（または Submodule）の Diff ビューを別プロセスで起動します。

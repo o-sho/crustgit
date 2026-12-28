@@ -344,37 +344,19 @@ impl ConsoleView {
                     } else {
                         self.working_dir.join(folder)
                     };
-                    if let Ok(exe) = std::env::current_exe()
-                        && let Err(e) = std::process::Command::new(exe)
-                            .arg("sparse-checkout")
-                            .arg(&target_dir)
-                            .spawn()
-                        {
-                            crate::logger::log_line(
-                                "ERROR",
-                                &format!(
-                                    "Failed to spawn sparse-checkout for {}: {e}",
-                                    target_dir.display()
-                                ),
-                            );
-                        }
+                    let args: [std::ffi::OsString; 2] = [
+                        "sparse-checkout".into(),
+                        target_dir.as_os_str().to_os_string(),
+                    ];
+                    let _ = crate::process::spawn_self_detached(&args, None);
                 }
             }
             Message::OpenChanges => {
-                if let Ok(exe) = std::env::current_exe()
-                    && let Err(e) = std::process::Command::new(exe)
-                        .arg("changes")
-                        .arg(&self.working_dir)
-                        .spawn()
-                {
-                    crate::logger::log_line(
-                        "ERROR",
-                        &format!(
-                            "Failed to spawn changes for {}: {e}",
-                            self.working_dir.display()
-                        ),
-                    );
-                }
+                let args: [std::ffi::OsString; 2] = [
+                    "changes".into(),
+                    self.working_dir.as_os_str().to_os_string(),
+                ];
+                let _ = crate::process::spawn_self_detached(&args, None);
             }
             Message::CloseWindow => {
                 if self.phase != ExecPhase::Running {

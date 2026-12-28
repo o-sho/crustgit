@@ -3,9 +3,6 @@
 //! アプリケーション情報、バージョン表記、システム Git のバージョン、
 //! および `crustgit.log` フォルダを開く機能を提供します。
 
-#[cfg(target_os = "windows")]
-use std::process::Command;
-
 use iced::widget::{button, column, container, image, row, rule, space, text, Space};
 use iced::{Alignment, Element, Length, Task};
 
@@ -53,14 +50,11 @@ impl AboutView {
             Message::OpenLogFolder => {
                 let dir = logger::log_dir();
                 logger::log_line("ABOUT", &format!("Open log dir: {}", dir.display()));
-                #[cfg(target_os = "windows")]
-                {
-                    if let Err(e) = Command::new("explorer.exe").arg(&dir).spawn() {
-                        logger::log_line(
-                            "ERROR",
-                            &format!("Failed to open log folder ({}): {e}", dir.display()),
-                        );
-                    }
+                if let Err(e) = crate::process::open_in_explorer(&dir, false) {
+                    logger::log_line(
+                        "ERROR",
+                        &format!("Failed to open log folder ({}): {e}", dir.display()),
+                    );
                 }
                 Task::none()
             }

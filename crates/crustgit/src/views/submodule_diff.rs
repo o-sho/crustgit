@@ -48,23 +48,24 @@ pub struct SubmoduleDiffRequest {
 
 /// 現在の実行バイナリを `--internal-submodule-diff` モードで別プロセス起動します。
 pub fn spawn_submodule_diff(req: &SubmoduleDiffRequest) {
-    let Ok(exe) = std::env::current_exe() else {
+    let clean_dir = strip_unc_prefix(&req.working_dir);
+    let args: Vec<std::ffi::OsString> = vec![
+        "--internal-submodule-diff".into(),
+        clean_dir.into_os_string(),
+        req.path.clone().into(),
+        "--left-rev".into(),
+        req.left_rev.clone().into(),
+        "--right-rev".into(),
+        req.right_rev.clone().into(),
+        "--left-label".into(),
+        req.left_label.clone().into(),
+        "--right-label".into(),
+        req.right_label.clone().into(),
+    ];
+    let Ok(mut cmd) = crate::process::build_self_command(&args, None) else {
         return;
     };
-    let clean_dir = strip_unc_prefix(&req.working_dir);
-    let mut cmd = std::process::Command::new(exe);
-    cmd.arg("--internal-submodule-diff")
-        .arg(&clean_dir)
-        .arg(&req.path)
-        .arg("--left-rev")
-        .arg(&req.left_rev)
-        .arg("--right-rev")
-        .arg(&req.right_rev)
-        .arg("--left-label")
-        .arg(&req.left_label)
-        .arg("--right-label")
-        .arg(&req.right_label)
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     if let Err(e) = cmd.spawn() {
@@ -166,12 +167,9 @@ impl SubmoduleDiffViewApp {
 
     /// 親プロセスから独立したサブモジュール自身の `changes` / `logs` 画面を起動します。
     fn spawn_submodule_action(&self, action: &str) {
-        let Ok(exe) = std::env::current_exe() else {
-            return;
-        };
         let submod_dir = strip_unc_prefix(&self.req.working_dir.join(&self.req.path));
-        let mut cmd = std::process::Command::new(exe);
-        cmd.arg(action).arg(&submod_dir);
+        let mut args: Vec<std::ffi::OsString> =
+            vec![action.into(), submod_dir.into_os_string()];
         if action == "logs"
             && let Some(hash) = self
                 .data
@@ -179,8 +177,12 @@ impl SubmoduleDiffViewApp {
                 .and_then(|d| d.right_commit.as_ref().map(|c| c.full_hash.as_str()))
                 .filter(|h| !h.is_empty() && *h != EMPTY_TREE_HASH)
             {
-                cmd.arg("--target").arg(hash);
+                args.push("--target".into());
+                args.push(hash.into());
             }
+        let Ok(mut cmd) = crate::process::build_self_command(&args, None) else {
+            return;
+        };
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());

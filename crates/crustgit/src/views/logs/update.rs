@@ -1223,7 +1223,9 @@ impl LogsViewApp {
                 {
                     let full_path = self.working_dir.join(&f.path);
                     if full_path.exists() {
-                        if let Err(e) = open_in_explorer(&full_path, full_path.is_file()) {
+                        if let Err(e) =
+                            crate::process::open_in_explorer(&full_path, full_path.is_file())
+                        {
                             crate::logger::log_line(
                                 "ERROR",
                                 &format!(
@@ -1243,27 +1245,13 @@ impl LogsViewApp {
             Message::OpenFileHistory(rel_path) => {
                 self.context_menu = None;
                 let full_path = self.working_dir.join(&rel_path);
-                match std::env::current_exe() {
-                    Ok(exe) => {
-                        if let Err(e) = std::process::Command::new(exe)
-                            .arg("logs")
-                            .arg(&self.working_dir)
-                            .arg(&full_path)
-                            .spawn()
-                        {
-                            let msg = format!(
-                                "Failed to open file history for {}: {e}",
-                                full_path.display()
-                            );
-                            crate::logger::log_line("ERROR", &msg);
-                            self.notice_dialog = Some(msg);
-                        }
-                    }
-                    Err(e) => {
-                        let msg = format!("Failed to resolve current executable path: {e}");
-                        crate::logger::log_line("ERROR", &msg);
-                        self.notice_dialog = Some(msg);
-                    }
+                let args: [std::ffi::OsString; 3] = [
+                    "logs".into(),
+                    self.working_dir.as_os_str().to_os_string(),
+                    full_path.as_os_str().to_os_string(),
+                ];
+                if let Err(e) = crate::process::spawn_self_detached(&args, None) {
+                    self.notice_dialog = Some(e);
                 }
             }
             Message::BlameSelectedFile(rel_path) => {
@@ -1962,32 +1950,6 @@ pub(super) fn export_commit_files_sync(
         failed_count,
         first_error,
     })
-}
-
-/// 指定されたパスをエクスプローラーで開きます（`select_file` が `true` の場合は `/select,` でファイルを選択）。
-fn open_in_explorer(path: &std::path::Path, select_file: bool) -> std::io::Result<()> {
-    #[cfg(target_os = "windows")]
-    {
-        let clean = crate::git::command::strip_unc_prefix(path);
-        let normalized = clean.to_string_lossy().replace('/', "\\");
-        let mut cmd = std::process::Command::new("explorer.exe");
-        if select_file {
-            cmd.arg(format!("/select,{normalized}"));
-        } else {
-            cmd.arg(normalized);
-        }
-        cmd.spawn()?;
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let target = if select_file {
-            path.parent().unwrap_or(path)
-        } else {
-            path
-        };
-        std::process::Command::new("xdg-open").arg(target).spawn()?;
-    }
-    Ok(())
 }
 
 /// 非ドラッグ時のグローバルイベントフィルタ。

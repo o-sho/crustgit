@@ -220,27 +220,22 @@ impl SparseCheckoutView {
 
 /// コンソールプロセス（自身を `--exec` モードで起動）を実行し、Sparse Checkout の適用または無効化を行う。
 fn run_console_dispatch(
-    working_dir: &PathBuf,
+    working_dir: &Path,
     disable: bool,
     no_cone: bool,
     paths: Vec<String>,
 ) -> DispatchResult {
-    let exe = match std::env::current_exe() {
-        Ok(p) => p,
-        Err(e) => {
-            return DispatchResult {
-                error: Some(format!("Failed to locate current executable: {e}")),
-            };
-        }
-    };
-    let mut cmd = std::process::Command::new(exe);
-    cmd.arg("sparse-checkout").arg(working_dir).arg("--exec");
+    let mut args: Vec<std::ffi::OsString> = vec![
+        "sparse-checkout".into(),
+        working_dir.as_os_str().to_os_string(),
+        "--exec".into(),
+    ];
     let mut tmp_path_to_cleanup: Option<PathBuf> = None;
     if disable {
-        cmd.arg("--disable");
+        args.push("--disable".into());
     } else {
         if no_cone {
-            cmd.arg("--no-cone");
+            args.push("--no-cone".into());
         }
         if !paths.is_empty() {
             let tmp_path = crate::temp_files::sparse_paths_temp_path(std::process::id());
@@ -249,18 +244,17 @@ fn run_console_dispatch(
                     error: Some(format!("Failed to write temporary paths file: {e}")),
                 };
             }
-            cmd.arg("--paths-file").arg(&tmp_path);
+            args.push("--paths-file".into());
+            args.push(tmp_path.as_os_str().to_os_string());
             tmp_path_to_cleanup = Some(tmp_path);
         }
     }
-    let result = match cmd.status() {
+    let result = match crate::process::spawn_self_and_wait(&args, None) {
         Ok(status) if status.success() => DispatchResult { error: None },
         Ok(status) => DispatchResult {
             error: Some(format!("Console process exited with status: {status}")),
         },
-        Err(e) => DispatchResult {
-            error: Some(format!("Failed to launch console process: {e}")),
-        },
+        Err(e) => DispatchResult { error: Some(e) },
     };
     if let Some(tmp_path) = tmp_path_to_cleanup {
         let _ = std::fs::remove_file(tmp_path);

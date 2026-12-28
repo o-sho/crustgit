@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use iced::keyboard::{self, key::Named, Key, Modifiers};
 use iced::widget::{
@@ -206,36 +206,18 @@ impl SubmodulesView {
     /// * `args` - サブプロセスに渡すコマンドライン引数。
     /// * `wait_refresh` - `true` の場合はプロセス終了を待機し、終了時に `Message::DispatchExited` を発火して一覧を再読み込みする。
     fn dispatch_subapp(&self, args: Vec<String>, wait_refresh: bool) -> Task<Message> {
-        let Ok(exe) = std::env::current_exe() else {
-            return Task::none();
-        };
         logger::log_line("DISPATCH", &format!("args={args:?}"));
         if wait_refresh {
             // サブアプリ終了を待機し、完了後に一覧をリフレッシュする
             Task::perform(
                 async move {
-                    match Command::new(exe).args(&args).spawn() {
-                        Ok(mut child) => {
-                            let _ = child.wait();
-                        }
-                        Err(e) => {
-                            logger::log_line(
-                                "ERROR",
-                                &format!("Failed to spawn subapp ({args:?}): {e}"),
-                            );
-                        }
-                    }
+                    let _ = crate::process::spawn_self_and_wait(&args, None);
                 },
                 |_| Message::DispatchExited,
             )
         } else {
             // 起動のみ行い、終了は待機しない（Changes / Logs 画面など）
-            if let Err(e) = Command::new(exe).args(&args).spawn() {
-                logger::log_line(
-                    "ERROR",
-                    &format!("Failed to spawn subapp ({args:?}): {e}"),
-                );
-            }
+            let _ = crate::process::spawn_self_detached(&args, None);
             Task::none()
         }
     }

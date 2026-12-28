@@ -12,6 +12,7 @@ mod fonts;
 mod git;
 mod i18n;
 mod logger;
+mod process;
 mod selection;
 mod settings;
 mod temp_files;

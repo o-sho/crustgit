@@ -708,36 +708,7 @@ impl BranchTagView {
             async move {
                 let (tx, rx) = oneshot::channel();
                 thread::spawn(move || {
-                    match std::env::current_exe() {
-                        Ok(exe) => {
-                            let mut cmd = std::process::Command::new(&exe);
-                            cmd.args(&args);
-                            match cmd.spawn() {
-                                Ok(mut child) => {
-                                    let _ = child.wait();
-                                }
-                                Err(e) => {
-                                    logger::log_line(
-                                        "ERROR",
-                                        &format!(
-                                            "Failed to spawn `{}` with args {:?}: {e}",
-                                            exe.display(),
-                                            args
-                                        ),
-                                    );
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            logger::log_line(
-                                "ERROR",
-                                &format!(
-                                    "Failed to resolve current executable for args {:?}: {e}",
-                                    args
-                                ),
-                            );
-                        }
-                    }
+                    let _ = crate::process::spawn_self_and_wait(&args, None);
                     let _ = tx.send(());
                 });
                 let _ = rx.await;
@@ -755,28 +726,8 @@ impl BranchTagView {
             let _ = args;
         }
         #[cfg(not(test))]
-        match std::env::current_exe() {
-            Ok(exe) => {
-                if let Err(e) = std::process::Command::new(&exe).args(&args).spawn() {
-                    logger::log_line(
-                        "ERROR",
-                        &format!(
-                            "Failed to spawn `{}` with args {:?}: {e}",
-                            exe.display(),
-                            args
-                        ),
-                    );
-                }
-            }
-            Err(e) => {
-                logger::log_line(
-                    "ERROR",
-                    &format!(
-                        "Failed to resolve current executable for args {:?}: {e}",
-                        args
-                    ),
-                );
-            }
+        {
+            let _ = crate::process::spawn_self_detached(&args, None);
         }
     }
 
