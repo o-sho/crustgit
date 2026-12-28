@@ -208,21 +208,48 @@ fn resolve_head_label(git_dir: &Path, common_dir: &Path) -> String {
     hash.chars().take(7).collect()
 }
 
+/// `refs/tags` の再帰走査における最大ディレクトリ階層数。
+const MAX_TAG_SEARCH_DEPTH: usize = 16;
+
+/// `refs/tags` の走査における最大エントリ数。
+const MAX_TAG_SEARCH_ENTRIES: usize = 2000;
+
 /// `refs/tags` ディレクトリ配下から、指定されたコミットハッシュを指すルーズタグ名を検索します。
 fn find_loose_tag(tags_dir: &Path, target_hash: &str) -> Option<String> {
     if !tags_dir.is_dir() {
         return None;
     }
-    find_loose_tag_recursive(tags_dir, tags_dir, target_hash)
+    let mut remaining_entries = MAX_TAG_SEARCH_ENTRIES;
+    find_loose_tag_recursive(tags_dir, tags_dir, target_hash, 0, &mut remaining_entries)
 }
 
 /// `refs/tags` 配下を再帰的に走査し、`target_hash` に一致するタグ名（`v1/0` 等を含む）を返します。
-fn find_loose_tag_recursive(base_dir: &Path, current_dir: &Path, target_hash: &str) -> Option<String> {
+fn find_loose_tag_recursive(
+    base_dir: &Path,
+    current_dir: &Path,
+    target_hash: &str,
+    depth: usize,
+    remaining_entries: &mut usize,
+) -> Option<String> {
+    if depth > MAX_TAG_SEARCH_DEPTH || *remaining_entries == 0 {
+        return None;
+    }
     let entries = fs::read_dir(current_dir).ok()?;
     for entry in entries.flatten() {
+        if *remaining_entries == 0 {
+            return None;
+        }
+        *remaining_entries -= 1;
+
         let path = entry.path();
         if path.is_dir() {
-            if let Some(found) = find_loose_tag_recursive(base_dir, &path, target_hash) {
+            if let Some(found) = find_loose_tag_recursive(
+                base_dir,
+                &path,
+                target_hash,
+                depth + 1,
+                remaining_entries,
+            ) {
                 return Some(found);
             }
         } else if path.is_file()
@@ -491,5 +518,59 @@ mod tests {
             RepoState::Git { head_label, .. } => assert_eq!(head_label, "あいうえおかき"),
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_find_loose_tag_depth_limit() {
+        let tmp = TempDir::new("tag_depth_limit");
+        let tags_dir = tmp.path.join("tags");
+        let mut deep_dir = tags_dir.clone();
+        for i in 0..=MAX_TAG_SEARCH_DEPTH {
+            deep_dir = deep_dir.join(format!("d{i}"));
+        }
+        fs::create_dir_all(&deep_dir).unwrap();
+
+        let target_hash = "deadbeef00000000000000000000000000000001";
+        fs::write(deep_dir.join("too-deep"), format!("{target_hash}\n")).unwrap();
+        assert_eq!(find_loose_tag(&tags_dir, target_hash), None);
+
+        let mut ok_dir = tags_dir.clone();
+        for i in 0..MAX_TAG_SEARCH_DEPTH {
+            ok_dir = ok_dir.join(format!("d{i}"));
+        }
+        fs::write(ok_dir.join("within-limit"), format!("{target_hash}\n")).unwrap();
+        assert!(find_loose_tag(&tags_dir, target_hash).is_some());
+    }
+
+    #[test]
+    fn test_find_loose_tag_entry_limit() {
+        let tmp = TempDir::new("tag_entry_limit");
+        let tags_dir = tmp.path.join("tags");
+        fs::create_dir_all(&tags_dir).unwrap();
+
+        let target_hash = "cafebabe00000000000000000000000000000002";
+        for i in 0..10 {
+            fs::write(
+                tags_dir.join(format!("tag-{i:02}")),
+                "0000000000000000000000000000000000000000\n",
+            )
+            .unwrap();
+        }
+
+        let mut remaining = 5;
+        assert_eq!(
+            find_loose_tag_recursive(&tags_dir, &tags_dir, target_hash, 0, &mut remaining),
+            None
+        );
+        assert_eq!(remaining, 0);
+
+        // 残り 0 の状態で一致するタグがあっても即座に None を返すこと
+        fs::write(tags_dir.join("target"), format!("{target_hash}\n")).unwrap();
+        let mut remaining = 0;
+        assert_eq!(
+            find_loose_tag_recursive(&tags_dir, &tags_dir, target_hash, 0, &mut remaining),
+            None
+        );
+        assert_eq!(remaining, 0);
     }
 }

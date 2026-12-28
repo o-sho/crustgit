@@ -395,6 +395,7 @@ fn show_error_dialog(title: &str, message: String) {
     let message = logger::mask_url_credentials(&message);
     struct ErrorDialogApp {
         message: String,
+        lang: crate::i18n::Lang,
     }
 
     #[derive(Debug, Clone)]
@@ -413,7 +414,7 @@ fn show_error_dialog(title: &str, message: String) {
 
         fn view(&self) -> Element<'_, ErrorMsg> {
             use iced::widget::{row, rule, scrollable, space};
-            let lang = crate::settings::AppSettings::load().language;
+            let lang = self.lang;
             let header = row![
                 crate::views::badge_container(
                     row![
@@ -464,12 +465,14 @@ fn show_error_dialog(title: &str, message: String) {
     }
 
     let title_owned = title.to_string();
+    let lang = crate::settings::AppSettings::load().language;
     let (app_fonts, default_font) = fonts::load_app_fonts_with_default();
     let _ = iced::application(
         move || {
             (
                 ErrorDialogApp {
                     message: message.clone(),
+                    lang,
                 },
                 Task::none(),
             )
