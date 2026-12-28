@@ -285,6 +285,13 @@ impl ConsoleView {
             Message::ExecutePressed => {
                 self.start_execution(false, false);
             }
+            Message::CancelPressed => {
+                self.cancel_execution();
+                return iced::widget::operation::snap_to(
+                    self.log_scroll_id.clone(),
+                    scrollable::RelativeOffset::END,
+                );
+            }
             Message::ConfirmYes => {
                 if let Some(dialog) = self.confirm_dialog.take() {
                     match dialog {

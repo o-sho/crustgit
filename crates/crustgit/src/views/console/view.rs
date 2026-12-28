@@ -665,6 +665,13 @@ impl ConsoleView {
                     .on_press(Message::ExecutePressed),
             );
         }
+        if self.phase == ExecPhase::Running {
+            let mut cancel_btn = button(text("Cancel").size(13)).padding([5, 12]);
+            if !self.cancelling {
+                cancel_btn = cancel_btn.on_press(Message::CancelPressed);
+            }
+            right = right.push(cancel_btn);
+        }
         let mut close_btn = button(text(tr(lang, TextKey::CloseButton)).size(13)).padding([5, 12]);
         if !is_running {
             close_btn = close_btn.on_press(Message::CloseWindow);

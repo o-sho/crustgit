@@ -2,13 +2,63 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use super::command::{new_git_command, new_git_command_with_askpass};
 use super::output::decode_git_output;
 use crate::logger;
+
+/// ストリーミング実行中の Git コマンド列をキャンセルするための制御ハンドル。
+#[derive(Debug, Clone, Default)]
+pub struct StreamCancelHandle {
+    cancelled: Arc<AtomicBool>,
+    active_child: Arc<Mutex<Option<Child>>>,
+}
+
+impl StreamCancelHandle {
+    /// 新しいキャンセル制御ハンドルを生成します。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// キャンセル要求が既に発火しているかどうかを返します。
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// 実行中の子プロセスを即座に終了させ、後続コマンドの実行をキャンセルします。
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        if let Ok(mut guard) = self.active_child.lock()
+            && let Some(ref mut child) = *guard
+        {
+            #[cfg(windows)]
+            {
+                let pid = child.id();
+                let mut tk = std::process::Command::new("taskkill");
+                tk.args(["/F", "/T", "/PID", &pid.to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                let _ = tk.status();
+            }
+            let _ = child.kill();
+        }
+    }
+
+    fn set_child(&self, child: Child) {
+        if let Ok(mut guard) = self.active_child.lock() {
+            *guard = Some(child);
+        }
+    }
+
+    fn take_child(&self) -> Option<Child> {
+        self.active_child.lock().ok().and_then(|mut g| g.take())
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum GitStreamEvent {
@@ -25,17 +75,21 @@ fn emit_event<F: FnMut(GitStreamEvent) + Send>(emit: &Arc<Mutex<F>>, event: GitS
 }
 
 /// 複数の Git コマンドを順番に非同期実行し（先頭コマンドへ `stdin_data` を供給可能）、出力をストリーミング配信します。
+/// 返却される [`StreamCancelHandle`] から実行中の子プロセスを即座にキャンセルできます。
 pub fn spawn_streaming_git_sequence_with_stdin<F>(
     working_dir: &Path,
     commands: Vec<Vec<String>>,
     stdin_data: Option<String>,
     use_askpass: bool,
     on_event: F,
-) where
+) -> StreamCancelHandle
+where
     F: FnMut(GitStreamEvent) + Send + 'static,
 {
     let working_dir_owned = working_dir.to_path_buf();
     let emit = Arc::new(Mutex::new(on_event));
+    let cancel_handle = StreamCancelHandle::new();
+    let handle_for_thread = cancel_handle.clone();
 
     thread::spawn(move || {
         let mut any_warning = false;
@@ -43,6 +97,18 @@ pub fn spawn_streaming_git_sequence_with_stdin<F>(
         let mut stdin_opt = stdin_data;
 
         for (idx, args) in commands.into_iter().enumerate() {
+            if handle_for_thread.is_cancelled() {
+                logger::log_line("CANCEL", "stream cancelled before next command");
+                emit_event(
+                    &emit,
+                    GitStreamEvent::Finished {
+                        exit_code: -1,
+                        has_warning: any_warning,
+                    },
+                );
+                return;
+            }
+
             let cmd_str = format!("git {}", args.join(" "));
             let masked_cmd = logger::mask_url_credentials(&cmd_str);
             logger::log_line("EXEC", &format!("cwd={:?} cmd={masked_cmd}", working_dir_owned));
@@ -88,6 +154,11 @@ pub fn spawn_streaming_git_sequence_with_stdin<F>(
             let stdout = child.stdout.take();
             let stderr = child.stderr.take();
 
+            handle_for_thread.set_child(child);
+            if handle_for_thread.is_cancelled() {
+                handle_for_thread.cancel();
+            }
+
             let emit_out = Arc::clone(&emit);
             let h_out = stdout.map(|r| thread::spawn(move || pump_stream(r, emit_out)));
 
@@ -105,14 +176,17 @@ pub fn spawn_streaming_git_sequence_with_stdin<F>(
                 any_warning |= w;
             }
 
-            let exit_code = match child.wait() {
-                Ok(status) => status.code().unwrap_or(-1),
-                Err(_) => -1,
+            let exit_code = match handle_for_thread.take_child() {
+                Some(mut child) => match child.wait() {
+                    Ok(status) => status.code().unwrap_or(-1),
+                    Err(_) => -1,
+                },
+                None => -1,
             };
 
             logger::log_line("DONE", &format!("cmd=`{masked_cmd}` exit_code={exit_code}"));
 
-            if exit_code != 0 || idx + 1 == total {
+            if handle_for_thread.is_cancelled() || exit_code != 0 || idx + 1 == total {
                 emit_event(
                     &emit,
                     GitStreamEvent::Finished {
@@ -124,6 +198,8 @@ pub fn spawn_streaming_git_sequence_with_stdin<F>(
             }
         }
     });
+
+    cancel_handle
 }
 
 const STREAM_READ_BUF_SIZE: usize = 4096;
@@ -390,5 +466,17 @@ mod tests {
         assert_eq!(labels[0].0, "append");
         assert_eq!(labels[0].1.len(), MAX_STREAM_LINE_BYTES);
         assert_eq!(labels[1], ("append", "after"));
+    }
+
+    #[test]
+    fn test_stream_cancel_handle_flag_and_clone() {
+        let handle = StreamCancelHandle::new();
+        let cloned = handle.clone();
+        assert!(!handle.is_cancelled());
+        assert!(!cloned.is_cancelled());
+
+        cloned.cancel();
+        assert!(handle.is_cancelled());
+        assert!(cloned.is_cancelled());
     }
 }

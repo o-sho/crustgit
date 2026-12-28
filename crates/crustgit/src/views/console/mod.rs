@@ -18,7 +18,9 @@ use iced::{Subscription, Task};
 use crate::cli::Action;
 use crate::git::refs::RefTargetKind;
 use crate::git::repo::GitRepo;
-use crate::git::stream::{spawn_streaming_git_sequence_with_stdin, GitStreamEvent};
+use crate::git::stream::{
+    spawn_streaming_git_sequence_with_stdin, GitStreamEvent, StreamCancelHandle,
+};
 use crate::git::validate::{
     validate_clone_dir_name, validate_git_ref_name, validate_git_url, validate_remote_name,
 };
@@ -226,6 +228,7 @@ pub enum Message {
     DeleteBranchChanged(String),
     // 実行・ダイアログ・ログ操作
     ExecutePressed,
+    CancelPressed,
     ConfirmYes,
     ConfirmNo,
     PullAfterReject { rebase: bool },
@@ -269,6 +272,10 @@ pub struct ConsoleView {
     pub(super) logs: Vec<String>,
     /// ストリーミング出力受信用レシーバ。
     stream_rx: Option<Arc<Mutex<Option<UnboundedReceiver<GitStreamEvent>>>>>,
+    /// 実行中コマンド列のキャンセル制御ハンドル。
+    cancel_handle: Option<StreamCancelHandle>,
+    /// キャンセル処理中フラグ（ボタン二重押し防止用）。
+    pub(super) cancelling: bool,
     /// ストリーミングサブスクリプション識別用 ID。
     run_id: u64,
     /// ログスクロール領域の ID（末尾自動スクロール用）。
@@ -392,6 +399,8 @@ impl ConsoleView {
             pull_conflict_detected: false,
             logs: Vec::new(),
             stream_rx: None,
+            cancel_handle: None,
+            cancelling: false,
             run_id: 0,
             log_scroll_id: iced::widget::Id::unique(),
         }
@@ -966,8 +975,9 @@ impl ConsoleView {
 
         let (tx, rx) = mpsc::unbounded();
         self.run_id = self.run_id.wrapping_add(1);
+        self.cancelling = false;
         self.stream_rx = Some(Arc::new(Mutex::new(Some(rx))));
-        spawn_streaming_git_sequence_with_stdin(
+        let handle = spawn_streaming_git_sequence_with_stdin(
             &self.working_dir,
             cmds,
             stdin_data,
@@ -976,6 +986,25 @@ impl ConsoleView {
                 let _ = tx.unbounded_send(ev);
             },
         );
+        self.cancel_handle = Some(handle);
+    }
+
+    /// 実行中の Git コマンド列をキャンセルし、ログに記録して完了状態へ遷移します。
+    pub(super) fn cancel_execution(&mut self) {
+        if self.phase != ExecPhase::Running || self.cancelling {
+            return;
+        }
+        self.cancelling = true;
+        if let Some(handle) = self.cancel_handle.take() {
+            handle.cancel();
+        }
+        self.stream_rx = None;
+        self.logs.push("\x1b[33mCancelled\x1b[0m".to_string());
+        self.phase = ExecPhase::Finished {
+            exit_code: -1,
+            has_warning: false,
+        };
+        self.cancelling = false;
     }
 
     /// ストリーミングワーカーからの出力行および完了イベントを受信してログとフェーズを更新します。
@@ -1045,6 +1074,8 @@ impl ConsoleView {
         }
         if finished {
             self.stream_rx = None;
+            self.cancel_handle = None;
+            self.cancelling = false;
         }
     }
 
