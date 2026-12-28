@@ -33,6 +33,8 @@ use view::compute_target_dropdown_width;
 
 /// 1回のログ取得で読み込むデフォルトのコミット件数。
 const DEFAULT_LIMIT: usize = 1000;
+/// `Copy Details` で一度に処理できるコミット件数の上限。
+pub(super) const MAX_COPY_DETAILS_COMMITS: usize = 100;
 
 /// Logs 画面のデフォルトウィンドウ幅。
 const DEFAULT_WINDOW_WIDTH: f32 = 800.0;
@@ -478,6 +480,8 @@ pub struct LogsViewApp {
     is_loading_files: bool,
     /// 非同期エクスポート処理の実行中フラグ。
     is_exporting: bool,
+    /// `Copy Details` の非同期一括取得処理の実行中フラグ。
+    is_copying_details: bool,
     /// コミットログ取得リクエストの世代 ID（古いレスポンス破棄用）。
     logs_req_id: u64,
     /// 変更ファイル取得リクエストの世代 ID（古いレスポンス破棄用）。
@@ -578,6 +582,7 @@ impl LogsViewApp {
             is_loading_logs: true,
             is_loading_files: false,
             is_exporting: false,
+            is_copying_details: false,
             logs_req_id: 0,
             files_req_id: 0,
             action_ctrl: LogsActionController::new(),
@@ -737,9 +742,9 @@ impl LogsViewApp {
             || self.notice_dialog.is_some()
     }
 
-    /// 履歴改変アクションまたはエクスポート処理が実行中かを返します。
+    /// 履歴改変アクション・エクスポート・詳細コピー処理が実行中かを返します。
     fn is_busy(&self) -> bool {
-        self.action_ctrl.is_busy() || self.is_exporting
+        self.action_ctrl.is_busy() || self.is_exporting || self.is_copying_details
     }
 }
 

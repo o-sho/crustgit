@@ -1198,6 +1198,18 @@ pub fn tr_rename_dest_is_dir(lang: Lang, target: &str) -> String {
     }
 }
 
+pub fn tr_copy_details_limit_exceeded(lang: Lang, selected: usize, limit: usize) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "詳細コピー（Copy Details）は一度に {limit} 件を超えるコミットには使用できません（現在 {selected} 件選択中）。\n選択数を {limit} 件以下にするか、ハッシュのみ必要な場合は Copy Hash を使用してください。"
+        ),
+        Lang::En => format!(
+            "Copy Details supports up to {limit} commits at once ({selected} selected).\nSelect {limit} or fewer commits, or use Copy Hash if you only need commit hashes."
+        ),
+    }
+}
+
+
 pub fn tr_confirm_abort_special_status(
     lang: Lang,
     status: crate::git::status::SpecialStatus,

@@ -2819,3 +2819,91 @@ fn test_fetch_commit_logs_path_and_fixed_strings_search() {
     assert_eq!(res.len(), 1);
     assert_eq!(res[0].subject, "[WIP] add nested file");
 }
+
+#[test]
+fn test_fetch_commit_file_changes_batch_matches_single() {
+    let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_diff_tree_batch");
+
+    let run_git = |args: &[&str]| {
+        let out = crate::git::command::new_bare_git_command()
+            .current_dir(&repo_dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+
+    // 1. 初回コミット
+    std::fs::write(repo_dir.join("init.txt"), "hello\n").unwrap();
+    run_git(&["add", "init.txt"]);
+    run_git(&["commit", "-m", "initial"]);
+    let initial_hash = run_git(&["rev-parse", "HEAD"]);
+
+    // 2. 通常コミット
+    std::fs::write(repo_dir.join("init.txt"), "hello\nworld\n").unwrap();
+    std::fs::write(repo_dir.join("added.txt"), "new\n").unwrap();
+    run_git(&["add", "init.txt", "added.txt"]);
+    run_git(&["commit", "-m", "normal"]);
+    let normal_hash = run_git(&["rev-parse", "HEAD"]);
+
+    // 3. 空コミット
+    run_git(&["commit", "--allow-empty", "-m", "empty"]);
+    let empty_hash = run_git(&["rev-parse", "HEAD"]);
+
+    // 4. マージコミット (--no-ff)
+    run_git(&["checkout", "-b", "feature"]);
+    std::fs::write(repo_dir.join("feature.txt"), "feat\n").unwrap();
+    run_git(&["add", "feature.txt"]);
+    run_git(&["commit", "-m", "feature commit"]);
+    run_git(&["checkout", "main"]);
+    run_git(&["merge", "--no-ff", "feature", "-m", "merge feature"]);
+    let merge_hash = run_git(&["rev-parse", "HEAD"]);
+
+    let all_hashes = vec![
+        initial_hash.clone(),
+        normal_hash.clone(),
+        empty_hash.clone(),
+        merge_hash.clone(),
+    ];
+
+    let batch = fetch_commit_file_changes_batch(&repo_dir, &all_hashes).unwrap();
+    assert_eq!(batch.len(), all_hashes.len());
+
+    for hash in &all_hashes {
+        let single =
+            fetch_commit_file_changes(&repo_dir, std::slice::from_ref(hash), true).unwrap();
+        let batched = batch.get(hash).expect("hash must exist in batch result");
+        assert_eq!(batched, &single, "mismatch for commit {hash}");
+    }
+    assert!(batch[&empty_hash].is_empty());
+
+    // 空スライスは即座に空 HashMap を返す
+    assert!(fetch_commit_file_changes_batch(&repo_dir, &[]).unwrap().is_empty());
+}
+
+#[test]
+fn test_copy_details_limit_exceeded_shows_notice_and_keeps_idle() {
+    let mut app = new_test_logs_app();
+    let count = MAX_COPY_DETAILS_COMMITS + 1;
+    app.commits = (0..count)
+        .map(|i| make_test_commit(&format!("{i:040x}"), vec![]))
+        .collect();
+    app.commit_selection.selected = (0..count).collect();
+
+    let _ = app.update(Message::CopyDetailsSelected);
+
+    assert!(app.notice_dialog.is_some());
+    assert!(!app.is_copying_details);
+    assert!(!app.is_busy());
+}
+

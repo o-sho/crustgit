@@ -6,23 +6,23 @@ use std::time::Instant;
 
 use iced::{keyboard, mouse, Point, Task};
 
-use crate::i18n::{tr, TextKey};
+use crate::i18n::{tr, tr_copy_details_limit_exceeded, TextKey};
 use crate::settings::DiffMergeToolKind;
 use crate::views::diff_view::{launch_external_diff, spawn_builtin_diff, DiffRequest};
 use crate::views::{load_last_cursor, store_last_cursor};
 
 use super::actions::{spawn_changes_window, ActionResultStatus, ActionResultSummary, LogsActionOutcome};
 use super::data::{
-    fetch_branch_divergence_sets, fetch_commit_file_changes, fetch_commit_logs,
-    fetch_first_parent_hashes, fetch_logs_header_snapshot, fetch_merge_resolution_file_changes,
-    fetch_merged_commit_entries, fetch_merged_subcommits, fetch_surrounding_commits, is_remote_ref,
-    resolve_upstream_branch, CommitEntry, RefBadge,
+    fetch_branch_divergence_sets, fetch_commit_file_changes, fetch_commit_file_changes_batch,
+    fetch_commit_logs, fetch_first_parent_hashes, fetch_logs_header_snapshot,
+    fetch_merge_resolution_file_changes, fetch_merged_commit_entries, fetch_merged_subcommits,
+    fetch_surrounding_commits, is_remote_ref, resolve_upstream_branch, CommitEntry, RefBadge,
 };
 use super::{
     CommitSyncStatus, ContextMenuState, DatePickerState, DatePickerTarget, DateRangeDialogState,
     DragTarget, ExportSummary, FileSortColumn, LogsLoadRestore, LogsViewApp, Message,
     ResultModalState, SavedLogFilters, SortDirection, SpecialViewMode, COMMIT_ROW_HEIGHT,
-    DEFAULT_LIMIT,
+    DEFAULT_LIMIT, MAX_COPY_DETAILS_COMMITS,
 };
 use super::view::{parse_ymd, today_ym};
 
@@ -884,6 +884,9 @@ impl LogsViewApp {
             }
             Message::CopyDetailsSelected => {
                 self.context_menu = None;
+                if self.is_busy() {
+                    return Task::none();
+                }
                 let selected: Vec<CommitEntry> = self
                     .selected_commits_oldest_to_newest()
                     .into_iter()
@@ -892,9 +895,21 @@ impl LogsViewApp {
                 if selected.is_empty() {
                     return Task::none();
                 }
+                if selected.len() > MAX_COPY_DETAILS_COMMITS {
+                    self.notice_dialog = Some(tr_copy_details_limit_exceeded(
+                        self.lang,
+                        selected.len(),
+                        MAX_COPY_DETAILS_COMMITS,
+                    ));
+                    return Task::none();
+                }
+                self.is_copying_details = true;
                 let wd = self.working_dir.clone();
+                let hashes: Vec<String> = selected.iter().map(|c| c.full_hash.clone()).collect();
                 return Task::perform(
                     async move {
+                        let batch_changes = fetch_commit_file_changes_batch(&wd, &hashes)
+                            .unwrap_or_default();
                         let details: Vec<String> = selected
                             .into_iter()
                             .map(|c| {
@@ -903,12 +918,8 @@ impl LogsViewApp {
                                 } else {
                                     format!("{}\n\n{}", c.subject, c.body)
                                 };
-                                let files_section = match fetch_commit_file_changes(
-                                    &wd,
-                                    std::slice::from_ref(&c.full_hash),
-                                    true,
-                                ) {
-                                    Ok(files) if !files.is_empty() => files
+                                let files_section = match batch_changes.get(&c.full_hash) {
+                                    Some(files) if !files.is_empty() => files
                                         .iter()
                                         .map(|f| {
                                             if let (Some(add), Some(del)) = (f.added, f.deleted) {
@@ -951,6 +962,7 @@ impl LogsViewApp {
             }
             Message::CopyDetails(details) => {
                 self.context_menu = None;
+                self.is_copying_details = false;
                 return iced::clipboard::write(details);
             }
             Message::SelectAllCommits => {

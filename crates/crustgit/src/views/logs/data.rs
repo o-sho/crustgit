@@ -1117,6 +1117,117 @@ pub fn fetch_commit_file_changes(
     Ok(files)
 }
 
+/// 複数コミットの変更ファイル一覧を `git diff-tree --stdin`（`--name-status` / `--numstat` の 2 プロセス）で一括取得します。
+pub fn fetch_commit_file_changes_batch(
+    working_dir: &Path,
+    full_hashes: &[String],
+) -> Result<HashMap<String, Vec<LogFileChange>>, String> {
+    use std::io::Write;
+
+    if full_hashes.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let stdin_payload = format!("{}\n", full_hashes.join("\n"));
+
+    let run_batch = |mode_flag: &str, label: &str| -> Result<Vec<u8>, String> {
+        let mut child = GitRepo::new(working_dir)
+            .command(false)
+            .args([
+                "diff-tree",
+                "--stdin",
+                "-r",
+                "--root",
+                "-m",
+                "--first-parent",
+                "-z",
+                "--format=tformat:%x1e%H%x1e",
+                mode_flag,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Failed to spawn {label}: {e}"))?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(stdin_payload.as_bytes())
+                .map_err(|e| format!("Failed to write stdin for {label}: {e}"))?;
+        }
+
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("Failed to wait for {label}: {e}"))?;
+        if !output.status.success() {
+            return Err(format_git_command_error(&output, label));
+        }
+        Ok(output.stdout)
+    };
+
+    let (ns_res, num_res) = std::thread::scope(|s| {
+        let h_ns = s.spawn(|| run_batch("--name-status", "git diff-tree --stdin --name-status"));
+        let h_num = s.spawn(|| run_batch("--numstat", "git diff-tree --stdin --numstat"));
+        (h_ns.join(), h_num.join())
+    });
+
+    let ns_out = ns_res
+        .map_err(|_| "Worker thread panicked for git diff-tree --stdin --name-status".to_string())??;
+    let num_out = num_res
+        .map_err(|_| "Worker thread panicked for git diff-tree --stdin --numstat".to_string())??;
+
+    fn trim_payload(mut bytes: &[u8]) -> &[u8] {
+        while let Some(&first) = bytes.first() {
+            if first == 0 || first == b'\n' {
+                bytes = &bytes[1..];
+            } else {
+                break;
+            }
+        }
+        while let Some(&last) = bytes.last() {
+            if last == 0 || last == b'\n' {
+                bytes = &bytes[..bytes.len() - 1];
+            } else {
+                break;
+            }
+        }
+        bytes
+    }
+
+    fn split_sections(raw: &[u8]) -> HashMap<String, &[u8]> {
+        let mut map = HashMap::new();
+        let mut iter = raw.split(|&b| b == 0x1e);
+        // 先頭の \x1e より前（通常は空）をスキップ
+        let _ = iter.next();
+        while let (Some(hash_bytes), Some(payload)) = (iter.next(), iter.next()) {
+            let hash = String::from_utf8_lossy(hash_bytes).trim().to_string();
+            if !hash.is_empty() {
+                map.insert(hash, trim_payload(payload));
+            }
+        }
+        map
+    }
+
+    let ns_map = split_sections(&ns_out);
+    let num_map = split_sections(&num_out);
+    let empty_subs = HashSet::new();
+
+    let mut result = HashMap::with_capacity(full_hashes.len());
+    for hash in full_hashes {
+        let ns_slice = ns_map.get(hash).copied().unwrap_or(&[]);
+        let num_slice = num_map.get(hash).copied().unwrap_or(&[]);
+        let mut files = if ns_slice.is_empty() && num_slice.is_empty() {
+            Vec::new()
+        } else {
+            parse_diff_tree_outputs(ns_slice, num_slice, &empty_subs)
+        };
+        sort_file_changes_by_path(&mut files);
+        result.insert(hash.clone(), files);
+    }
+
+    Ok(result)
+}
+
 /// マージコミット作成時の手動修正・コンフリクト解消ファイルのみを `git show --remerge-diff` で取得します。
 pub fn fetch_merge_resolution_file_changes(
     working_dir: &Path,

@@ -403,6 +403,7 @@ enum ViewState<T> {
 #### 変更ファイル取得・3 ペインレイアウト
 - **変更ファイル取得（`request_id` 世代管理）**:
   - 単一・複数選択共通: 最古選択コミットの第 1 親（`<oldest>^1`、初回コミット時は空ツリーハッシュ `4b825dc642cb6eb9a060e54bf8d69288fbee4904`）と最新選択コミット（`<newest>`）の 2 点間比較（`git diff-tree --no-commit-id -r`）で取得する。
+  - `Copy Details` 操作は一度に最大 100 件の上限ガードを設け（超過時は通知モーダルを表示）、`git diff-tree --stdin -r --root -m --first-parent -z --format=tformat:%x1e%H%x1e` を `--name-status` / `--numstat` の 2 プロセス並列で一括取得し、実行中は待機オーバーレイ（`is_copying_details`）で多重実行・操作を保護する。
   - パス名の昇順（`path.to_ascii_lowercase()` 優先、同値時は `path` 昇順）でソートする。
   - **パス名フィルタ（ペイン③上部）**:
     - `Filter:` 入力欄（`x` クリアボタン付き）を配置し、`path` およびリネーム元パス（`old_path`）に対する大文字・小文字非区別部分一致で絞り込む。

@@ -437,7 +437,7 @@
 | `Edit Message` | `Target` が `HEAD` または現在ブランチ閲覧時のみ（かつ `HEAD` の祖先・第 1 親履歴（本線）上・非マージ） | OFF | OFF | ・モーダルで編集する（空欄時 `[Save]` 非活性、別 Author 時は注意バッジ、Push 済み時は改変警告）。<br>・`HEAD` は `commit --amend --only -F` を実行する。<br>・過去コミットは `CRUSTGIT_EDIT_MSG_FILE` ＋自動 `reword` リベースを実行する（途中失敗時は自動 `rebase --abort`）。 |
 | `Cherry-pick` | 非マージかつ `HEAD` 非祖先のみ | 非マージかつ `HEAD` 非祖先のみ（`HEAD` 祖先を 1 件でも含む場合は不可） | OFF | ・現在ブランチ（HEAD）へ適用する。<br>・マージコミットを含む場合、および閲覧ブランチを問わず `HEAD` の祖先を 1 件でも含む場合は非活性（非表示）とする。<br>・複数選択時は古い順に `git cherry-pick -x` で一括実行し `(cherry picked from commit <hash>)` を自動記録する。<br>・実行結果は結果モーダルへ統一して表示し、複数件・コンフリクト・失敗時はコミット別ステータス（適用済み／コンフリクト／失敗／未実行）と詳細出力を表示する（コンフリクト時は自動起動せず、モーダル上の `[Changes を開く]` ボタンから起動）。 |
 | `Create new branch...` | ON | OFF | OFF | ・選択コミット（フルハッシュ）を起点に新規ブランチを作成する（`Detached HEAD` 時も可）。<br>・「作成後に切り替える」ON 時は `git switch -c <branch> <hash>` を実行し、`Target` を新ブランチへ切り替えてリフレッシュする（OFF 時は `git branch <branch> <hash>`）。 |
-| `Copy Hash` / `Copy Details` | ON | ON | ON | クリップボードへコピーする（`Copy Details` は Commit / Author / Date / Message / Files を整形してコピーし、複数選択時は `---` で連結）。 |
+| `Copy Hash` / `Copy Details` | ON | ON | ON | クリップボードへコピーする（`Copy Details` は Commit / Author / Date / Message / Files を整形してコピーし、複数選択時は `---` で連結。一度に最大 100 件まで（超過時は通知モーダルで案内））。 |
 
 #### Logs 画面 変更ファイルリスト右クリックメニュー
 
