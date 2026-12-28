@@ -205,8 +205,7 @@ fn resolve_head_label(git_dir: &Path, common_dir: &Path) -> String {
             return tag;
         }
 
-    let short_len = 7.min(hash.len());
-    hash[..short_len].to_string()
+    hash.chars().take(7).collect()
 }
 
 /// `refs/tags` ディレクトリ配下から、指定されたコミットハッシュを指すルーズタグ名を検索します。
@@ -476,6 +475,21 @@ mod tests {
         match inspect_path(&tmp.path, true) {
             RepoState::Git { warning, .. } => assert_eq!(warning, Some(RepoWarning::Rebasing)),
             _ => panic!("expected git"),
+        }
+    }
+
+    #[test]
+    fn test_detached_head_multibyte_utf8_no_panic() {
+        let tmp = TempDir::new("multibyte_head");
+        let git_dir = tmp.path.join(".git");
+        fs::create_dir_all(&git_dir).unwrap();
+
+        // 7バイト目付近がマルチバイト文字の境界になる不正な HEAD 内容
+        fs::write(git_dir.join("HEAD"), "あいうえおかきくけこ\n").unwrap();
+
+        match inspect_path(&tmp.path, true) {
+            RepoState::Git { head_label, .. } => assert_eq!(head_label, "あいうえおかき"),
+            other => panic!("unexpected: {other:?}"),
         }
     }
 }
