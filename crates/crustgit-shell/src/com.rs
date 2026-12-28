@@ -170,7 +170,7 @@ impl IClassFactory_Impl for CrustGitClassFactory_Impl {
         if flock.as_bool() {
             DLL_REF_COUNT.fetch_add(1, Ordering::AcqRel);
         } else {
-            let _ = DLL_REF_COUNT.fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            let _ = DLL_REF_COUNT.try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 count.checked_sub(1)
             });
         }

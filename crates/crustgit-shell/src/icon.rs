@@ -199,24 +199,6 @@ impl IconRenderer {
     }
 }
 
-/// 指定された Codicons アイコン文字を描画した 32bit ARGB `HBITMAP` を生成します。
-///
-/// 描画に失敗した場合はパニックせず `HBITMAP::default()` を返します。
-pub fn create_icon_menu_bitmap(icon: char) -> HBITMAP {
-    IconRenderer::new()
-        .map(|r| r.render_icon(icon, None))
-        .unwrap_or_default()
-}
-
-/// 指定された Codicons アイコン文字と RGB 色で描画した 32bit ARGB `HBITMAP` を生成します。
-///
-/// 描画に失敗した場合はパニックせず `HBITMAP::default()` を返します。
-pub fn create_colored_icon_menu_bitmap(icon: char, rgb: (f32, f32, f32)) -> HBITMAP {
-    IconRenderer::new()
-        .map(|r| r.render_icon(icon, Some(rgb)))
-        .unwrap_or_default()
-}
-
 /// Windows のテーマ設定（`AppsUseLightTheme`）に応じてデフォルトのアイコン RGB 色を返します。
 fn default_icon_rgb() -> (f32, f32, f32) {
     use windows::Win32::System::Registry::{
