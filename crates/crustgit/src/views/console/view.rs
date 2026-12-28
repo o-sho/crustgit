@@ -666,7 +666,7 @@ impl ConsoleView {
             );
         }
         if self.phase == ExecPhase::Running {
-            let mut cancel_btn = button(text("Cancel").size(13)).padding([5, 12]);
+            let mut cancel_btn = button(text(tr(lang, TextKey::CancelButton)).size(13)).padding([5, 12]);
             if !self.cancelling {
                 cancel_btn = cancel_btn.on_press(Message::CancelPressed);
             }

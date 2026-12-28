@@ -32,20 +32,28 @@ impl StreamCancelHandle {
     /// 実行中の子プロセスを即座に終了させ、後続コマンドの実行をキャンセルします。
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
-        if let Ok(mut guard) = self.active_child.lock()
-            && let Some(ref mut child) = *guard
-        {
-            #[cfg(windows)]
-            {
-                let pid = child.id();
-                let mut tk = std::process::Command::new("taskkill");
-                tk.args(["/F", "/T", "/PID", &pid.to_string()])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                let _ = tk.status();
-            }
-            let _ = child.kill();
+        let child_opt = self.take_child();
+        if let Some(mut child) = child_opt {
+            thread::spawn(move || {
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    const CREATE_NO_WINDOW: u32 = 0x08000000;
+                    let pid = child.id();
+                    let taskkill_path = std::env::var_os("SystemRoot")
+                        .map(|root| Path::new(&root).join("System32").join("taskkill.exe"))
+                        .unwrap_or_else(|| std::path::PathBuf::from("taskkill.exe"));
+                    let mut tk = std::process::Command::new(taskkill_path);
+                    tk.args(["/F", "/T", "/PID", &pid.to_string()])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .creation_flags(CREATE_NO_WINDOW);
+                    let _ = tk.status();
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            });
         }
     }
 
