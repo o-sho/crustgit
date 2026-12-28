@@ -102,10 +102,12 @@ pub fn new_bare_git_command() -> Command {
     cmd
 }
 
-/// `\\?\` プレフィックスを除去したパスを返します（MSYS2ベースのGitが解釈できないため）。
+/// `\\?\` および `\\?\UNC\` プレフィックスを正規化したパスを返します（MSYS2ベースのGitが解釈できないため）。
 pub fn strip_unc_prefix(path: &Path) -> std::path::PathBuf {
     let s = path.to_string_lossy();
-    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        std::path::PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
         std::path::PathBuf::from(stripped)
     } else {
         path.to_path_buf()
@@ -356,6 +358,26 @@ mod tests {
             );
         }
         let _ = OsStr::new("");
+    }
+
+    #[test]
+    fn test_strip_unc_prefix() {
+        assert_eq!(
+            strip_unc_prefix(Path::new(r"\\?\C:\repo")),
+            PathBuf::from(r"C:\repo")
+        );
+        assert_eq!(
+            strip_unc_prefix(Path::new(r"\\?\UNC\server\share\repo")),
+            PathBuf::from(r"\\server\share\repo")
+        );
+        assert_eq!(
+            strip_unc_prefix(Path::new(r"\\server\share\repo")),
+            PathBuf::from(r"\\server\share\repo")
+        );
+        assert_eq!(
+            strip_unc_prefix(Path::new(r"C:\repo")),
+            PathBuf::from(r"C:\repo")
+        );
     }
 }
 
