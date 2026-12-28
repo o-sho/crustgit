@@ -13,26 +13,26 @@ use std::sync::atomic::Ordering;
 use iced::widget::text_editor;
 use iced::{Element, Task};
 
-use crate::git::refs::RefTargetKind;
 use crate::git::repo::GitRepo;
 use crate::i18n::{
-    Lang, TextKey, tr, tr_branch_created, tr_cherry_pick_desc, tr_delete_local_tag_confirm,
-    tr_edit_message_completed, tr_ref_conflict, tr_reset_branch_title, tr_reset_completed,
-    tr_restore_files_desc, tr_restore_more_files, tr_revert_commits_desc, tr_tag_created,
-    tr_tag_created_push_failed, tr_tag_deleted,
+    Lang, TextKey, tr, tr_cherry_pick_desc, tr_delete_local_tag_confirm, tr_edit_message_completed,
+    tr_reset_branch_title, tr_restore_files_desc, tr_restore_more_files, tr_revert_commits_desc,
 };
 use crate::views::filter_ascii_ref;
 
 use super::data::CommitEntry;
 
 pub(super) use git::{
-    TMP_SEQ, format_command_output, run_cherry_pick_sync, run_edit_message_sync,
-    run_restore_files_sync, run_revert_sync, spawn_changes_window,
+    TMP_SEQ, run_cherry_pick_sync, run_edit_message_sync, run_restore_files_sync, run_revert_sync,
+    spawn_changes_window,
 };
 use git::{
-    check_other_author, format_command_spawn_error, is_pushed_to_remote, summarize_git_error,
+    check_other_author, is_pushed_to_remote, run_create_branch_sync, run_create_tag_sync,
+    run_delete_tag_sync, run_reset_sync,
 };
 pub use git::{compute_ancestor_cache, is_ancestor_of_head};
+#[cfg(test)]
+pub(super) use git::format_command_output;
 #[cfg(test)]
 pub use git::{
     is_on_head_first_parent, normalize_exe_for_git_sh, order_commits_for_cherry_pick,
@@ -560,41 +560,7 @@ impl LogsActionController {
         self.is_busy = true;
         let wd = working_dir.to_path_buf();
         Task::perform(
-            async move {
-                if let Err(e) = crate::git::validate::validate_revision_arg(&full_hash) {
-                    return LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::ResetResultTitle),
-                        e.to_string(),
-                        None,
-                    ));
-                }
-                let cmd_desc = format!("git reset {} {full_hash}", mode.as_flag());
-                let out = GitRepo::new(&wd)
-                    .command(false)
-                    .args(["reset", mode.as_flag(), &full_hash])
-                    .output();
-                match out {
-                    Ok(o) if o.status.success() => {
-                        let offer_changes = matches!(mode, ResetMode::Soft | ResetMode::Mixed);
-                        LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
-                            tr(lang, TextKey::ResetResultTitle),
-                            tr_reset_completed(lang, mode.as_flag(), &short_hash),
-                            Some(format_command_output(&cmd_desc, &o)),
-                            offer_changes,
-                        ))
-                    }
-                    Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::ResetResultTitle),
-                        summarize_git_error(&o, "git reset"),
-                        Some(format_command_output(&cmd_desc, &o)),
-                    )),
-                    Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::ResetResultTitle),
-                        e.to_string(),
-                        Some(format_command_spawn_error(&cmd_desc, &e)),
-                    )),
-                }
-            },
+            async move { run_reset_sync(&wd, &full_hash, &short_hash, mode, lang) },
             LogsActionMessage::ActionCompleted,
         )
     }
@@ -627,76 +593,7 @@ impl LogsActionController {
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
-                if crate::git::validate::validate_git_ref_name(&branch_name).is_err() {
-                    return LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::CreateBranchResultTitle),
-                        tr(lang, TextKey::InvalidRefName),
-                        None,
-                    ));
-                }
-                if let Err(conflict) = GitRepo::new(&wd).check_ref_name_conflict(
-                    &branch_name,
-                    RefTargetKind::Branch,
-                    None,
-                ) {
-                    return LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::CreateBranchResultTitle),
-                        tr_ref_conflict(lang, &conflict),
-                        None,
-                    ));
-                }
-                let mut cmd = GitRepo::new(&wd).command(false);
-                let cmd_desc = if switch_after_create {
-                    cmd.args(["switch", "-c", &branch_name, "--", &base_rev]);
-                    format!("git switch -c {branch_name} -- {base_rev}")
-                } else {
-                    cmd.args(["branch", "--", &branch_name, &base_rev]);
-                    format!("git branch -- {branch_name} {base_rev}")
-                };
-                match cmd.output() {
-                    Ok(o) if o.status.success() => {
-                        let result = ActionResultSummary::success(
-                            tr(lang, TextKey::CreateBranchResultTitle),
-                            tr_branch_created(lang, &branch_name, switch_after_create),
-                            Some(format_command_output(&cmd_desc, &o)),
-                            false,
-                        );
-                        if switch_after_create {
-                            LogsActionOutcome::SwitchBranchAndRefresh {
-                                branch: branch_name,
-                                result,
-                            }
-                        } else {
-                            LogsActionOutcome::RefreshWithResult(result)
-                        }
-                    }
-                    Ok(o) => {
-                        let stderr = String::from_utf8_lossy(&o.stderr);
-                        let msg =
-                            if switch_after_create && stderr.contains("would be overwritten by") {
-                                tr(lang, TextKey::SwitchOverwriteLocalChanges).to_string()
-                            } else {
-                                summarize_git_error(
-                                    &o,
-                                    if switch_after_create {
-                                        "git switch -c"
-                                    } else {
-                                        "git branch"
-                                    },
-                                )
-                            };
-                        LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                            tr(lang, TextKey::CreateBranchResultTitle),
-                            msg,
-                            Some(format_command_output(&cmd_desc, &o)),
-                        ))
-                    }
-                    Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::CreateBranchResultTitle),
-                        e.to_string(),
-                        Some(format_command_spawn_error(&cmd_desc, &e)),
-                    )),
-                }
+                run_create_branch_sync(&wd, &base_rev, &branch_name, switch_after_create, lang)
             },
             LogsActionMessage::ActionCompleted,
         )
@@ -716,106 +613,14 @@ impl LogsActionController {
         let wd = working_dir.to_path_buf();
         Task::perform(
             async move {
-                if let Err(e) = crate::git::validate::validate_git_ref_name(&tag_name) {
-                    return LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::CreateTagResultTitle),
-                        e.to_string(),
-                        None,
-                    ));
-                }
-                if let Err(conflict) =
-                    GitRepo::new(&wd).check_ref_name_conflict(&tag_name, RefTargetKind::Tag, None)
-                {
-                    return LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::CreateTagResultTitle),
-                        tr_ref_conflict(lang, &conflict),
-                        None,
-                    ));
-                }
-                let mut cmd = GitRepo::new(&wd).command(false);
-                cmd.arg("tag");
-                let cmd_desc = if !annotation.is_empty() {
-                    cmd.args(["-a", "-m", &annotation, "--", &tag_name, &full_hash]);
-                    format!("git tag -a -m ... -- {tag_name} {full_hash}")
-                } else {
-                    cmd.args(["--", &tag_name, &full_hash]);
-                    format!("git tag -- {tag_name} {full_hash}")
-                };
-                match cmd.output() {
-                    Ok(o) if o.status.success() => {
-                        let tag_log = format_command_output(&cmd_desc, &o);
-                        let Some(remote) = push_remote else {
-                            return LogsActionOutcome::RefreshWithResult(
-                                ActionResultSummary::success(
-                                    tr(lang, TextKey::CreateTagResultTitle),
-                                    tr_tag_created(lang, &tag_name, None),
-                                    Some(tag_log),
-                                    false,
-                                ),
-                            );
-                        };
-                        let push_fail = |detail: String| {
-                            LogsActionOutcome::RefreshWithResult(ActionResultSummary {
-                                status: ActionResultStatus::Partial,
-                                title: tr(lang, TextKey::CreateTagResultTitle).to_string(),
-                                summary_line: tr_tag_created_push_failed(lang, &tag_name, &remote),
-                                steps: vec![
-                                    ActionStepResult {
-                                        id: String::new(),
-                                        label: tr(lang, TextKey::StepCreateLocalTag).to_string(),
-                                        status: ActionStepStatus::Succeeded,
-                                    },
-                                    ActionStepResult {
-                                        id: remote.clone(),
-                                        label: tr(lang, TextKey::StepPushTagToRemote).to_string(),
-                                        status: ActionStepStatus::Failed,
-                                    },
-                                ],
-                                detail_output: Some(detail),
-                                offer_open_changes: false,
-                            })
-                        };
-                        if let Err(e) = crate::git::validate::validate_remote_name(&remote) {
-                            return push_fail(format!("{tag_log}\n\n{e}"));
-                        }
-                        let push_cmd_desc = format!("git push -- {remote} refs/tags/{tag_name}");
-                        let push_out = GitRepo::new(&wd)
-                            .command_with_askpass(false)
-                            .args(["push", "--", &remote, &format!("refs/tags/{tag_name}")])
-                            .output();
-                        match push_out {
-                            Ok(po) if po.status.success() => {
-                                LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
-                                    tr(lang, TextKey::CreateTagResultTitle),
-                                    tr_tag_created(lang, &tag_name, Some(&remote)),
-                                    Some(format!(
-                                        "{tag_log}\n\n{}",
-                                        format_command_output(&push_cmd_desc, &po)
-                                    )),
-                                    false,
-                                ))
-                            }
-                            Ok(po) => push_fail(format!(
-                                "{tag_log}\n\n{}",
-                                format_command_output(&push_cmd_desc, &po)
-                            )),
-                            Err(e) => push_fail(format!(
-                                "{tag_log}\n\n{}",
-                                format_command_spawn_error(&push_cmd_desc, &e)
-                            )),
-                        }
-                    }
-                    Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::CreateTagResultTitle),
-                        summarize_git_error(&o, "git tag"),
-                        Some(format_command_output(&cmd_desc, &o)),
-                    )),
-                    Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::CreateTagResultTitle),
-                        e.to_string(),
-                        Some(format_command_spawn_error(&cmd_desc, &e)),
-                    )),
-                }
+                run_create_tag_sync(
+                    &wd,
+                    &full_hash,
+                    &tag_name,
+                    &annotation,
+                    push_remote.as_deref(),
+                    lang,
+                )
             },
             LogsActionMessage::ActionCompleted,
         )
@@ -831,33 +636,7 @@ impl LogsActionController {
         self.is_busy = true;
         let wd = working_dir.to_path_buf();
         Task::perform(
-            async move {
-                let cmd_desc = format!("git tag -d -- {tag_name}");
-                let out = GitRepo::new(&wd)
-                    .command(false)
-                    .args(["tag", "-d", "--", &tag_name])
-                    .output();
-                match out {
-                    Ok(o) if o.status.success() => {
-                        LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
-                            tr(lang, TextKey::DeleteTagResultTitle),
-                            tr_tag_deleted(lang, &tag_name),
-                            Some(format_command_output(&cmd_desc, &o)),
-                            false,
-                        ))
-                    }
-                    Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::DeleteTagResultTitle),
-                        summarize_git_error(&o, "git tag -d"),
-                        Some(format_command_output(&cmd_desc, &o)),
-                    )),
-                    Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
-                        tr(lang, TextKey::DeleteTagResultTitle),
-                        e.to_string(),
-                        Some(format_command_spawn_error(&cmd_desc, &e)),
-                    )),
-                }
-            },
+            async move { run_delete_tag_sync(&wd, &tag_name, lang) },
             LogsActionMessage::ActionCompleted,
         )
     }

@@ -70,6 +70,8 @@ where
 /// 自身の実行バイナリを非ブロッキング（デタッチ）で起動します。
 ///
 /// 解決・起動に失敗した場合は `logger::log_line("ERROR", ...)` に記録し、`Err` を返します。
+/// 失敗時のエラーログには `args` がそのまま出力されるため、トークンやパスワード等の機密情報を
+/// CLI 引数として渡さないでください。
 pub fn spawn_self_detached<I, S>(args: I, working_dir: Option<&Path>) -> Result<(), String>
 where
     I: IntoIterator<Item = S>,
@@ -82,6 +84,8 @@ where
 /// 非ブロッキング（デタッチ）で起動します。
 ///
 /// 解決・起動に失敗した場合は `logger::log_line("ERROR", ...)` に記録し、`Err` を返します。
+/// 失敗時のエラーログには `args` がそのまま出力されるため、トークンやパスワード等の機密情報を
+/// CLI 引数として渡さないでください。
 pub fn spawn_self_detached_null_stdio<I, S>(
     args: I,
     working_dir: Option<&Path>,
@@ -96,6 +100,8 @@ where
 /// 自身の実行バイナリを起動し、子プロセスの終了を待機して終了ステータスを返します。
 ///
 /// 解決・起動・待機に失敗した場合は `logger::log_line("ERROR", ...)` に記録し、`Err` を返します。
+/// 失敗時のエラーログには `args` がそのまま出力されるため、トークンやパスワード等の機密情報を
+/// CLI 引数として渡さないでください。
 pub fn spawn_self_and_wait<I, S>(args: I, working_dir: Option<&Path>) -> Result<ExitStatus, String>
 where
     I: IntoIterator<Item = S>,

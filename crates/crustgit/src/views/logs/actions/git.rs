@@ -4,16 +4,19 @@ use std::path::Path;
 use std::sync::atomic::AtomicU64;
 
 use crate::git::output::{decode_git_output, format_git_command_error, sanitize_display_text};
+use crate::git::refs::RefTargetKind;
 use crate::git::repo::GitRepo;
 use crate::i18n::{
-    Lang, TextKey, tr, tr_cherry_pick_conflict, tr_cherry_pick_failed, tr_cherry_pick_success,
-    tr_restore_completed, tr_revert_conflict, tr_revert_failed, tr_revert_success,
+    Lang, TextKey, tr, tr_branch_created, tr_cherry_pick_conflict, tr_cherry_pick_failed,
+    tr_cherry_pick_success, tr_ref_conflict, tr_reset_completed, tr_restore_completed,
+    tr_revert_conflict, tr_revert_failed, tr_revert_success, tr_tag_created,
+    tr_tag_created_push_failed, tr_tag_deleted,
 };
 
 use super::super::data::CommitEntry;
 use super::types::{
     ActionCommitTarget, ActionResultStatus, ActionResultSummary, ActionStepResult,
-    ActionStepStatus, LogsActionOutcome,
+    ActionStepStatus, LogsActionOutcome, ResetMode,
 };
 
 pub(in crate::views::logs) static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -190,12 +193,12 @@ pub(in crate::views::logs) fn format_command_output(
 }
 
 /// 実行コマンド文字列と起動エラーから詳細出力ログを整形します。
-pub(super) fn format_command_spawn_error(command_line: &str, err: &std::io::Error) -> String {
+fn format_command_spawn_error(command_line: &str, err: &std::io::Error) -> String {
     sanitize_display_text(&format!("> {command_line}\n{err}"))
 }
 
 /// Git コマンド失敗出力からサマリー表示用の短い要約（先頭の非空行）を抽出します。
-pub(super) fn summarize_git_error(output: &std::process::Output, context: &str) -> String {
+fn summarize_git_error(output: &std::process::Output, context: &str) -> String {
     let full = format_git_command_error(output, context);
     full.lines()
         .map(str::trim)
@@ -475,6 +478,268 @@ pub(in crate::views::logs) fn run_cherry_pick_sync(
     )
 }
 
+/// `git reset` を同期実行し、結果サマリーを返します。
+pub(in crate::views::logs) fn run_reset_sync(
+    working_dir: &Path,
+    full_hash: &str,
+    short_hash: &str,
+    mode: ResetMode,
+    lang: Lang,
+) -> LogsActionOutcome {
+    if let Err(e) = crate::git::validate::validate_revision_arg(full_hash) {
+        return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+            tr(lang, TextKey::ResetResultTitle),
+            e.to_string(),
+            None,
+        ));
+    }
+    let cmd_desc = format!("git reset {} {full_hash}", mode.as_flag());
+    let out = GitRepo::new(working_dir)
+        .command(false)
+        .args(["reset", mode.as_flag(), full_hash])
+        .output();
+    match out {
+        Ok(o) if o.status.success() => {
+            let offer_changes = matches!(mode, ResetMode::Soft | ResetMode::Mixed);
+            LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
+                tr(lang, TextKey::ResetResultTitle),
+                tr_reset_completed(lang, mode.as_flag(), short_hash),
+                Some(format_command_output(&cmd_desc, &o)),
+                offer_changes,
+            ))
+        }
+        Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+            tr(lang, TextKey::ResetResultTitle),
+            summarize_git_error(&o, "git reset"),
+            Some(format_command_output(&cmd_desc, &o)),
+        )),
+        Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+            tr(lang, TextKey::ResetResultTitle),
+            e.to_string(),
+            Some(format_command_spawn_error(&cmd_desc, &e)),
+        )),
+    }
+}
+
+/// ブランチ作成（`git switch -c` または `git branch`）を同期実行し、結果サマリーを返します。
+pub(in crate::views::logs) fn run_create_branch_sync(
+    working_dir: &Path,
+    base_rev: &str,
+    branch_name: &str,
+    switch_after_create: bool,
+    lang: Lang,
+) -> LogsActionOutcome {
+    if crate::git::validate::validate_git_ref_name(branch_name).is_err() {
+        return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+            tr(lang, TextKey::CreateBranchResultTitle),
+            tr(lang, TextKey::InvalidRefName),
+            None,
+        ));
+    }
+    if let Err(conflict) =
+        GitRepo::new(working_dir).check_ref_name_conflict(branch_name, RefTargetKind::Branch, None)
+    {
+        return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+            tr(lang, TextKey::CreateBranchResultTitle),
+            tr_ref_conflict(lang, &conflict),
+            None,
+        ));
+    }
+    let mut cmd = GitRepo::new(working_dir).command(false);
+    let cmd_desc = if switch_after_create {
+        cmd.args(["switch", "-c", branch_name, "--", base_rev]);
+        format!("git switch -c {branch_name} -- {base_rev}")
+    } else {
+        cmd.args(["branch", "--", branch_name, base_rev]);
+        format!("git branch -- {branch_name} {base_rev}")
+    };
+    match cmd.output() {
+        Ok(o) if o.status.success() => {
+            let result = ActionResultSummary::success(
+                tr(lang, TextKey::CreateBranchResultTitle),
+                tr_branch_created(lang, branch_name, switch_after_create),
+                Some(format_command_output(&cmd_desc, &o)),
+                false,
+            );
+            if switch_after_create {
+                LogsActionOutcome::SwitchBranchAndRefresh {
+                    branch: branch_name.to_string(),
+                    result,
+                }
+            } else {
+                LogsActionOutcome::RefreshWithResult(result)
+            }
+        }
+        Ok(o) => {
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            let msg = if switch_after_create && stderr.contains("would be overwritten by") {
+                tr(lang, TextKey::SwitchOverwriteLocalChanges).to_string()
+            } else {
+                summarize_git_error(
+                    &o,
+                    if switch_after_create {
+                        "git switch -c"
+                    } else {
+                        "git branch"
+                    },
+                )
+            };
+            LogsActionOutcome::ShowResult(ActionResultSummary::error(
+                tr(lang, TextKey::CreateBranchResultTitle),
+                msg,
+                Some(format_command_output(&cmd_desc, &o)),
+            ))
+        }
+        Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+            tr(lang, TextKey::CreateBranchResultTitle),
+            e.to_string(),
+            Some(format_command_spawn_error(&cmd_desc, &e)),
+        )),
+    }
+}
+
+/// タグ作成（`git tag`）および必要に応じたリモート Push を同期実行し、結果サマリーを返します。
+pub(in crate::views::logs) fn run_create_tag_sync(
+    working_dir: &Path,
+    full_hash: &str,
+    tag_name: &str,
+    annotation: &str,
+    push_remote: Option<&str>,
+    lang: Lang,
+) -> LogsActionOutcome {
+    if let Err(e) = crate::git::validate::validate_git_ref_name(tag_name) {
+        return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+            tr(lang, TextKey::CreateTagResultTitle),
+            e.to_string(),
+            None,
+        ));
+    }
+    if let Err(conflict) =
+        GitRepo::new(working_dir).check_ref_name_conflict(tag_name, RefTargetKind::Tag, None)
+    {
+        return LogsActionOutcome::ShowResult(ActionResultSummary::error(
+            tr(lang, TextKey::CreateTagResultTitle),
+            tr_ref_conflict(lang, &conflict),
+            None,
+        ));
+    }
+    let mut cmd = GitRepo::new(working_dir).command(false);
+    cmd.arg("tag");
+    let cmd_desc = if !annotation.is_empty() {
+        cmd.args(["-a", "-m", annotation, "--", tag_name, full_hash]);
+        format!("git tag -a -m ... -- {tag_name} {full_hash}")
+    } else {
+        cmd.args(["--", tag_name, full_hash]);
+        format!("git tag -- {tag_name} {full_hash}")
+    };
+    match cmd.output() {
+        Ok(o) if o.status.success() => {
+            let tag_log = format_command_output(&cmd_desc, &o);
+            let Some(remote) = push_remote else {
+                return LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
+                    tr(lang, TextKey::CreateTagResultTitle),
+                    tr_tag_created(lang, tag_name, None),
+                    Some(tag_log),
+                    false,
+                ));
+            };
+            let push_fail = |detail: String| {
+                LogsActionOutcome::RefreshWithResult(ActionResultSummary {
+                    status: ActionResultStatus::Partial,
+                    title: tr(lang, TextKey::CreateTagResultTitle).to_string(),
+                    summary_line: tr_tag_created_push_failed(lang, tag_name, remote),
+                    steps: vec![
+                        ActionStepResult {
+                            id: String::new(),
+                            label: tr(lang, TextKey::StepCreateLocalTag).to_string(),
+                            status: ActionStepStatus::Succeeded,
+                        },
+                        ActionStepResult {
+                            id: remote.to_string(),
+                            label: tr(lang, TextKey::StepPushTagToRemote).to_string(),
+                            status: ActionStepStatus::Failed,
+                        },
+                    ],
+                    detail_output: Some(detail),
+                    offer_open_changes: false,
+                })
+            };
+            if let Err(e) = crate::git::validate::validate_remote_name(remote) {
+                return push_fail(format!("{tag_log}\n\n{e}"));
+            }
+            let push_cmd_desc = format!("git push -- {remote} refs/tags/{tag_name}");
+            let push_out = GitRepo::new(working_dir)
+                .command_with_askpass(false)
+                .args(["push", "--", remote, &format!("refs/tags/{tag_name}")])
+                .output();
+            match push_out {
+                Ok(po) if po.status.success() => {
+                    LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
+                        tr(lang, TextKey::CreateTagResultTitle),
+                        tr_tag_created(lang, tag_name, Some(remote)),
+                        Some(format!(
+                            "{tag_log}\n\n{}",
+                            format_command_output(&push_cmd_desc, &po)
+                        )),
+                        false,
+                    ))
+                }
+                Ok(po) => push_fail(format!(
+                    "{tag_log}\n\n{}",
+                    format_command_output(&push_cmd_desc, &po)
+                )),
+                Err(e) => push_fail(format!(
+                    "{tag_log}\n\n{}",
+                    format_command_spawn_error(&push_cmd_desc, &e)
+                )),
+            }
+        }
+        Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+            tr(lang, TextKey::CreateTagResultTitle),
+            summarize_git_error(&o, "git tag"),
+            Some(format_command_output(&cmd_desc, &o)),
+        )),
+        Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+            tr(lang, TextKey::CreateTagResultTitle),
+            e.to_string(),
+            Some(format_command_spawn_error(&cmd_desc, &e)),
+        )),
+    }
+}
+
+/// ローカルタグ削除（`git tag -d`）を同期実行し、結果サマリーを返します。
+pub(in crate::views::logs) fn run_delete_tag_sync(
+    working_dir: &Path,
+    tag_name: &str,
+    lang: Lang,
+) -> LogsActionOutcome {
+    let cmd_desc = format!("git tag -d -- {tag_name}");
+    let out = GitRepo::new(working_dir)
+        .command(false)
+        .args(["tag", "-d", "--", tag_name])
+        .output();
+    match out {
+        Ok(o) if o.status.success() => {
+            LogsActionOutcome::RefreshWithResult(ActionResultSummary::success(
+                tr(lang, TextKey::DeleteTagResultTitle),
+                tr_tag_deleted(lang, tag_name),
+                Some(format_command_output(&cmd_desc, &o)),
+                false,
+            ))
+        }
+        Ok(o) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+            tr(lang, TextKey::DeleteTagResultTitle),
+            summarize_git_error(&o, "git tag -d"),
+            Some(format_command_output(&cmd_desc, &o)),
+        )),
+        Err(e) => LogsActionOutcome::ShowResult(ActionResultSummary::error(
+            tr(lang, TextKey::DeleteTagResultTitle),
+            e.to_string(),
+            Some(format_command_spawn_error(&cmd_desc, &e)),
+        )),
+    }
+}
+
 /// 指定コミットから作業ツリーへファイルをチャンク分割しつつ復元します（`git checkout <hash> -- <paths>`）。
 pub(in crate::views::logs) fn run_restore_files_sync(
     working_dir: &Path,
@@ -547,14 +812,7 @@ pub(in crate::views::logs) fn run_edit_message_sync(
     lang: Lang,
 ) -> Result<String, (String, Option<String>)> {
     // 1. 現在の HEAD ハッシュを取得し、対象が HEAD 自身なら `commit --amend` で即座に更新する
-    let head_hash = GitRepo::new(working_dir)
-        .command(false)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
+    let head_hash = resolve_head_hash(working_dir).unwrap_or_default();
 
     if head_hash == full_hash {
         let cmd_desc = "git commit --amend --only -F <msg>";
