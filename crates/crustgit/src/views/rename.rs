@@ -390,23 +390,28 @@ mod tests {
         );
     }
 
+    /// 文字列の中央省略（ASCII・マルチバイト文字・省略不要な短い文字列）が文字数境界で正しく行われることを検証する。
     #[test]
     fn test_truncate_middle() {
+        // 省略不要な長さ（以下・一致）はそのまま返す
         assert_eq!(truncate_middle("short.txt", 20), "short.txt");
         assert_eq!(truncate_middle("exact_len", 9), "exact_len");
         assert_eq!(truncate_middle("abcdef", 5), "abcdef");
 
+        // ASCII 文字列の中央省略
         let ascii = "abcdefghijklmnopqrstuvwxyz";
         let truncated = truncate_middle(ascii, 10);
         assert_eq!(truncated.chars().count(), 10);
         assert_eq!(truncated, "abc...wxyz");
 
+        // マルチバイト文字列（日本語）の中央省略
         let jp = "あいうえおかきくけこさしすせそ";
         let truncated_jp = truncate_middle(jp, 9);
         assert_eq!(truncated_jp.chars().count(), 9);
         assert_eq!(truncated_jp, "あいう...すせそ");
     }
 
+    /// パストラバーサル（`../`）や絶対パスへのリネームが拒否され、元ファイルが残ることを検証する。
     #[test]
     fn test_execute_rename_rejects_path_traversal_and_absolute_paths() {
         let dir = TestTempDir::new("crustgit_rename_traversal");
@@ -428,6 +433,7 @@ mod tests {
         }
     }
 
+    /// 既存ディレクトリと同名へのリネームがエラーとなり、上書き確認に進まないことを検証する。
     #[test]
     fn test_execute_rename_rejects_existing_directory() {
         let dir = TestTempDir::new("crustgit_rename_dir_collision");
@@ -445,6 +451,7 @@ mod tests {
         assert!(src.exists());
     }
 
+    /// 既存ファイルへのリネーム時に、確認待ち → キャンセル → 再実行 → 上書き確定の一連のフローを検証する。
     #[test]
     fn test_execute_rename_overwrite_confirmation_flow() {
         let dir = TestTempDir::new("crustgit_rename_overwrite");
@@ -478,6 +485,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&dst).unwrap(), "new content");
     }
 
+    /// 未追跡ファイルを存在しないサブディレクトリへ移動する際、親ディレクトリが自動作成されることを検証する。
     #[test]
     fn test_execute_rename_untracked_creates_parent_dirs() {
         let dir = TestTempDir::new("crustgit_rename_untracked_nested");
@@ -496,6 +504,7 @@ mod tests {
         );
     }
 
+    /// 未追跡ファイルの大文字・小文字のみの変更（`foo.txt` → `Foo.txt`）が正しくリネームされることを検証する。
     #[test]
     fn test_execute_rename_untracked_case_rename() {
         let dir = TestTempDir::new("crustgit_rename_untracked_case");
@@ -518,6 +527,7 @@ mod tests {
         assert_eq!(names, vec!["Foo.txt".to_string()]);
     }
 
+    /// Git 追跡済みファイルのリネームが `git mv` で実行され、インデックス上の追跡パスも更新されることを検証する。
     #[test]
     fn test_execute_rename_tracked_file_with_git_mv() {
         let dir = TestTempDir::new("crustgit_rename_tracked");

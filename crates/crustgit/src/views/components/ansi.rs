@@ -92,18 +92,23 @@ pub fn infer_line_fallback_color(line: &str) -> Option<Color> {
 mod tests {
     use super::*;
 
+    /// 基本的な ANSI SGR カラーエスケープシーケンスが色付き span と通常 span に分割されることを検証する。
     #[test]
     fn test_parse_ansi_line() {
         let spans = parse_ansi_line("\x1b[31merror:\x1b[0m failed");
         assert_eq!(spans.len(), 2);
+        // 赤色部分
         assert_eq!(spans[0].text, "error:");
         assert_eq!(spans[0].color, crate::theme::ansi_sgr_color("31"));
+        // リセット後の通常部分
         assert_eq!(spans[1].text, " failed");
         assert_eq!(spans[1].color, None);
     }
 
+    /// 複数パラメータ（太字＋色）の解析と、不完全なエスケープシーケンスへの耐性を検証する。
     #[test]
     fn test_parse_ansi_line_multi_param_and_incomplete_escape() {
+        // 太字・赤の開始と、通常スタイルへのリセット
         let spans = parse_ansi_line("\x1b[1;31mbold red\x1b[22;0mnormal");
         assert_eq!(spans.len(), 2);
         assert_eq!(spans[0].text, "bold red");
@@ -124,6 +129,7 @@ mod tests {
         assert!(!incomplete[1].bold);
     }
 
+    /// ANSI コードを含まない行に対し、先頭キーワード（fatal/error/warning/hint）からフォールバック色が推論されることを検証する。
     #[test]
     fn test_infer_line_fallback_color() {
         let err = Some(crate::theme::color(
@@ -139,14 +145,18 @@ mod tests {
             crate::theme::ColorKey::TextInfo,
         ));
 
+        // エラー系（大文字小文字・先頭空白を許容）
         assert_eq!(infer_line_fallback_color("fatal: not a git repository"), err);
         assert_eq!(infer_line_fallback_color("  FATAL: uppercase"), err);
         assert_eq!(infer_line_fallback_color("error: something failed"), err);
         assert_eq!(infer_line_fallback_color("\tError: mixed case"), err);
+        // 警告系
         assert_eq!(infer_line_fallback_color("warning: LF will be replaced"), warn);
         assert_eq!(infer_line_fallback_color("  WaRnInG: mixed"), warn);
+        // ヒント（情報）系
         assert_eq!(infer_line_fallback_color("hint: use git add"), info);
         assert_eq!(infer_line_fallback_color("   HINT: uppercase"), info);
+        // 通常行・空行はフォールバック色なし
         assert_eq!(infer_line_fallback_color("normal output line"), None);
         assert_eq!(infer_line_fallback_color(""), None);
     }

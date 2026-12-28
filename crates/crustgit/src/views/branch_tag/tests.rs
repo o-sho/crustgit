@@ -56,6 +56,7 @@ fn make_test_view() -> BranchTagView {
     }
 }
 
+/// ブランチ削除エラー文字列が「未マージ（not fully merged）」エラーかどうかを判定できることを検証する。
 #[test]
 fn test_is_not_fully_merged_error() {
     assert!(is_not_fully_merged_error(
@@ -72,6 +73,7 @@ fn test_is_not_fully_merged_error() {
     ));
 }
 
+/// ブランチ削除完了時のエラー振り分け（未マージ確認モーダル vs 通常エラーダイアログ）を検証する。
 #[test]
 fn test_delete_branch_attempt_finished_error_routing() {
     let mut view = make_test_view();
@@ -97,6 +99,7 @@ fn test_delete_branch_attempt_finished_error_routing() {
     assert_eq!(view2.error_dialog.as_deref(), Some(worktree_err));
 }
 
+/// fetch refspec が single-branch 設定かどうかを判定できることを検証する。
 #[test]
 fn test_is_single_branch_fetch_spec() {
     // 標準のワイルドカード refspec -> false
@@ -127,6 +130,7 @@ fn test_is_single_branch_fetch_spec() {
     assert!(!is_single_branch_fetch_spec(""));
 }
 
+/// 実 Git リポジトリを用いて single-branch 設定リモートの検出を検証する。
 #[test]
 fn test_detect_single_branch_remote_with_git_repo() {
     let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_single_branch");
@@ -176,6 +180,7 @@ fn test_detect_single_branch_remote_with_git_repo() {
     );
 }
 
+/// Git コマンド失敗メッセージの整形（stderr/stdout フォールバック）を検証する。
 #[test]
 fn test_format_git_failure_message() {
     assert_eq!(
@@ -196,6 +201,7 @@ fn test_format_git_failure_message() {
     );
 }
 
+/// upstream の track 文字列から ahead / behind 件数を正しくパースできることを検証する。
 #[test]
 fn test_parse_track_counts() {
     assert_eq!(parse_track_counts("[ahead 3]"), (3, 0));
@@ -205,6 +211,7 @@ fn test_parse_track_counts() {
     assert_eq!(parse_track_counts(""), (0, 0));
 }
 
+/// `git for-each-ref` 出力からブランチ / リモート / タグ一覧が正しくパースされることを検証する。
 #[test]
 fn test_parse_for_each_ref() {
     let sample = concat!(
@@ -226,6 +233,7 @@ fn test_parse_for_each_ref() {
     assert!(snap.tags[0].annotation.is_none());
 }
 
+/// `for-each-ref` パース時に完全修飾 upstream 名とシンボリック ref が正規化されることを検証する。
 #[test]
 fn test_parse_for_each_ref_normalizes_full_upstream_and_symref() {
     let sample = concat!(
@@ -242,6 +250,7 @@ fn test_parse_for_each_ref_normalizes_full_upstream_and_symref() {
     assert!(snap.protected_remote_branches.contains("origin/main"));
 }
 
+/// 注釈付きタグのメッセージ等に区切り文字（RS）が含まれても正しくパースされることを検証する。
 #[test]
 fn test_parse_for_each_ref_annotated_tag_with_rs() {
     let sample = concat!(
@@ -262,6 +271,7 @@ fn test_parse_for_each_ref_annotated_tag_with_rs() {
     assert!(snap.tags[1].annotation.is_none());
 }
 
+/// デフォルトブランチを先頭に配置し、残りを名前順でソートすることを検証する。
 #[test]
 fn test_parse_for_each_ref_sorts_default_branch_first_then_by_name() {
     // 1. リモート HEAD (origin/develop) がある場合はカレントブランチ (topic) ではなく develop が先頭
@@ -323,6 +333,7 @@ fn make_dummy_item(name: &str) -> RefItem {
     }
 }
 
+/// タブごとのスクロール位置保持と、表示件数減少時のクランプ処理を検証する。
 #[test]
 fn test_tab_scroll_offsets_and_clamp() {
     let mut view = make_test_view();
@@ -363,6 +374,7 @@ fn test_tab_scroll_offsets_and_clamp() {
     assert_eq!(view.branches_scroll_offset, 0.0);
 }
 
+/// 行右クリックによるコンテキストメニューの表示・クローズのライフサイクルを検証する。
 #[test]
 fn test_row_right_click_and_context_menu_lifecycle() {
     let mut view = make_test_view();
@@ -389,6 +401,7 @@ fn test_row_right_click_and_context_menu_lifecycle() {
     assert!(view.context_menu.is_none());
 }
 
+/// アイコン文字列定数が `icons` モジュールの定数と一致することを検証する。
 #[test]
 fn test_icon_str_constants_match_icons_mod() {
     assert_eq!(ICON_GIT_BRANCH.chars().next(), Some(icons::GIT_BRANCH));
@@ -403,6 +416,7 @@ fn test_icon_str_constants_match_icons_mod() {
     assert_eq!(ICON_CARET_RIGHT.chars().next(), Some(icons::CARET_RIGHT));
 }
 
+/// 大文字小文字を区別しない部分一致検索 `contains_ignore_case` を検証する。
 #[test]
 fn test_contains_ignore_case() {
     assert!(contains_ignore_case("Feature/Login-UI", ""));
@@ -414,6 +428,7 @@ fn test_contains_ignore_case() {
     assert!(contains_ignore_case("リリース-Alpha", "リリース-alpha"));
 }
 
+/// 長い ref 名の中央省略 `middle_ellipsis` を検証する。
 #[test]
 fn test_middle_ellipsis() {
     assert_eq!(middle_ellipsis("main", 10), Cow::Borrowed("main"));
@@ -424,6 +439,7 @@ fn test_middle_ellipsis() {
     assert_eq!(middle_ellipsis("日本語ブランチテスト長い名前", 9), Cow::Owned::<str>("日本語...い名前".to_string()));
 }
 
+/// ref 名の自然順ソート（数値部分を数値として比較）を検証する。
 #[test]
 fn test_cmp_ref_name_natural_sort() {
     use std::cmp::Ordering;
@@ -485,6 +501,7 @@ fn test_cmp_ref_name_natural_sort() {
     }
 }
 
+/// スナップショット内の ref ソート（自然順、タグ降順）を検証する。
 #[test]
 fn test_sort_snapshot_refs_natural_and_tag_descending() {
     let mut snap = BranchTagSnapshot::default();
@@ -516,6 +533,7 @@ fn test_sort_snapshot_refs_natural_and_tag_descending() {
     );
 }
 
+/// 作成・リネームモーダル表示中にエラーダイアログが前面に重なって表示・制御されることを検証する。
 #[test]
 fn test_error_dialog_overlays_create_and_rename_modals() {
     let mut view = make_test_view();
@@ -579,6 +597,7 @@ fn test_error_dialog_overlays_create_and_rename_modals() {
     assert!(view.rename_dialog.is_some());
 }
 
+/// タグからブランチ作成した際、成功時のみ Branches タブへ切り替わることを検証する。
 #[test]
 fn test_create_branch_from_tag_switches_to_branches_tab_only_on_success() {
     let mut view = make_test_view();
@@ -617,6 +636,7 @@ fn test_create_branch_from_tag_switches_to_branches_tab_only_on_success() {
     assert_eq!(view.active_tab, ActiveTab::Tags);
 }
 
+/// コミット情報のクリップボードコピー用フォーマットを検証する。
 #[test]
 fn test_format_commit_info() {
     let raw = "0123456789abcdef0123456789abcdef01234567\x1f2026/12/22 10:20:30\x1fAlice <alice@example.com>\x1ffeat: add copy commit info\n";
@@ -630,6 +650,7 @@ fn test_format_commit_info() {
     assert!(format_commit_info("\n").is_err());
 }
 
+/// コミット情報取得に失敗した際にエラーダイアログが設定されることを検証する。
 #[test]
 fn test_copy_commit_info_loaded_error_sets_dialog() {
     let mut view = make_test_view();
@@ -639,6 +660,7 @@ fn test_copy_commit_info_loaded_error_sets_dialog() {
     assert_eq!(view.error_dialog.as_deref(), Some("failed to read commit"));
 }
 
+/// コミットのホバーツールチップ文言フォーマットを検証する。
 #[test]
 fn test_format_commit_tooltip() {
     let raw = "Alice\x1f0123456789abcdef0123456789abcdef01234567\x1f2026/12/22 10:20:30\x1ffeat: tooltip\n";
@@ -657,6 +679,7 @@ fn test_format_commit_tooltip() {
     assert!(format_commit_tooltip("Alice\x1f\x1f2026/12/22 10:20:30\x1fmsg\n").is_none());
 }
 
+/// ローカルブランチを Push 可能かどうか（リモート有無・HEAD 状態等）の判定を検証する。
 #[test]
 fn test_can_push_local_branch() {
     use super::view::can_push_local_branch;
@@ -682,6 +705,7 @@ fn test_can_push_local_branch() {
     assert!(!can_push_local_branch(&gone, true));
 }
 
+/// ログや変更画面を開く操作ではローディングフラグが立たないことを検証する。
 #[test]
 fn test_open_log_and_changes_do_not_set_loading() {
     let mut view = make_test_view();
@@ -694,6 +718,7 @@ fn test_open_log_and_changes_do_not_set_loading() {
     assert!(!view.loading);
 }
 
+/// 全ブランチ取得設定完了時にローディングフラグが解除されることを検証する。
 #[test]
 fn test_fetch_all_branches_configured_clears_loading() {
     let mut view = make_test_view();
@@ -703,6 +728,7 @@ fn test_fetch_all_branches_configured_clears_loading() {
     assert!(!view.loading);
 }
 
+/// セクションヘッダーの行オフセット計算にリモートヘッダー上余白が含まれることを検証する。
 #[test]
 fn test_section_header_row_offsets_include_top_margin_for_remote_header() {
     let mut view = make_test_view();
@@ -733,6 +759,7 @@ fn test_section_header_row_offsets_include_top_margin_for_remote_header() {
     let _ = view.view();
 }
 
+/// スナップショット再読み込み時にスクロール位置が有効範囲内へクランプされることを検証する。
 #[test]
 fn test_snapshot_loaded_clamps_scroll_offset() {
     let mut view = make_test_view();

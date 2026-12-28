@@ -1664,6 +1664,7 @@ fn write_temp_diff_file_with_fallback(
 mod tests {
     use super::*;
 
+    /// リバース unified patch 適用により、変更後バイト列から変更前バイト列が復元されることを検証する。
     #[test]
     fn test_apply_reverse_unified_patch_restores_left_bytes() {
         let right = b"line1\nnew2\nline3\nadded4\n";
@@ -1672,6 +1673,7 @@ mod tests {
         assert_eq!(left, b"line1\nold2\nline3\n");
     }
 
+    /// 複数ファイルを含むパッチから対象パスのみをリバース適用し、他ファイルのハンクを無視することを検証する。
     #[test]
     fn test_apply_reverse_unified_patch_for_path_skips_other_files() {
         let right = b"alpha\nbeta-new\ngamma\n";
@@ -1680,6 +1682,7 @@ mod tests {
         assert_eq!(left, b"alpha\nbeta-old\ngamma\n");
     }
 
+    /// 差分行生成（`build_diff_rows`）で Equal / Delete / Insert と左右行番号が正しく割り当てられることを検証する。
     #[test]
     fn test_build_diff_rows_equal_replace_insert() {
         let left = "line1\nold2\nline3\n";
@@ -1702,6 +1705,7 @@ mod tests {
         assert_eq!(rows[4].text, "added4");
     }
 
+    /// 1行の文字数が `MAX_LINE_CHARS` を超えた場合のみ超過ガードが true を返すことを検証する。
     #[test]
     fn test_has_oversized_line_guard() {
         let ok_line = "a".repeat(MAX_LINE_CHARS);
@@ -1711,6 +1715,7 @@ mod tests {
         assert!(has_oversized_line(&over_line));
     }
 
+    /// 左右ペインの文字コード・改行コードバッジと強調スタイル（Normal / Diff / Mixed）の判定を検証する。
     #[test]
     fn test_compute_pane_format_badges() {
         let sjis_crlf = FileFormat {
@@ -1795,6 +1800,7 @@ mod tests {
         assert_eq!(both_mixed.right_eol_style, HeaderCellStyle::Mixed);
     }
 
+    /// 行番号フォーマット（5桁右寄せ、空側の `-` 表示、通常差分での空白表示）を検証する。
     #[test]
     fn test_format_line_no() {
         // 行番号ありの場合は常に5桁右寄せ
@@ -1808,6 +1814,7 @@ mod tests {
         assert_eq!(format_line_no(None, false), "     ");
     }
 
+    /// `LineNumberCache` が範囲内の行番号を借用で返し、上限以上や空テーブルではフォールバックすることを検証する。
     #[test]
     fn test_line_number_cache_borrows_and_falls_back() {
         let rows = vec![
@@ -1865,6 +1872,7 @@ mod tests {
         assert_eq!(empty_cache.get(Some(1), false), "    1");
     }
 
+    /// 差分行の制御文字除去とタブ→4スペース展開、およびタブ/スペース差異の差分検出を検証する。
     #[test]
     fn test_sanitize_diff_line_and_build_diff_rows_tab_expansion() {
         assert_eq!(sanitize_diff_line("\tfoo\tbar\r\x07"), "    foo    bar");
@@ -1886,6 +1894,7 @@ mod tests {
         assert_eq!(rows[3].text, "    added");
     }
 
+    /// リネームを伴うマージコミットの remerge diff で、変更前後（削除・挿入）の行が正しく抽出されることを検証する。
     #[test]
     fn test_load_and_compute_diff_remerge_with_rename() {
         let base = crate::test_support::TestTempDir::new("crustgit_test_diff_remerge_rename");
@@ -1962,6 +1971,7 @@ mod tests {
         }
     }
 
+    /// 外部 Diff ツール（WinMerge）向けペインラベルのフォーマットを検証する。
     #[test]
     fn test_format_winmerge_pane_label() {
         assert_eq!(
@@ -1975,6 +1985,7 @@ mod tests {
         assert_eq!(format_winmerge_pane_label("", "HEAD"), "HEAD");
     }
 
+    /// 左右の読み取り専用フラグに応じた WinMerge 起動引数の組み立てを検証する。
     #[test]
     fn test_build_winmerge_diff_args() {
         assert_eq!(
@@ -1991,6 +2002,7 @@ mod tests {
         );
     }
 
+    /// 外部 Diff 用一時ファイルが想定の命名・内容・読み取り専用属性で書き出されることを検証する。
     #[test]
     fn test_write_temp_diff_file_with_fallback_writes_primary() {
         let base = crate::test_support::TestTempDir::new("crustgit_diff_write_test");
@@ -2017,6 +2029,7 @@ mod tests {
         );
     }
 
+    /// ワーキングツリー比較時に実ファイルの書き込み権限が維持され、`readonly=false` で返されることを検証する。
     #[test]
     fn test_resolve_external_diff_panes_working_tree_preserves_writable_file() {
         let base = crate::test_support::TestTempDir::new("crustgit_diff_resolve_wt");

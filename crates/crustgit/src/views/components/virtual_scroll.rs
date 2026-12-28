@@ -104,8 +104,10 @@ pub fn compute_virtual_window_from_offsets(
 mod tests {
     use super::*;
 
+    /// 固定行高の仮想スクロールウィンドウ計算について、基本動作と境界値（件数0・行高0）を検証する。
     #[test]
     fn test_compute_fixed_virtual_window_basic_and_edges() {
+        // 境界値: 行数 0 または行高 0 のときは空範囲
         assert_eq!(compute_fixed_virtual_window(0, 26.0, 0.0, 200.0, 3), (0, 0, 0.0, 0.0));
         assert_eq!(compute_fixed_virtual_window(10, 0.0, 0.0, 200.0, 3), (0, 0, 0.0, 0.0));
 
@@ -122,6 +124,7 @@ mod tests {
         assert!((bot1 - 82.0 * 20.0).abs() < 1e-4);
     }
 
+    /// 可変行高（ヘッダー行と通常行の混在）における仮想スクロールウィンドウとスペーサー高の計算を検証する。
     #[test]
     fn test_compute_virtual_window_variable_mixed_heights() {
         // 0: header(28), 1..=3: item(24*3=72), 4: header(28), 5..=7: item(24*3=72) -> total=200
@@ -151,6 +154,7 @@ mod tests {
         assert_eq!(bot2, 48.0);
     }
 
+    /// 累積オフセット配列版が、逐次計算版と全パターン（スクロール位置・ビューポート高・オーバースキャン）で一致することを検証する。
     #[test]
     fn test_compute_virtual_window_from_offsets_matches_variable() {
         // 空配列 / 1要素配列（row_count == 0）

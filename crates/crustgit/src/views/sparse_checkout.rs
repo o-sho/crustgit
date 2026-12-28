@@ -1262,6 +1262,7 @@ mod tests {
         ]
     }
 
+    /// `build_tree` が全ノードに小文字化フルパス（`full_path_lower`）を正しく格納することを検証する。
     #[test]
     fn test_build_tree_populates_full_path_lower() {
         let active = HashSet::new();
@@ -1275,6 +1276,7 @@ mod tests {
         assert_eq!(main_rs.full_path_lower, "src/app/main.rs");
     }
 
+    /// ツリーの初期折りたたみ状態、展開トグル、大文字小文字を区別しないフィルタ自動展開を検証する。
     #[test]
     fn test_rebuild_cached_rows_expand_and_filter() {
         let active = HashSet::new();
@@ -1299,6 +1301,7 @@ mod tests {
         assert_eq!(view.cached_rows[2].display_name, "Main.rs");
     }
 
+    /// キャッシュ済み選択件数 `selected_count` が `collect_checked_paths` の結果と常に一致することを検証する（フィルタ中・non-cone 含む）。
     #[test]
     fn test_cached_selected_count_matches_collect_checked_paths() {
         let mut active = HashSet::new();
@@ -1325,6 +1328,7 @@ mod tests {
         assert_eq!(view.selected_count, collected_non_cone.len());
     }
 
+    /// フィルタで表示行数が減った際に、スクロール位置が最大有効オフセットにクランプされることを検証する。
     #[test]
     fn test_clamp_scroll_offset_on_filter_shrink() {
         let entries: Vec<(String, bool)> = (0..50)
@@ -1341,6 +1345,7 @@ mod tests {
         assert_eq!(view.scroll_offset_y, 0.0);
     }
 
+    /// アイコン文字列ヘルパーが `icons::*` 定数と一致することを検証する。
     #[test]
     fn test_cached_icon_helpers_match_constants() {
         assert_eq!(icon_caret_down(), icons::CARET_DOWN.to_string());
@@ -1350,6 +1355,7 @@ mod tests {
         assert_eq!(icon_file(), icons::FILE.to_string());
     }
 
+    /// 選択パスの祖先ディレクトリにある `.gitignore` / `.gitattributes` / `.gitmodules` のみが重複なく追加されることを検証する。
     #[test]
     fn test_append_ancestor_git_config_files() {
         let entries = vec![
@@ -1389,6 +1395,7 @@ mod tests {
         );
     }
 
+    /// 一部選択状態（`Indeterminate`）のディレクトリをチェックすると、配下すべてが選択状態になることを検証する。
     #[test]
     fn test_toggle_check_indeterminate_dir_checks_all() {
         let mut active = HashSet::new();

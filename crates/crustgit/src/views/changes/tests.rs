@@ -14,6 +14,7 @@ use super::view::*;
 use super::*;
 
 
+/// クリップボードコピー用の相対パス整形を検証する。
 #[test]
 fn test_format_relative_paths_for_clipboard() {
     let paths = vec![
@@ -26,6 +27,7 @@ fn test_format_relative_paths_for_clipboard() {
     );
 }
 
+/// クリップボードコピー用のフルパス整形を検証する。
 #[test]
 fn test_format_full_paths_for_clipboard() {
     let paths = vec![
@@ -47,6 +49,7 @@ fn test_format_full_paths_for_clipboard() {
     );
 }
 
+/// 差分表示リクエスト（`DiffRequest`）のリビジョン指定とラベル生成を検証する。
 #[test]
 fn test_build_diff_request_revisions_and_labels() {
     let wd = Path::new("/repo");
@@ -96,6 +99,7 @@ fn test_build_diff_request_revisions_and_labels() {
     assert_eq!(req.right_label, "Working");
 }
 
+/// 外部マージツール起動引数の組み立てを検証する。
 #[test]
 fn test_build_external_merge_args() {
     let local = Path::new("/tmp/ours.txt");
@@ -141,6 +145,7 @@ fn test_build_external_merge_args() {
     );
 }
 
+/// unborn リポジトリ（初回コミット前）と通常時での unstage コマンドの違いを検証する。
 #[test]
 fn test_build_unstage_cmd_unborn_and_normal() {
     assert_eq!(
@@ -153,6 +158,7 @@ fn test_build_unstage_cmd_unborn_and_normal() {
     );
 }
 
+/// 長いパスリストがコマンド長上限を超えないよう複数コマンドに分割されることを検証する。
 #[test]
 fn test_build_chunked_git_commands_splits_long_lists() {
     let long_path = "a/".repeat(2500) + "file.txt";
@@ -166,6 +172,7 @@ fn test_build_chunked_git_commands_splits_long_lists() {
     }
 }
 
+/// ファイルフィルタが現在パス（`path`）とリネーム元パス（`orig_path`）の両方に一致することを検証する。
 #[test]
 fn test_matches_filter_checks_path_and_orig_path() {
     let renamed = FileChange {
@@ -182,6 +189,7 @@ fn test_matches_filter_checks_path_and_orig_path() {
     assert!(!matches_filter(&renamed, "nonexistent"));
 }
 
+/// サブモジュールコミットハッシュの短縮表示ヘルパーを検証する。
 #[test]
 fn test_short_submodule_commit() {
     assert_eq!(
@@ -192,6 +200,7 @@ fn test_short_submodule_commit() {
     assert_eq!(short_submodule_commit(None), "none");
 }
 
+/// 全コンフリクトステータス（UU / AA / DD / AU / UA / DU / UD）に対する解消コマンド生成を検証する。
 #[test]
 fn test_build_resolve_commands_all_conflict_statuses() {
     let statuses = ["UU", "AA", "DD", "AU", "UA", "DU", "UD"];
@@ -292,6 +301,7 @@ fn test_build_resolve_commands_all_conflict_statuses() {
     );
 }
 
+/// 「現在のファイルを採用」解消で、存在/削除が混在したパス群に対するコマンド生成を検証する。
 #[test]
 fn test_build_resolve_commands_current_mixed_existence() {
     let paths = vec![
@@ -319,6 +329,7 @@ fn test_build_resolve_commands_current_mixed_existence() {
     );
 }
 
+/// サブモジュールコンフリクトの解消プラン構築と `ls-files -u` のステージパースを検証する。
 #[test]
 fn test_build_resolve_plan_submodule_and_parse_stage() {
     let ls_u = b"160000 1111111111111111111111111111111111111111 1\tlibs/sub_extra\0\
@@ -458,6 +469,7 @@ fn test_build_resolve_plan_submodule_and_parse_stage() {
     assert!(cur_plan.resolved_submodules.is_empty());
 }
 
+/// unstage 対象パスの展開時に `orig_path` が含まれ、重複が排除されることを検証する。
 #[test]
 fn test_expand_unstage_paths_includes_orig_path_and_dedups() {
     let staged = [
@@ -505,6 +517,7 @@ fn test_expand_unstage_paths_includes_orig_path_and_dedups() {
     );
 }
 
+/// 非テキストマージコンフリクト（削除系・サブモジュール等）の判定を検証する。
 #[test]
 fn test_is_non_text_merge_conflict() {
     let make_fc = |status_code: &str, is_submodule: bool| FileChange {
@@ -524,6 +537,7 @@ fn test_is_non_text_merge_conflict() {
     }
 }
 
+/// ファイルパスのディレクトリ部とファイル名部への分割を検証する。
 #[test]
 fn test_split_file_dir_and_name() {
     assert_eq!(split_file_dir_and_name("Cargo.toml"), (None, "Cargo.toml"));
@@ -538,6 +552,7 @@ fn test_split_file_dir_and_name() {
     );
 }
 
+/// 連続パス表示で幅が狭い場合にファイル名部分を優先して残すフォーマットを検証する。
 #[test]
 fn test_format_continuous_path_parts_prioritizes_filename() {
     // ルート直下ファイル
@@ -561,6 +576,7 @@ fn test_format_continuous_path_parts_prioritizes_filename() {
     assert_eq!(dir.chars().count() + name.chars().count(), 40);
 }
 
+/// Staged / Unstaged セクションをまたいだ同時選択が禁止されることを検証する。
 #[test]
 fn test_cross_section_selection_prohibited() {
     let make_fc = |p: &str| FileChange {
@@ -687,6 +703,7 @@ fn test_cross_section_selection_prohibited() {
     assert!(app.selected_paths.contains("d.rs"));
 }
 
+/// 特殊状態（Merge/Rebase 等）での Amend 可否と Rebasing 中のコミット抑止ガードを検証する。
 #[test]
 fn test_special_status_guards_amend_and_rebasing_commit() {
     let mut app = ChangesApp {
@@ -769,6 +786,7 @@ fn test_special_status_guards_amend_and_rebasing_commit() {
     assert!(app.active_modal.is_none());
 }
 
+/// コミットメッセージのタイトル行・本文への分割と再結合を検証する。
 #[test]
 fn test_split_and_join_commit_message() {
     // 1. 単一行のみ
@@ -808,6 +826,7 @@ fn test_split_and_join_commit_message() {
     );
 }
 
+/// Amend 時の既存メッセージ上書き確認モーダルの一連の遷移フローを検証する。
 #[test]
 fn test_amend_overwrite_confirm_modal_flow() {
     let mut app = ChangesApp {
@@ -882,6 +901,7 @@ fn test_amend_overwrite_confirm_modal_flow() {
     assert_eq!(app.commit_body.text().trim_end(), "prev body");
 }
 
+/// コミットタイトルの改行サニタイズと、ウィンドウリサイズ時のフッター高クランプを検証する。
 #[test]
 fn test_commit_title_sanitizes_newlines_and_window_resize_clamps_footer_height() {
     let mut app = ChangesApp {
@@ -953,6 +973,7 @@ fn test_commit_title_sanitizes_newlines_and_window_resize_clamps_footer_height()
     assert_eq!(app.footer_height, 128.0);
 }
 
+/// マージ中は Staged が空でもコミット（マージ完了）が許可されることを検証する。
 #[test]
 fn test_merging_allows_commit_with_empty_staged() {
     let mut app = ChangesApp {
@@ -1020,6 +1041,7 @@ fn test_merging_allows_commit_with_empty_staged() {
     );
 }
 
+/// Git 操作完了時のエラーがリフレッシュを起動し、エラーモーダルを設定することを検証する。
 #[test]
 fn test_git_op_finished_error_triggers_refresh_and_sets_modal() {
     let mut app = ChangesApp {
@@ -1089,6 +1111,7 @@ fn test_git_op_finished_error_triggers_refresh_and_sets_modal() {
     ));
 }
 
+/// ビジーオーバーレイ表示中はリフレッシュを抑止し、描画処理がパニックしないことを検証する。
 #[test]
 fn test_busy_overlay_blocks_refresh_and_views_without_panic() {
     let mut app = ChangesApp {
@@ -1153,6 +1176,7 @@ fn test_busy_overlay_blocks_refresh_and_views_without_panic() {
     let _ = app.view();
 }
 
+/// コンフリクトマーカー検出と「現在のファイルを採用」確認モーダルの一連のフローを検証する。
 #[test]
 fn test_file_has_conflict_markers_and_resolve_current_confirm_modal() {
     let dir = crate::test_support::TestTempDir::new("crustgit_test_conflict_markers");
@@ -1262,6 +1286,7 @@ fn test_file_has_conflict_markers_and_resolve_current_confirm_modal() {
     }
 }
 
+/// マージ継続時にコミットタイトルが空であればエラーとして拒否されることを検証する。
 #[test]
 fn test_continue_special_state_rejects_empty_title_for_merging() {
     let mut app = ChangesApp {
@@ -1325,6 +1350,7 @@ fn test_continue_special_state_rejects_empty_title_for_merging() {
     assert!(matches!(app.active_modal, Some(ActiveModal::Error(_))));
 }
 
+/// ステータスコードの色判定が空白をトリムし、全コンフリクト種別を網羅していることを検証する。
 #[test]
 fn test_status_code_color_trims_and_covers_all_conflicts() {
     let theme = crate::theme::current_resolved_theme();
@@ -1338,6 +1364,7 @@ fn test_status_code_color_trims_and_covers_all_conflicts() {
     }
 }
 
+/// スナップショット更新時の選択項目プルーニングとサブモジュール補助関数を検証する。
 #[test]
 fn test_prune_selection_to_snapshot_and_submodule_helpers() {
     let dirty_only_sub = FileChange {
@@ -1494,6 +1521,7 @@ fn make_test_fc(status_code: &str, path: &str) -> FileChange {
     }
 }
 
+/// コンフリクト発生・解消のスナップショット遷移に応じて Unmerged タブが自動切替されることを検証する。
 #[test]
 fn test_auto_switch_unmerged_tab_on_snapshot_transitions() {
     let mut app = make_test_app_for_tabs();
@@ -1535,6 +1563,7 @@ fn test_auto_switch_unmerged_tab_on_snapshot_transitions() {
     assert!(!app.had_unmerged);
 }
 
+/// Ignored タブ切替時に選択がクリアされ、各タブのスクロール位置が保持されることを検証する。
 #[test]
 fn test_switch_tab_ignored_loads_clears_selection_and_preserves_scroll() {
     let mut app = make_test_app_for_tabs();
@@ -1594,6 +1623,7 @@ fn test_switch_tab_ignored_loads_clears_selection_and_preserves_scroll() {
     assert_eq!(app.scroll_offset_y, 48.0);
 }
 
+/// アクティブタブごとの表示行キャッシュ（`cached_rows`）構築を検証する。
 #[test]
 fn test_cached_rows_per_active_tab() {
     let mut app = make_test_app_for_tabs();
@@ -1667,6 +1697,7 @@ fn test_cached_rows_per_active_tab() {
     ));
 }
 
+/// フィルタ一致件数が 0 件でも空状態がパニックせず描画されることを検証する。
 #[test]
 fn test_filter_no_match_renders_empty_state_without_panic() {
     let mut app = make_test_app_for_tabs();
@@ -1698,6 +1729,7 @@ fn test_filter_no_match_renders_empty_state_without_panic() {
     let _ = app.view();
 }
 
+/// `git status --porcelain -z` 出力のリネーム・重複行パースを検証する。
 #[test]
 fn test_parse_porcelain_z_rename_and_duplicate() {
     let raw = b"MM src/main.rs\0R  src/new_name.rs\0src/old_name.rs\0?? \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e.txt\0UU conflict.rs\0!! target/debug.log\0";
@@ -1721,6 +1753,7 @@ fn test_parse_porcelain_z_rename_and_duplicate() {
     assert_eq!(ignored[0].path, "target/debug.log");
 }
 
+/// MERGE_MSG の整形で Conflicts コメント除去とブランチ名抽出が行われることを検証する。
 #[test]
 fn test_clean_merge_msg_with_conflicts_and_into_branch() {
     let raw = "Merge branch 'test2'\n\n# Conflicts:\n#\tsrc/main.rs\n#\tsrc/config.rs\n# Please enter a commit message.\n";
@@ -1731,6 +1764,7 @@ fn test_clean_merge_msg_with_conflicts_and_into_branch() {
     );
 }
 
+/// スペースインデントされた MERGE_MSG コメントと通常メッセージの整形を検証する。
 #[test]
 fn test_clean_merge_msg_space_indent_and_non_merge() {
     let raw = "feat: cherry-pick target\n\n# Conflicts:\n#   src/space.rs\n#\tsrc/tab.rs\n# Please enter a commit message.\n";
@@ -1741,6 +1775,7 @@ fn test_clean_merge_msg_space_indent_and_non_merge() {
     );
 }
 
+/// MERGE_MSG の CRLF 正規化とタブサニタイズを検証する。
 #[test]
 fn test_clean_merge_msg_sanitizes_crlf_and_tabs() {
     let raw = "Merge branch 'feat'\r\n\tindented detail\x07\r\n# Conflicts:\r\n#\ta.rs\r\n";
@@ -1754,6 +1789,7 @@ fn test_clean_merge_msg_sanitizes_crlf_and_tabs() {
     );
 }
 
+/// `ls-files -z` からの gitlink 抽出とサブモジュールスナップショット生成を検証する。
 #[test]
 fn test_parse_gitlinks_ls_z_and_submodule_snapshot() {
     let ls_files_raw = b"100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\tREADME.md\x00160000 1111111111111111111111111111111111111111 0\tlibs/sub\0";
@@ -1772,6 +1808,7 @@ fn test_parse_gitlinks_ls_z_and_submodule_snapshot() {
     );
 }
 
+/// 特殊ステータスなし時に `SQUASH_MSG` が不要に読み込まれないことを検証する。
 #[test]
 fn test_read_squash_msg_when_no_special_status() {
     let dir = crate::test_support::TestTempDir::new("crustgit_test_squash_msg");
@@ -1789,6 +1826,7 @@ fn test_read_squash_msg_when_no_special_status() {
     );
 }
 
+/// porcelain v2 出力で sub フィールドが `N` でもモード `160000` からサブモジュールを検出できることを検証する。
 #[test]
 fn test_parse_porcelain_v2_z_detects_submodule_by_160000_mode_when_sub_is_n() {
     let raw = b"u DD N... 160000 160000 000000 000000 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 0000000000000000000000000000000000000000 libs/deleted_sub\0";
@@ -1799,6 +1837,7 @@ fn test_parse_porcelain_v2_z_detects_submodule_by_160000_mode_when_sub_is_n() {
     assert!(unmerged[0].is_submodule);
 }
 
+/// porcelain v2 の `RM` ステータスで `orig_path` が Staged 側のみに保持されることを検証する。
 #[test]
 fn test_parse_porcelain_v2_z_rm_keeps_orig_path_only_on_staged() {
     let raw = b"2 RM N... 100644 100644 100644 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 R100 src/new.rs\0src/old.rs\0";
@@ -1811,6 +1850,7 @@ fn test_parse_porcelain_v2_z_rm_keeps_orig_path_only_on_staged() {
     assert_eq!(unstaged[0].orig_path, None);
 }
 
+/// 2つ目のセクションヘッダーの行オフセットに上余白が含まれることを検証する。
 #[test]
 fn test_section_header_row_offsets_include_top_margin_for_second_header() {
     let mut app = make_test_app_for_tabs();
@@ -1840,6 +1880,7 @@ fn test_section_header_row_offsets_include_top_margin_for_second_header() {
     let _ = app.view_file_list();
 }
 
+/// スナップショット読み込み後に古いスクロール位置がクランプされ、描画がパニックしないことを検証する。
 #[test]
 fn test_snapshot_loaded_clamps_stale_scroll_offset_and_views_without_panic() {
     let mut app = make_test_app_for_tabs();
@@ -1858,6 +1899,7 @@ fn test_snapshot_loaded_clamps_stale_scroll_offset_and_views_without_panic() {
     let _ = app.view_file_list();
 }
 
+/// セクション折りたたみで高さが縮んだ際にスクロール位置がクランプされることを検証する。
 #[test]
 fn test_toggle_section_clamps_scroll_offset_when_height_shrinks() {
     let mut app = make_test_app_for_tabs();
@@ -1878,6 +1920,7 @@ fn test_toggle_section_clamps_scroll_offset_when_height_shrinks() {
     assert_eq!(app.scroll_offset_y, 0.0);
 }
 
+/// タブごとに異なる `scroll_id` が返されることを検証する。
 #[test]
 fn test_current_scroll_id_differs_per_tab() {
     let mut app = make_test_app_for_tabs();

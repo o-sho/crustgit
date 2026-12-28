@@ -236,16 +236,20 @@ pub fn is_no_local_changes_output(stdout: &[u8], stderr: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    /// `git stash push` の出力から「保存するローカル変更なし」を stdout / stderr 両方で判定できることを検証する。
     #[test]
     fn test_is_no_local_changes_output() {
+        // stdout に含まれる場合
         assert!(is_no_local_changes_output(
             b"No local changes to save\n",
             b""
         ));
+        // stderr に含まれる場合
         assert!(is_no_local_changes_output(
             b"",
             b"No local changes to save\n"
         ));
+        // 正常にスタッシュが作成された場合
         assert!(!is_no_local_changes_output(
             b"Saved working directory and index state WIP on main: abcdef0 msg\n",
             b""

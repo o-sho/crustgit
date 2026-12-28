@@ -21,6 +21,7 @@ fn new_test_logs_app() -> LogsViewApp {
 
 // --- logs.rs 由来テスト ---
 
+/// エクスポート先パスの解決がディレクトリ構造を保持することを検証する。
 #[test]
 fn test_resolve_export_target_path_preserves_structure() {
     let dest = Path::new("/tmp/export/selected");
@@ -38,6 +39,7 @@ fn test_resolve_export_target_path_preserves_structure() {
     assert!(resolve_export_target_path(dest, "C:\\Windows\\win.ini").is_err());
 }
 
+/// Windows 相対パスのバリデーション（不正文字・予約名・パストラバーサル等）を検証する。
 #[test]
 fn test_validate_windows_rel_path() {
     assert!(validate_windows_rel_path(Path::new("src/views/logs.rs")).is_ok());
@@ -52,6 +54,7 @@ fn test_validate_windows_rel_path() {
     assert!(validate_windows_rel_path(Path::new(&long_seg)).is_err());
 }
 
+/// Windows 長大パス接頭辞（`\\?\`）のフォーマット変換を検証する。
 #[test]
 fn test_format_windows_long_path_str() {
     assert_eq!(
@@ -72,6 +75,7 @@ fn test_format_windows_long_path_str() {
     );
 }
 
+/// エクスポート時の I/O エラー詳細メッセージの整形を検証する。
 #[test]
 fn test_format_export_io_error_detail() {
     let short_path = Path::new(r"C:\out\a.txt");
@@ -124,6 +128,7 @@ fn test_format_export_io_error_detail() {
     assert!(err_perm.contains("Access denied"));
 }
 
+/// コミットファイルのエクスポート処理（単一・複数・エラーケース）を検証する。
 #[test]
 fn test_export_commit_files_sync_single_multi_and_errors() {
     let root = crate::test_support::TestTempDir::new("crustgit_test_export");
@@ -241,6 +246,7 @@ fn make_test_commit(hash: &str, parents: Vec<&str>) -> CommitEntry {
     }
 }
 
+/// ログ差分表示のリビジョン解決（通常コミット・ルート・マージ・複数選択）を検証する。
 #[test]
 fn test_resolve_log_diff_revisions_single_root_merge_and_multi() {
     assert!(resolve_log_diff_revisions(&[], false, false).is_none());
@@ -308,6 +314,7 @@ fn test_resolve_log_diff_revisions_single_root_merge_and_multi() {
     assert!(!res.remerge_diff);
 }
 
+/// ログ一覧の仮想スクロールウィンドウ計算の境界値を検証する。
 #[test]
 fn test_compute_virtual_window_boundaries() {
     // 空リスト
@@ -336,6 +343,7 @@ fn test_compute_virtual_window_boundaries() {
     assert_eq!(bot, 0.0);
 }
 
+/// 指定コミットを表示範囲に収めるスクロールオフセット計算を検証する。
 #[test]
 fn test_compute_commit_scroll_offset() {
     // 空リスト
@@ -355,6 +363,7 @@ fn test_compute_commit_scroll_offset() {
     assert_eq!(compute_commit_scroll_offset(3, 5, 22.0, 220.0), 0.0);
 }
 
+/// 特殊表示モード切替時にフィルタ条件が保存・復元されることを検証する。
 #[test]
 fn test_special_view_mode_saves_and_restores_filters() {
     let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
@@ -420,6 +429,7 @@ fn test_special_view_mode_saves_and_restores_filters() {
     assert!(app.saved_filters.is_none());
 }
 
+/// ログ再読み込み時の選択コミット・スクロール位置の復元とフォールバックを検証する。
 #[test]
 fn test_logs_loaded_restore_selection_and_scroll_and_fallback() {
     let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
@@ -500,6 +510,7 @@ fn move_to_parent_commit_selects_in_list_or_falls_back_to_surrounding() {
     );
 }
 
+/// 計測幅に基づくテキストの省略表示（`...`）を検証する。
 #[test]
 fn test_fit_text_with_ellipsis_respects_measured_width() {
     use crate::views::components::table_utils::fit_text_with_ellipsis;
@@ -519,6 +530,7 @@ fn test_fit_text_with_ellipsis_respects_measured_width() {
     assert!(measure_text_width(&fitted, font, size) <= target_w + 0.01);
 }
 
+/// ファイル一覧カラムのダブルクリックによる幅拡張と元幅へのトグル復帰を検証する。
 #[test]
 fn test_files_col_double_click_expands_and_toggles_back() {
     let mut app = new_test_logs_app();
@@ -573,6 +585,7 @@ fn test_files_col_double_click_expands_and_toggles_back() {
     assert!(app.files_table_cols.file_col_width.is_none());
 }
 
+/// ファイルテーブルの各カラム初期幅が潰れない（正の最小幅を持つ）ことを検証する。
 #[test]
 fn test_files_table_columns_initial_widths_never_collapse() {
     let cols = FilesTableColumns::new(1000.0);
@@ -584,6 +597,7 @@ fn test_files_table_columns_initial_widths_never_collapse() {
     assert!(total > 800.0 && total <= 1000.0);
 }
 
+/// ファイル読み込み中フラグのライフサイクルと、読み込み中のクリック抑止を検証する。
 #[test]
 fn test_is_loading_files_lifecycle_and_click_blocking() {
     let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
@@ -669,6 +683,7 @@ fn test_is_loading_files_lifecycle_and_click_blocking() {
     assert!(!app.is_loading_files);
 }
 
+/// ファイル行フォーマットでサブモジュール表示がバイナリ表示より優先されることを検証する。
 #[test]
 fn test_format_file_row_fields_submodule_takes_priority_over_binary() {
     let f = LogFileChange {
@@ -686,6 +701,7 @@ fn test_format_file_row_fields_submodule_takes_priority_over_binary() {
     assert_eq!(changes_str, "Submodule");
 }
 
+/// ファイル一覧のファイル名 / ディレクトリ名ソートとソート解除を検証する。
 #[test]
 fn test_files_sort_by_file_and_directory_and_clear() {
     let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
@@ -741,6 +757,7 @@ fn test_files_sort_by_file_and_directory_and_clear() {
     assert_eq!(app.cached_filtered_files, vec![0, 3, 1]);
 }
 
+/// ファイル一覧の Shift 範囲選択がソート後の表示順に従うことを検証する。
 #[test]
 fn test_files_shift_selection_follows_sorted_display_order() {
     let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
@@ -775,6 +792,7 @@ fn test_files_shift_selection_follows_sorted_display_order() {
     assert_eq!(app.file_selection.sorted_indices(), vec![0, 2, 3]);
 }
 
+/// 対象ドロップダウンの幅計算が上下限内に収まることを検証する。
 #[test]
 fn test_compute_target_dropdown_width_bounds() {
     let ja_scope = tr(Lang::Ja, TextKey::ShowOutOfScope);
@@ -799,6 +817,7 @@ fn test_compute_target_dropdown_width_bounds() {
     assert!((120.0..=320.0).contains(&w_min));
 }
 
+/// 対象ドロップダウンキャッシュが長いブランチ名を表示用に省略しつつ元の値を保持することを検証する。
 #[test]
 fn test_target_options_cache_ellipsizes_long_branches_and_preserves_value() {
     let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
@@ -838,6 +857,7 @@ fn test_target_options_cache_ellipsizes_long_branches_and_preserves_value() {
     assert!(app.cached_selected_target.label.ends_with("..."));
 }
 
+/// Escape キーでオーバーレイが優先順位どおりに閉じ、リフレッシュを抑止することを検証する。
 #[test]
 fn test_escape_closes_overlays_in_priority_order_and_blocks_refresh() {
     let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
@@ -893,6 +913,7 @@ fn test_escape_closes_overlays_in_priority_order_and_blocks_refresh() {
     assert!(!app.has_open_modal());
 }
 
+/// Enter キーが他モーダルに干渉せず結果モーダルを閉じることを検証する。
 #[test]
 fn test_enter_closes_result_modal_without_interfering_with_other_modals() {
     let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
@@ -937,6 +958,7 @@ fn test_enter_closes_result_modal_without_interfering_with_other_modals() {
     assert!(app.result_modal.is_none());
 }
 
+/// ビジーオーバーレイ中の操作ガードとエクスポート完了時のフラグリセットを検証する。
 #[test]
 fn test_busy_overlay_guards_and_export_finished_resets_flag() {
     let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
@@ -977,6 +999,7 @@ fn test_busy_overlay_guards_and_export_finished_resets_flag() {
     assert!(!app.is_busy());
 }
 
+/// パス検索ツールチップ付きのログ画面がパニックなく描画されることを検証する。
 #[test]
 fn test_logs_view_renders_with_path_search_tooltip() {
     let mut app = new_test_logs_app();
@@ -1000,6 +1023,7 @@ fn dummy_commit(hash: &str) -> CommitEntry {
     }
 }
 
+/// revert / cherry-pick 実行時の複数コミットの並び順制御を検証する。
 #[test]
 fn test_order_commits_for_revert_and_cherry_pick() {
     let c1 = dummy_commit("1111111111111111111111111111111111111111");
@@ -1025,6 +1049,7 @@ fn test_order_commits_for_revert_and_cherry_pick() {
     );
 }
 
+/// Git シェル経由で実行する実行ファイルパスの正規化を検証する。
 #[test]
 fn test_normalize_exe_for_git_sh() {
     let p = Path::new(r"C:\Program Files\CrustGit\crustgit.exe");
@@ -1034,6 +1059,7 @@ fn test_normalize_exe_for_git_sh() {
     );
 }
 
+/// 指定コミットが HEAD の first-parent 履歴上にあるかどうかの判定を検証する。
 #[test]
 fn test_is_on_head_first_parent() {
     let dir = crate::test_support::TestTempDir::new("crustgit_test_first_parent");
@@ -1092,6 +1118,7 @@ fn test_is_on_head_first_parent() {
 
 }
 
+/// 前進・分岐した履歴における HEAD first-parent 判定を検証する。
 #[test]
 fn test_is_on_head_first_parent_forward_and_diverged() {
     let dir = crate::test_support::TestTempDir::new("crustgit_test_first_parent_fwd");
@@ -1209,6 +1236,7 @@ fn test_is_on_head_first_parent_forward_and_diverged() {
 
 }
 
+/// `invalidate_cache` がログ画面のキャッシュ状態を正しく破棄することを検証する。
 #[test]
 fn test_invalidate_cache() {
     let mut ctrl = LogsActionController::new();
@@ -1236,6 +1264,7 @@ fn test_invalidate_cache() {
 
 // --- logs_data.rs 由来テスト ---
 
+/// decoration 文字列から ref バッジ（HEAD / ブランチ / リモート / タグ）のパースを検証する。
 #[test]
 fn test_parse_ref_badges() {
     let badges = parse_ref_badges(
@@ -1261,6 +1290,7 @@ fn test_parse_ref_badges() {
     );
 }
 
+/// 複数行メッセージやマージコミットを含む `git log` 出力のパースを検証する。
 #[test]
 fn test_parse_commit_log_output_multiline_and_merge() {
     let rec1 = b"1111111111111111111111111111111111111111\x1f0000000000000000000000000000000000000000 2222222222222222222222222222222222222222\x1fHEAD -> refs/heads/main, refs/remotes/origin/main, tag: refs/tags/v2.0\x1fMerge branch 'feat'\x1fline1\nline2\n\x1fAlice\x1falice@example.com\x1f2026/11/29 12:00:00\0";
@@ -1281,6 +1311,7 @@ fn test_parse_commit_log_output_multiline_and_merge() {
     );
 }
 
+/// マージ解決コミットの変更ファイル取得に remerge diff が使われることを検証する。
 #[test]
 fn test_fetch_merge_resolution_file_changes_uses_remerge_diff() {
     let base = crate::test_support::TestTempDir::new("crustgit_test_remerge_list");
@@ -1340,6 +1371,7 @@ fn test_fetch_merge_resolution_file_changes_uses_remerge_diff() {
 
 }
 
+/// `git diff-tree` 出力からのリネームおよびバイナリファイル変更のパースを検証する。
 #[test]
 fn test_parse_diff_tree_outputs_rename_and_binary() {
     let ns = b"R100\0old/file.rs\0new/file.rs\0M\0assets/logo.png\0";
@@ -1363,6 +1395,7 @@ fn test_parse_diff_tree_outputs_rename_and_binary() {
     assert!(changes[1].is_binary);
 }
 
+/// remerge diff の変更ファイル正規化（コンフリクト接尾辞の除去と重複マージ）を検証する。
 #[test]
 fn test_normalize_remerge_file_changes_strips_conflict_suffixes_and_merges() {
     let input = vec![
@@ -1441,6 +1474,7 @@ fn test_normalize_remerge_file_changes_strips_conflict_suffixes_and_merges() {
     assert_eq!(out[3].path, "backup.txt~");
 }
 
+/// `raw -z` からサブモジュールパス抽出時に、ハッシュ文字列への誤一致（衝突）を無視することを検証する。
 #[test]
 fn test_parse_submodule_paths_from_raw_z_ignores_hash_collision() {
     let raw = b":100644 100644 abc160000def def160000abc M\0src/main.rs\0:160000 160000 1111111 2222222 M\0libs/sub\0";
@@ -1463,6 +1497,7 @@ fn make_dummy_commit(full_hash: &str) -> CommitEntry {
     }
 }
 
+/// 対象コミット前後を結合した際に中心インデックスが正しく返ることを検証する。
 #[test]
 fn test_combine_surrounding_commits_returns_center_idx() {
     let newer = vec![
@@ -1481,6 +1516,7 @@ fn test_combine_surrounding_commits_returns_center_idx() {
     assert_eq!(combined[2].full_hash, center_hash);
 }
 
+/// 対象コミットが見つからない場合に `combine_surrounding_commits` が None を返すことを検証する。
 #[test]
 fn test_combine_surrounding_commits_missing_center_returns_none() {
     let newer = vec![make_dummy_commit("aaaaaaa111111111111111111111111111111111")];
@@ -1495,6 +1531,7 @@ fn test_combine_surrounding_commits_missing_center_returns_none() {
     assert_eq!(center_idx, None);
 }
 
+/// `LogFileChange::is_deleted` が削除系ステータスを正しく判定することを検証する。
 #[test]
 fn test_log_file_change_is_deleted() {
     let make = |status: &str| LogFileChange {
@@ -1513,6 +1550,7 @@ fn test_log_file_change_is_deleted() {
     assert!(!make("").is_deleted());
 }
 
+/// マージコミットの変更ファイル一覧取得を検証する。
 #[test]
 fn test_fetch_commit_file_changes_merge_commit() {
     let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_merge");
@@ -1559,6 +1597,7 @@ fn test_fetch_commit_file_changes_merge_commit() {
     assert_eq!(changes[0].status, "A");
 }
 
+/// コンフリクト解決済みマージコミットで変更ファイルが重複なく取得されることを検証する。
 #[test]
 fn test_fetch_commit_file_changes_conflict_resolved_merge_no_duplicates() {
     let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_merge_conflict");
@@ -1616,6 +1655,7 @@ fn test_fetch_commit_file_changes_conflict_resolved_merge_no_duplicates() {
     assert_eq!(changes[0].status, "M");
 }
 
+/// 複数コミット選択時の変更ファイル取得（2点比較 vs 親コミット含有）の違いを検証する。
 #[test]
 fn test_fetch_commit_file_changes_multi_commit_two_point_vs_include_parent() {
     let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_multi_diff");
@@ -1666,6 +1706,7 @@ fn test_fetch_commit_file_changes_multi_commit_two_point_vs_include_parent() {
     assert_eq!(paths, vec!["newest.txt", "oldest.txt"]);
 }
 
+/// first-parent ハッシュ集合の取得結果を検証する。
 #[test]
 fn test_fetch_first_parent_hashes() {
     let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_first_parent");
@@ -1716,6 +1757,7 @@ fn test_fetch_first_parent_hashes() {
     assert!(!fp_limited.contains(&f1));
 }
 
+/// ハッシュ接頭辞検索および取得上限を超えるコミットの検索を検証する。
 #[test]
 fn test_fetch_commit_logs_hash_search_prefix_and_beyond_limit() {
     let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_hash_search");
@@ -1841,6 +1883,7 @@ fn test_fetch_commit_logs_hash_search_prefix_and_beyond_limit() {
 
 }
 
+/// 同名タグが存在する場合でもブランチ解決でブランチ（`refs/heads/`）が優先されることを検証する。
 #[test]
 fn test_resolve_branch_full_ref_prefers_branch_over_same_name_tag() {
     let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_same_name_ref");
@@ -1913,6 +1956,7 @@ fn test_resolve_branch_full_ref_prefers_branch_over_same_name_tag() {
 
 }
 
+/// リモート ref 判定が完全修飾名・短縮名の両方を正しく扱うことを検証する。
 #[test]
 fn test_is_remote_ref_handles_full_and_short_refs() {
     let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_is_remote_ref");
@@ -1950,6 +1994,7 @@ fn test_is_remote_ref_handles_full_and_short_refs() {
 
 }
 
+/// 同名タグがある状況での upstream ブランチ解決を検証する。
 #[test]
 fn test_resolve_upstream_branch_with_same_name_tag() {
     let base_dir = crate::test_support::TestTempDir::new("crustgit_test_upstream_same_name");
@@ -2008,6 +2053,7 @@ fn test_resolve_upstream_branch_with_same_name_tag() {
 
 }
 
+/// 同名タグが存在するリポジトリでのログヘッダースナップショット取得を検証する。
 #[test]
 fn test_fetch_logs_header_snapshot_branches_with_same_name_tag() {
     let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_snapshot_same_name_tag");
@@ -2075,6 +2121,7 @@ fn test_fetch_logs_header_snapshot_branches_with_same_name_tag() {
 
 }
 
+/// 2件目の cherry-pick がコンフリクト以外の理由で失敗した際のハンドリングを検証する。
 #[test]
 fn test_run_cherry_pick_sync_second_commit_non_conflict_failure() {
     let dir = crate::test_support::TestTempDir::new("crustgit_test_cp_partial_fail");
@@ -2158,6 +2205,7 @@ fn test_run_cherry_pick_sync_second_commit_non_conflict_failure() {
     );
 }
 
+/// コマンド出力整形時のサニタイズと URL 認証情報のマスク処理を検証する。
 #[test]
 fn test_format_command_output_sanitizes_and_masks_url_credentials() {
     #[cfg(unix)]
@@ -2181,6 +2229,7 @@ fn test_format_command_output_sanitizes_and_masks_url_credentials() {
     assert!(formatted.contains("https://***@example.com/org/repo.git/"));
 }
 
+/// アクション対象コミット生成時にマージコミットフラグ `is_merge` が正しく設定されることを検証する。
 #[test]
 fn test_action_commit_target_sets_is_merge() {
     let normal = make_test_commit("1111111111111111111111111111111111111111", vec!["0000000"]);
@@ -2192,6 +2241,7 @@ fn test_action_commit_target_sets_is_merge() {
     assert!(ActionCommitTarget::from(&merge).is_merge);
 }
 
+/// revert 実行時にマージコミットのみに `-m 1` が付与されることを検証する。
 #[test]
 fn test_run_revert_sync_applies_m1_only_to_merge_commit() {
     let dir = crate::test_support::TestTempDir::new("crustgit_test_revert_mixed_merge");
@@ -2277,6 +2327,7 @@ fn test_run_revert_sync_applies_m1_only_to_merge_commit() {
 
 }
 
+/// アクション結果サマリーのクリップボードコピー用テキスト生成を検証する。
 #[test]
 fn test_action_result_summary_to_clipboard_text() {
     let summary = ActionResultSummary {
@@ -2307,6 +2358,7 @@ fn test_action_result_summary_to_clipboard_text() {
     assert!(text.contains("> git cherry-pick -x\nCONFLICT"));
 }
 
+/// 結果モーダルの初期詳細展開状態（`details_expanded`）の判定を検証する。
 #[test]
 fn test_result_modal_state_initial_details_expanded() {
     let step = ActionStepResult {
@@ -2355,6 +2407,7 @@ fn test_result_modal_state_initial_details_expanded() {
     assert!(!make(ActionResultStatus::Partial, vec![], Some("  \r\n")).details_expanded);
 }
 
+/// アクション結果ステータスと重要度（severity）の対応マッピングを検証する。
 #[test]
 fn test_action_result_status_severity_mapping() {
     assert_eq!(
@@ -2379,6 +2432,7 @@ fn test_action_result_status_severity_mapping() {
     );
 }
 
+/// 実コンフリクト発生時の cherry-pick が `CHERRY_PICK_HEAD` を保持したまま中断することを検証する。
 #[test]
 fn test_run_cherry_pick_sync_real_conflict_keeps_cherry_pick_head() {
     use crate::git::status::SpecialStatus;
@@ -2460,6 +2514,7 @@ fn test_run_cherry_pick_sync_real_conflict_keeps_cherry_pick_head() {
     );
 }
 
+/// 実コンフリクト発生時の revert が `REVERT_HEAD` を保持したまま中断することを検証する。
 #[test]
 fn test_run_revert_sync_real_conflict_keeps_revert_head() {
     use crate::git::status::SpecialStatus;
@@ -2523,6 +2578,7 @@ fn test_run_revert_sync_real_conflict_keeps_revert_head() {
     );
 }
 
+/// コンフリクト以外の revert 失敗時に `REVERT_HEAD` が abort されることを検証する。
 #[test]
 fn test_run_revert_sync_non_conflict_failure_aborts_revert_head() {
     use crate::test_support::TestTempDir;
@@ -2577,6 +2633,7 @@ fn test_run_revert_sync_non_conflict_failure_aborts_revert_head() {
     );
 }
 
+/// HEAD コミットのメッセージ編集実行と各ガード条件を検証する。
 #[test]
 fn test_run_edit_message_sync_head_and_guards() {
     use crate::test_support::TestTempDir;
@@ -2644,6 +2701,7 @@ fn test_run_edit_message_sync_head_and_guards() {
     // current_exe() がテストバイナリ自身になるユニットテスト単体では実行困難。
 }
 
+/// パス検索用 pathspec 引数の構築を検証する。
 #[test]
 fn test_build_path_search_pathspec() {
     // 通常クエリ・バックスラッシュ正規化・先頭 ./ / 除去
@@ -2720,6 +2778,7 @@ fn test_build_path_search_pathspec() {
     );
 }
 
+/// パス検索および固定文字列（`--fixed-strings`）検索でのコミットログ取得を検証する。
 #[test]
 fn test_fetch_commit_logs_path_and_fixed_strings_search() {
     let dir = crate::test_support::TestTempDir::new("crustgit_test_logs_path_search");
@@ -2820,6 +2879,7 @@ fn test_fetch_commit_logs_path_and_fixed_strings_search() {
     assert_eq!(res[0].subject, "[WIP] add nested file");
 }
 
+/// バッチでの変更ファイル取得結果が単体取得結果と一致することを検証する。
 #[test]
 fn test_fetch_commit_file_changes_batch_matches_single() {
     let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_diff_tree_batch");
@@ -2891,6 +2951,7 @@ fn test_fetch_commit_file_changes_batch_matches_single() {
     assert!(fetch_commit_file_changes_batch(&repo_dir, &[]).unwrap().is_empty());
 }
 
+/// 詳細コピーの上限超過時に通知を表示し、画面状態をアイドルに維持することを検証する。
 #[test]
 fn test_copy_details_limit_exceeded_shows_notice_and_keeps_idle() {
     let mut app = new_test_logs_app();

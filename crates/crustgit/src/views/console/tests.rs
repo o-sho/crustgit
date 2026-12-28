@@ -5,6 +5,7 @@ use std::path::Path;
 use super::data::*;
 use super::*;
 
+/// Git URL 判定が有効な URL を受け入れ、オプション注入（`--`）や `ext::` プロトコル・改行混入を拒否することを検証する。
 #[test]
 fn test_is_git_url() {
     assert!(is_git_url("https://github.com/user/repo.git"));
@@ -16,6 +17,7 @@ fn test_is_git_url() {
     assert!(!is_git_url("https://github.com/user/repo.git\n--upload-pack=evil"));
 }
 
+/// URL からリポジトリ名を抽出し、空文字・ハイフン始まり・`..` を拒否することを検証する。
 #[test]
 fn test_extract_repo_name() {
     assert_eq!(
@@ -31,6 +33,7 @@ fn test_extract_repo_name() {
     assert_eq!(extract_repo_name("https://example.com/.."), None);
 }
 
+/// `git clone` コマンド生成が `--` 区切りと `--branch` / `--single-branch` 指定・入力バリデーションを満たすことを検証する。
 #[test]
 fn test_console_clone_build_commands_uses_double_dash_and_validates() {
     let mut view = ConsoleView::new(
@@ -135,6 +138,7 @@ fn test_console_clone_build_commands_uses_double_dash_and_validates() {
     assert!(view.build_git_commands().is_err());
 }
 
+/// Switch / Merge / DeleteRemoteBranch / Push の各コマンド生成で `--` 区切りが正しく付与されることを検証する。
 #[test]
 fn test_console_push_switch_merge_delete_remote_branch_double_dash() {
     let mut view = ConsoleView::new(
@@ -290,6 +294,7 @@ fn test_console_push_switch_merge_delete_remote_branch_double_dash() {
     );
 }
 
+/// `cleanup_target_arg` がリポジトリルートでは None、サブディレクトリでは相対パスを返すことを検証する。
 #[test]
 fn test_cleanup_target_arg() {
     assert_eq!(
@@ -302,6 +307,7 @@ fn test_cleanup_target_arg() {
     );
 }
 
+/// `git push` 出力から rejected エラー（non-fast-forward 等）を検出できることを検証する。
 #[test]
 fn test_detect_push_rejected() {
     assert!(detect_push_rejected(&[
@@ -310,6 +316,7 @@ fn test_detect_push_rejected() {
     assert!(!detect_push_rejected(&["Everything up-to-date".to_string()]));
 }
 
+/// 各 `ConsoleMode` について、認証情報（askpass）を必要とするかどうかが正しく判定されることを検証する。
 #[test]
 fn test_console_mode_requires_askpass() {
     assert!(ConsoleMode::Clone {
@@ -389,6 +396,7 @@ fn test_console_mode_requires_askpass() {
     .requires_askpass());
 }
 
+/// 各 `ConsoleMode` について、インデックスロックを必要とするかどうかが正しく判定されることを検証する。
 #[test]
 fn test_console_mode_requires_index_lock() {
     assert!(!ConsoleMode::Push {
@@ -468,6 +476,7 @@ fn test_console_mode_requires_index_lock() {
     .requires_index_lock());
 }
 
+/// `git fetch` コマンド生成時の各オプション組み合わせと、`--prune-tags` の `--prune` 依存制御を検証する。
 #[test]
 fn test_fetch_build_git_commands_and_prune_tags_dependency() {
     let tmp = crate::test_support::TestTempDir::new("crustgit_console_fetch");
@@ -571,6 +580,7 @@ fn test_fetch_build_git_commands_and_prune_tags_dependency() {
     );
 }
 
+/// `git pull` コマンド生成時の `--ff-only` / `--rebase` 排他制御と完了後の操作無視を検証する。
 #[test]
 fn test_pull_build_git_commands() {
     let tmp = crate::test_support::TestTempDir::new("crustgit_console_pull");
@@ -668,6 +678,7 @@ fn test_pull_build_git_commands() {
     );
 }
 
+/// `git pull` 出力からコンフリクト（通常マージおよび autostash、ANSI 色付き含む）を検出できることを検証する。
 #[test]
 fn test_detect_pull_conflict() {
     assert!(detect_pull_conflict(&[
@@ -681,6 +692,7 @@ fn test_detect_pull_conflict() {
     ]));
 }
 
+/// `git pull --autostash` が exit_code 0 でもコンフリクト文言があれば `pull_conflict_detected` が立つことを検証する。
 #[test]
 fn test_pull_autostash_conflict_with_exit_code_zero_sets_flag() {
     let mut view = ConsoleView::new(
@@ -717,6 +729,7 @@ fn test_pull_autostash_conflict_with_exit_code_zero_sets_flag() {
     assert!(!ok_view.pull_conflict_detected);
 }
 
+/// 対象ブランチ / タグ指定時の `git push` コマンド生成と、非カレントブランチ拒否時の Pull 提案抑止を検証する。
 #[test]
 fn test_push_target_branch_and_tag_build_commands() {
     let mut branch_view = ConsoleView::new(

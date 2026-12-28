@@ -730,6 +730,7 @@ fn fetch_working_tree_counts(submod_dir: &Path) -> WorkingTreeCounts {
 mod tests {
     use super::*;
 
+    /// サブモジュールコミット差分の表示フォーマット（変更あり / None / 未初期化）と `git log` 出力パースを検証する。
     #[test]
     fn test_pointer_changed_and_unchanged_formatting() {
         let left = SubmoduleCommitInfo {
@@ -747,6 +748,7 @@ mod tests {
             subject: "Add feature".to_string(),
         };
 
+        // 変更前(-)・変更後(+)・存在しない(None)それぞれのフォーマット確認
         assert_ne!(left.full_hash, right.full_hash);
         assert_eq!(
             format_commit_lines("-", Some(&left)),
@@ -782,8 +784,10 @@ mod tests {
         );
     }
 
+    /// サブモジュールの `git status --porcelain` 出力から変更件数・未追跡件数とバッジ文言が正しく生成されることを検証する。
     #[test]
     fn test_working_tree_dirty_counts() {
+        // 変更・未追跡の両方がある場合
         let porcelain = " M src/lib.rs\nM  Cargo.toml\n?? temp.txt\n?? dir/\n";
         let counts = parse_porcelain_counts(porcelain);
         assert_eq!(counts.modified_count, 2);
@@ -793,16 +797,20 @@ mod tests {
             "Modified: 2 / Untracked: 2"
         );
 
+        // 変更のみの場合
         let only_mod = parse_porcelain_counts(" M src/lib.rs\n");
         assert_eq!(format_wt_badge_text(only_mod), "Modified: 1");
 
+        // 未追跡のみの場合
         let only_untracked = parse_porcelain_counts("?? new.txt\n");
         assert_eq!(format_wt_badge_text(only_untracked), "Untracked: 1");
 
+        // クリーンな場合は空文字
         let clean = parse_porcelain_counts("");
         assert_eq!(format_wt_badge_text(clean), "");
     }
 
+    /// サブモジュールの初期化状態・追加/削除/更新に応じた未初期化バナーの表示条件を検証する。
     #[test]
     fn test_should_show_uninitialized_banner() {
         let make_commit = |hash: &str| SubmoduleCommitInfo {

@@ -1718,6 +1718,7 @@ fn format_file_badge(fmt: &FileFormat) -> String {
 mod tests {
     use super::*;
 
+    /// 標準的なコンフリクトマーカー（`<<<<<<<` / `=======` / `>>>>>>>`）が Normal / Conflict チャンクに正しくパースされることを検証する。
     #[test]
     fn test_parse_standard_conflict_markers() {
         let input = "before\n<<<<<<< HEAD\nours_line\n=======\ntheirs_line\n>>>>>>> feature\nafter\n";
@@ -1752,6 +1753,7 @@ mod tests {
         );
     }
 
+    /// zdiff3 形式（`|||||||` base セクション付き）のコンフリクトマーカーが正しくパースされることを検証する。
     #[test]
     fn test_parse_zdiff3_conflict_markers() {
         let input = "<<<<<<< HEAD\nours_1\n||||||| base_commit\nbase_1\n=======\ntheirs_1\n>>>>>>> branch\n";
@@ -1773,6 +1775,7 @@ mod tests {
         }
     }
 
+    /// マージ結果の結合・再エンコード時に BOM・CRLF・Shift_JIS が保持されることを検証する。
     #[test]
     fn test_assemble_and_encode_preserves_bom_crlf_and_sjis() {
         let fmt_utf8_bom_crlf = FileFormat {
@@ -1817,6 +1820,7 @@ mod tests {
         assert_eq!(sjis_bytes, vec![0x83, 0x65, 0x83, 0x58, 0x83, 0x67]);
     }
 
+    /// 閉じマーカー（`>>>>>>>`）が欠落した不正なコンフリクトで `malformed=true` が返ることを検証する。
     #[test]
     fn test_parse_malformed_conflict_missing_closing_marker() {
         let input = "<<<<<<< HEAD\nours_line\n=======\ntheirs_line\n";
@@ -1825,6 +1829,7 @@ mod tests {
         assert_eq!(chunks.len(), 1);
     }
 
+    /// Shift_JIS と UTF-8 が混在したコンフリクトバイト列でも損失なくデコード・パースできることを検証する。
     #[test]
     fn test_parse_mixed_sjis_and_utf8_conflict_bytes() {
         let (sjis_normal, _, _) = SHIFT_JIS.encode("共通");
@@ -1855,6 +1860,7 @@ mod tests {
         }
     }
 
+    /// theirs 行末に閉じマーカーが連結されたケース（改行なし）でも正しく分離パースされることを検証する。
     #[test]
     fn test_parse_inline_theirs_closing_marker() {
         let input = "<<<<<<< HEAD\nours_line\n=======\ntheirs_line>>>>>>> 982b2c1 (msg)\nafter\n";
@@ -1880,6 +1886,7 @@ mod tests {
         }
     }
 
+    /// コンフリクトカードのレイアウトキャッシュ再構築で、件数・未解決一覧・Y座標が重複なく単調増加になることを検証する。
     #[test]
     fn test_compute_conflict_card_height_and_layout_cache() {
         let mut input = String::new();
@@ -1936,6 +1943,7 @@ mod tests {
         }
     }
 
+    /// 表示用サニタイズではタブ展開・制御文字除去を行う一方、マージ結果の結合時には元のタブ文字を保持することを検証する。
     #[test]
     fn test_sanitize_display_line_and_preserve_tabs_on_assemble() {
         // タブ・制御文字を含まない場合は Borrowed を返す
@@ -1961,6 +1969,7 @@ mod tests {
         assert_eq!(assembled, "\tbefore\n\tours_tab\n\tafter");
     }
 
+    /// `SanitizedLineOverrides` がクリーン行を借用し、タブ・制御文字を含む行のみ変換キャッシュすることを検証する。
     #[test]
     fn test_sanitized_line_overrides_borrows_clean_and_caches_dirty() {
         let clean_lines = vec!["alpha".to_string(), "beta".to_string()];
@@ -1983,6 +1992,7 @@ mod tests {
         assert_eq!(mixed_lines[1], "\tindented\x07");
     }
 
+    /// ビューポート Y 範囲に対する可視行レンジ計算（空・範囲外・先頭/中間/末尾クランプ）を検証する。
     #[test]
     fn test_compute_visible_line_range() {
         // 空セクション
@@ -2001,6 +2011,7 @@ mod tests {
         assert_eq!(compute_visible_line_range(100, 100.0, 1810.0, 2500.0), (95, 100));
     }
 
+    /// `rebuild_conflict_display_cache` がタイトル文字列とサニタイズ済み行キャッシュを正しく生成することを検証する。
     #[test]
     fn test_rebuild_conflict_display_cache() {
         let input = "<<<<<<< HEAD\n\tours_tab\n||||||| base_sha\nbase_line\n=======\ntheirs_line\n>>>>>>> feat\n";

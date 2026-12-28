@@ -179,9 +179,12 @@ pub fn is_username_prompt(prompt: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// askpass のプロンプト文字列がユーザー名入力要求かどうかを判定できることを検証する。
     #[test]
     fn test_is_username_prompt() {
+        // ユーザー名プロンプトは true
         assert!(is_username_prompt("Username for 'https://github.com':"));
+        // パスワード / SSH パスフレーズプロンプトは false
         assert!(!is_username_prompt("Password for 'https://user@github.com':"));
         assert!(!is_username_prompt("Enter passphrase for key '/c/Users/foo/.ssh/id_ed25519':"));
     }

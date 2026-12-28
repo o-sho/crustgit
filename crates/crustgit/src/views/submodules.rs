@@ -1058,6 +1058,7 @@ pub fn run_submodules_view(working_dir: PathBuf) {
 mod tests {
     use super::*;
 
+    /// `git submodule status` の全ステータス接頭辞（Synced / Uninitialized / Modified / Conflict）が正しくパースされることを検証する。
     #[test]
     fn parse_submodule_status_lines_all_statuses() {
         let stdout = concat!(
@@ -1094,6 +1095,7 @@ mod tests {
         );
     }
 
+    /// パスに空白を含むサブモジュール行の解析と、空行・不正行のスキップを検証する。
     #[test]
     fn parse_submodule_status_lines_spaces_in_path_and_invalid_lines() {
         let stdout = "\n   \ninvalid_line_without_space\n 5555555555555555555555555555555555555555 libs/my sub (v1.0)\n+6666666666666666666666666666666666666666 libs/with space (heads/dev)\n";
@@ -1115,6 +1117,7 @@ mod tests {
         );
     }
 
+    /// `.gitmodules` 出力からサブモジュールパスと追跡ブランチの対応マップを生成し、ブランチ未設定や不正行を除外することを検証する。
     #[test]
     fn parse_gitmodules_branches_maps_paths_and_handles_missing_branch() {
         let stdout = "\
@@ -1135,6 +1138,7 @@ invalid-line-without-space
         assert!(!map.contains_key("deps/no-branch"));
     }
 
+    /// サブモジュールコミットのツールチップ生成時に、タブのスペース展開や制御文字のサニタイズが行われることを検証する。
     #[test]
     fn format_submodule_commit_tooltip_basic_and_sanitize() {
         let stdout = "Alice\tDev\x1f0123456789abcdef\x1f2026/12/27 10:20:30\x1fInitial\x07\tcommit\n";
@@ -1145,6 +1149,7 @@ invalid-line-without-space
         );
     }
 
+    /// 長すぎるコミットメッセージが `TOOLTIP_MSG_MAX_CHARS` で切り詰められ `...` が付与されることを検証する。
     #[test]
     fn format_submodule_commit_tooltip_truncates_long_message() {
         let long_msg = "a".repeat(TOOLTIP_MSG_MAX_CHARS + 10);

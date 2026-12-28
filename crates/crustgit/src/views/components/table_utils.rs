@@ -787,6 +787,7 @@ impl<'a, Message: 'a> From<EllipsizedText> for Element<'a, Message, iced::Theme,
 mod tests {
     use super::*;
 
+    /// `ParagraphCache` のヒット/ミス、世代交代による昇格、古いエントリの破棄を検証する。
     #[test]
     fn test_paragraph_cache_hit_miss_and_eviction() {
         let mut cache = ParagraphCache::default();
@@ -844,6 +845,7 @@ mod tests {
         assert!(cache.total_len() <= MAX_PARAGRAPH_CACHE_ENTRIES_PER_GEN * 2);
     }
 
+    /// 無限幅キー（-1）と省略表示用の有限幅キーがキャッシュ内で衝突しないことを検証する。
     #[test]
     fn test_cached_text_uses_infinite_width_key_without_colliding_with_ellipsized() {
         let mut cache = ParagraphCache::default();
