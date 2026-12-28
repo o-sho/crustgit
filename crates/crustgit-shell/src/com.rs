@@ -34,7 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MENU_ITEM_MASK, MF_BYPOSITION, MF_SEPARATOR, MIIM_BITMAP, MIIM_ID, MIIM_STRING, SW_SHOWNORMAL,
 };
 
-use crate::icon::create_icon_menu_bitmap;
+use crate::icon::IconRenderer;
 use crate::menu::{build_menu, format_cli_args, BuiltMenu, CrustAction, MenuEntry};
 
 use crustgit_common::icons;
@@ -275,6 +275,9 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             return Err(Error::from(E_FAIL));
         };
 
+        // Direct2D / DirectWrite レンダラーを 1 回だけ初期化し、全メニュー項目で使い回す
+        let icon_renderer = IconRenderer::new().ok();
+
         // サブメニューへ各エントリを順番に挿入
         let mut max_id_offset: Option<u32> = None;
         for (pos, entry) in built.entries.iter().enumerate() {
@@ -289,10 +292,10 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                         break;
                     };
                     let mut wide = to_wide_null(label);
-                    let hbmp = crate::icon::create_colored_icon_menu_bitmap(
-                        icons::WARNING,
-                        (0.96, 0.62, 0.04),
-                    );
+                    let hbmp = icon_renderer
+                        .as_ref()
+                        .map(|r| r.render_icon(icons::WARNING, Some((0.96, 0.62, 0.04))))
+                        .unwrap_or_default();
                     let has_bmp = !hbmp.is_invalid();
                     if has_bmp {
                         self.bitmaps.borrow_mut().push(hbmp);
@@ -340,7 +343,10 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                         break;
                     };
                     let mut wide = to_wide_null(label);
-                    let hbmp = create_icon_menu_bitmap(action_icon(*action));
+                    let hbmp = icon_renderer
+                        .as_ref()
+                        .map(|r| r.render_icon(action_icon(*action), None))
+                        .unwrap_or_default();
                     let has_bmp = !hbmp.is_invalid();
                     if has_bmp {
                         // Drop 時に DeleteObject で解放するため保持する
