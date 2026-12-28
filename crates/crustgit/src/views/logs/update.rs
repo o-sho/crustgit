@@ -962,8 +962,11 @@ impl LogsViewApp {
             }
             Message::CopyDetails(details) => {
                 self.context_menu = None;
+                return iced::clipboard::write(details)
+                    .chain(Task::done(Message::CopyDetailsFinished));
+            }
+            Message::CopyDetailsFinished => {
                 self.is_copying_details = false;
-                return iced::clipboard::write(details);
             }
             Message::SelectAllCommits => {
                 if !self.is_busy()

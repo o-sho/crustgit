@@ -3098,4 +3098,23 @@ fn test_run_restore_files_sync_restores_multiple_files_and_records_detail() {
     );
 }
 
+/// `CopyDetails` 受信時点ではビジー状態を維持し、`CopyDetailsFinished` で解除されることを検証する。
+#[test]
+fn test_copy_details_resets_busy_flag_on_finished() {
+    let mut app = new_test_logs_app();
+    app.is_copying_details = true;
+    app.context_menu = Some(ContextMenuState::Commit {
+        pos: Point::new(10.0, 10.0),
+    });
+
+    let _ = app.update(Message::CopyDetails("dummy".to_string()));
+    assert!(app.context_menu.is_none());
+    assert!(app.is_copying_details);
+    assert!(app.is_busy());
+
+    let _ = app.update(Message::CopyDetailsFinished);
+    assert!(!app.is_copying_details);
+    assert!(!app.is_busy());
+}
+
 

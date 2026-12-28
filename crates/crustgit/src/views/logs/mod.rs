@@ -310,6 +310,8 @@ pub enum Message {
     CopyDetailsSelected,
     /// 整形済みコミット詳細文字列をクリップボードへ書き込む。
     CopyDetails(String),
+    /// コミット詳細のクリップボード書き込み完了通知。
+    CopyDetailsFinished,
     /// 全コミットを選択する（Ctrl+A / Cmd+A）。
     SelectAllCommits,
     /// 上下キーでコミット選択を移動する（-1: 上, +1: 下）。
