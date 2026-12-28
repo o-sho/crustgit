@@ -126,40 +126,66 @@ pub fn spawn_streaming_git_sequence_with_stdin<F>(
     });
 }
 
+const STREAM_READ_BUF_SIZE: usize = 4096;
+const MAX_STREAM_LINE_BYTES: usize = 64 * 1024;
+
+fn emit_stream_line<F: FnMut(GitStreamEvent) + Send>(
+    buf: &[u8],
+    pending_cr: bool,
+    emit: &Arc<Mutex<F>>,
+    has_warning: &mut bool,
+) {
+    let line = decode_stream_line(buf);
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("warning:") || lower.contains("hint:") {
+        *has_warning = true;
+    }
+    let ev = if pending_cr {
+        GitStreamEvent::ReplaceLastLine(line)
+    } else {
+        GitStreamEvent::AppendLine(line)
+    };
+    emit_event(emit, ev);
+}
+
 fn pump_stream<R: Read, F: FnMut(GitStreamEvent) + Send>(
     mut reader: R,
     emit: Arc<Mutex<F>>,
 ) -> bool {
     let mut has_warning = false;
     let mut buf = Vec::with_capacity(256);
-    let mut byte = [0u8; 1];
+    let mut chunk = [0u8; STREAM_READ_BUF_SIZE];
     let mut pending_cr = false;
+    let mut discarding_long_line = false;
 
     loop {
-        match reader.read(&mut byte) {
+        match reader.read(&mut chunk) {
             Ok(0) => break,
-            Ok(_) => {
-                let b = byte[0];
-                if b == b'\n' || b == b'\r' {
-                    if b == b'\n' && pending_cr && buf.is_empty() {
-                        pending_cr = false;
+            Ok(n) => {
+                for &b in &chunk[..n] {
+                    if b == b'\n' || b == b'\r' {
+                        if discarding_long_line {
+                            discarding_long_line = false;
+                            pending_cr = b == b'\r';
+                            continue;
+                        }
+                        if b == b'\n' && pending_cr && buf.is_empty() {
+                            pending_cr = false;
+                            continue;
+                        }
+                        emit_stream_line(&buf, pending_cr, &emit, &mut has_warning);
+                        buf.clear();
+                        pending_cr = b == b'\r';
+                    } else if discarding_long_line {
                         continue;
-                    }
-                    let line = decode_stream_line(&buf);
-                    let lower = line.to_ascii_lowercase();
-                    if lower.contains("warning:") || lower.contains("hint:") {
-                        has_warning = true;
-                    }
-                    let ev = if pending_cr {
-                        GitStreamEvent::ReplaceLastLine(line)
+                    } else if buf.len() < MAX_STREAM_LINE_BYTES {
+                        buf.push(b);
                     } else {
-                        GitStreamEvent::AppendLine(line)
-                    };
-                    emit_event(&emit, ev);
-                    buf.clear();
-                    pending_cr = b == b'\r';
-                } else {
-                    buf.push(b);
+                        emit_stream_line(&buf, pending_cr, &emit, &mut has_warning);
+                        buf.clear();
+                        pending_cr = false;
+                        discarding_long_line = true;
+                    }
                 }
             }
             Err(_) => break,
@@ -167,13 +193,7 @@ fn pump_stream<R: Read, F: FnMut(GitStreamEvent) + Send>(
     }
 
     if !buf.is_empty() {
-        let line = decode_stream_line(&buf);
-        let ev = if pending_cr {
-            GitStreamEvent::ReplaceLastLine(line)
-        } else {
-            GitStreamEvent::AppendLine(line)
-        };
-        emit_event(&emit, ev);
+        emit_stream_line(&buf, pending_cr, &emit, &mut has_warning);
     }
 
     has_warning
@@ -297,5 +317,78 @@ mod tests {
             event_labels(&events),
             vec![("append", "a"), ("append", ""), ("append", "b")]
         );
+    }
+
+    struct ChunkedReader<'a> {
+        data: &'a [u8],
+        pos: usize,
+        chunk_size: usize,
+    }
+
+    impl Read for ChunkedReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.pos >= self.data.len() {
+                return Ok(0);
+            }
+            let remaining = self.data.len() - self.pos;
+            let n = remaining.min(self.chunk_size).min(buf.len());
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    fn collect_pump_events_chunked(input: &[u8], chunk_size: usize) -> Vec<GitStreamEvent> {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let events_for_cb = Arc::clone(&events);
+        let emit_cb = Arc::new(Mutex::new(move |ev: GitStreamEvent| {
+            events_for_cb.lock().unwrap().push(ev);
+        }));
+        pump_stream(
+            ChunkedReader {
+                data: input,
+                pos: 0,
+                chunk_size,
+            },
+            emit_cb,
+        );
+        let guard = events.lock().unwrap();
+        guard.clone()
+    }
+
+    #[test]
+    fn test_pump_stream_crlf_across_chunk_boundary() {
+        // "line1\r" と "\nline2\r" と "\n" がチャンク境界を跨ぐように chunk_size=6 を指定
+        let events = collect_pump_events_chunked(b"line1\r\nline2\r\n", 6);
+        assert_eq!(
+            event_labels(&events),
+            vec![("append", "line1"), ("append", "line2")]
+        );
+    }
+
+    #[test]
+    fn test_pump_stream_cr_progress_across_chunks() {
+        let events = collect_pump_events_chunked(b"10%\r50%\r100%\r\ndone\n", 3);
+        assert_eq!(
+            event_labels(&events),
+            vec![
+                ("append", "10%"),
+                ("replace", "50%"),
+                ("replace", "100%"),
+                ("append", "done"),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_pump_stream_truncates_oversized_line() {
+        let mut input = vec![b'a'; MAX_STREAM_LINE_BYTES + 1024];
+        input.extend_from_slice(b"\r\nafter\n");
+        let events = collect_pump_events(&input);
+        let labels = event_labels(&events);
+        assert_eq!(labels.len(), 2);
+        assert_eq!(labels[0].0, "append");
+        assert_eq!(labels[0].1.len(), MAX_STREAM_LINE_BYTES);
+        assert_eq!(labels[1], ("append", "after"));
     }
 }
