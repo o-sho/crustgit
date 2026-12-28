@@ -141,6 +141,10 @@ fn pump_stream<R: Read, F: FnMut(GitStreamEvent) + Send>(
             Ok(_) => {
                 let b = byte[0];
                 if b == b'\n' || b == b'\r' {
+                    if b == b'\n' && pending_cr && buf.is_empty() {
+                        pending_cr = false;
+                        continue;
+                    }
                     let line = decode_stream_line(&buf);
                     let lower = line.to_ascii_lowercase();
                     if lower.contains("warning:") || lower.contains("hint:") {
@@ -229,5 +233,69 @@ mod tests {
 
         let ssh = decode_stream_line(b"Cloning from git@github.com:org/repo.git");
         assert_eq!(ssh, "Cloning from git@github.com:org/repo.git");
+    }
+
+    fn collect_pump_events(input: &[u8]) -> Vec<GitStreamEvent> {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let events_for_cb = Arc::clone(&events);
+        let emit_cb = Arc::new(Mutex::new(move |ev: GitStreamEvent| {
+            events_for_cb.lock().unwrap().push(ev);
+        }));
+        pump_stream(std::io::Cursor::new(input), emit_cb);
+        let guard = events.lock().unwrap();
+        guard.clone()
+    }
+
+    fn event_labels(events: &[GitStreamEvent]) -> Vec<(&'static str, &str)> {
+        events
+            .iter()
+            .map(|ev| match ev {
+                GitStreamEvent::AppendLine(s) => ("append", s.as_str()),
+                GitStreamEvent::ReplaceLastLine(s) => ("replace", s.as_str()),
+                GitStreamEvent::Finished { .. } => ("finished", ""),
+                GitStreamEvent::SpawnError(s) => ("error", s.as_str()),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_pump_stream_lf_lines() {
+        let events = collect_pump_events(b"line1\nline2\n");
+        assert_eq!(
+            event_labels(&events),
+            vec![("append", "line1"), ("append", "line2")]
+        );
+    }
+
+    #[test]
+    fn test_pump_stream_crlf_lines() {
+        let events = collect_pump_events(b"line1\r\nline2\r\n");
+        assert_eq!(
+            event_labels(&events),
+            vec![("append", "line1"), ("append", "line2")]
+        );
+    }
+
+    #[test]
+    fn test_pump_stream_cr_overwrite_followed_by_crlf() {
+        let events = collect_pump_events(b"10%\r50%\r100%\r\nnext\n");
+        assert_eq!(
+            event_labels(&events),
+            vec![
+                ("append", "10%"),
+                ("replace", "50%"),
+                ("replace", "100%"),
+                ("append", "next"),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_pump_stream_consecutive_crlf_empty_lines() {
+        let events = collect_pump_events(b"a\r\n\r\nb\r\n");
+        assert_eq!(
+            event_labels(&events),
+            vec![("append", "a"), ("append", ""), ("append", "b")]
+        );
     }
 }
