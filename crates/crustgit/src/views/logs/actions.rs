@@ -48,6 +48,28 @@ fn modal_alert_badge<'a>(msg: &'a str, bg_key: ColorKey) -> Element<'a, LogsActi
     .into()
 }
 
+/// 確認モーダル用の対象コミット一覧（縦積み・高さ上限＋スクロール）を構築します。
+fn view_commit_targets_list<'a>(
+    commits: &'a [ActionCommitTarget],
+) -> Element<'a, LogsActionMessage> {
+    let mut list = Column::new().spacing(2);
+    for target in commits {
+        list = list.push(
+            row![
+                text(target.short_hash.as_str())
+                    .font(crate::fonts::mono_font())
+                    .size(12),
+                text(target.subject.as_str()).size(12),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+    container(scrollable(list).height(Length::Shrink))
+        .max_height(160.0)
+        .into()
+}
+
 /// 派生元コミット情報のツールチップ文字列を 1 回だけ整形して返します。
 fn format_base_commit_tooltip(entry: &CommitEntry) -> String {
     let subject: String = if entry.subject.chars().count() > 80 {
@@ -1812,22 +1834,7 @@ impl LogsActionController {
                 col = col.push(text(tr(lang, TextKey::RevertCommitsTitle)).size(16));
                 col = col.push(text(description.as_str()).size(13));
                 // 対象コミット一覧（縦積み・高さ上限＋スクロール）
-                let mut list = Column::new().spacing(2);
-                for target in commits_newest_first {
-                    list = list.push(
-                        row![
-                            text(target.short_hash.as_str())
-                                .font(crate::fonts::mono_font())
-                                .size(12),
-                            text(target.subject.as_str()).size(12),
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
-                    );
-                }
-                col = col.push(
-                    container(scrollable(list).height(Length::Shrink)).max_height(160.0),
-                );
+                col = col.push(view_commit_targets_list(commits_newest_first));
                 // マージコミットを含む場合の `-m 1` 注記（アンバー背景＋白文字バッジ）
                 if *has_merge {
                     col = col.push(modal_alert_badge(
@@ -1926,11 +1933,16 @@ impl LogsActionController {
                 col.into()
             }
             // --- 3. Cherry-pick 確認モーダル ---
-            LogsActionModal::CherryPick { description, .. } => {
-                let mut col = Column::new().spacing(10).width(440);
+            LogsActionModal::CherryPick {
+                commits_oldest_first,
+                description,
+            } => {
+                let mut col = Column::new().spacing(10).width(480);
                 // タイトル・適用件数説明
                 col = col.push(text(tr(lang, TextKey::CherryPickCommitsTitle)).size(16));
                 col = col.push(text(description.as_str()).size(13));
+                // 対象コミット一覧（適用順＝古い順・高さ上限＋スクロール）
+                col = col.push(view_commit_targets_list(commits_oldest_first));
                 // フッターボタン群（右寄せ: Cherry-pick 確定 / キャンセル）
                 col = col.push(
                     row![

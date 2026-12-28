@@ -3181,6 +3181,12 @@ fn test_restore_and_revert_modal_texts_and_render() {
     ctrl.open_revert(&refs, "main", Lang::En);
     assert!(ctrl.view_modal(Lang::En).is_some());
 
+    // Cherry-pick: 1 件・20 件
+    ctrl.open_cherry_pick(&refs[..1], "main", Lang::Ja);
+    assert!(ctrl.view_modal(Lang::Ja).is_some());
+    ctrl.open_cherry_pick(&refs, "main", Lang::En);
+    assert!(ctrl.view_modal(Lang::En).is_some());
+
     // Restore: 1 件（単一コミット）・複数コミット選択
     ctrl.open_restore_files(&commits[0], vec!["a.rs".to_string()], false, Lang::Ja);
     assert!(ctrl.view_modal(Lang::Ja).is_some());
