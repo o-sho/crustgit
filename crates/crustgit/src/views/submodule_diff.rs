@@ -4,7 +4,6 @@
 //! Working Tree の dirty 件数（Modified / Untracked）、およびサブモジュール自身の Changes / Logs 画面への遷移を提供します。
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use iced::keyboard::{self, key::Named, Key};
 use iced::widget::{
@@ -62,18 +61,7 @@ pub fn spawn_submodule_diff(req: &SubmoduleDiffRequest) {
         "--right-label".into(),
         req.right_label.clone().into(),
     ];
-    let Ok(mut cmd) = crate::process::build_self_command(&args, None) else {
-        return;
-    };
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if let Err(e) = cmd.spawn() {
-        crate::logger::log_line(
-            "ERROR",
-            &format!("Failed to spawn submodule diff viewer: {e}"),
-        );
-    }
+    let _ = crate::process::spawn_self_detached_null_stdio(&args, None);
 }
 
 /// コミット参照情報（フルハッシュ、短縮7桁ハッシュ、更新ユーザー、日時、1行目メッセージ）。
@@ -180,18 +168,7 @@ impl SubmoduleDiffViewApp {
                 args.push("--target".into());
                 args.push(hash.into());
             }
-        let Ok(mut cmd) = crate::process::build_self_command(&args, None) else {
-            return;
-        };
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        if let Err(e) = cmd.spawn() {
-            crate::logger::log_line(
-                "ERROR",
-                &format!("Failed to spawn submodule {action} window: {e}"),
-            );
-        }
+        let _ = crate::process::spawn_self_detached_null_stdio(&args, None);
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {

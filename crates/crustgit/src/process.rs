@@ -2,7 +2,7 @@
 
 use std::ffi::OsStr;
 use std::path::Path;
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Stdio};
 
 use crate::git::command::strip_unc_prefix;
 use crate::logger;
@@ -17,7 +17,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// - 親プロセスから継承した `CRUSTGIT_ASKPASS` を必ず除去します。
 /// - Windows では `CREATE_NO_WINDOW` (`0x08000000`) を適用します。
 /// - `working_dir` 指定時は `strip_unc_prefix` を適用した `current_dir` を設定します。
-pub fn build_self_command<I, S>(args: I, working_dir: Option<&Path>) -> Result<Command, String>
+fn build_self_command<I, S>(args: I, working_dir: Option<&Path>) -> Result<Command, String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -38,10 +38,12 @@ where
     Ok(cmd)
 }
 
-/// 自身の実行バイナリを非ブロッキング（デタッチ）で起動します。
-///
-/// 解決・起動に失敗した場合は `logger::log_line("ERROR", ...)` に記録し、`Err` を返します。
-pub fn spawn_self_detached<I, S>(args: I, working_dir: Option<&Path>) -> Result<(), String>
+/// 自身の実行バイナリを非ブロッキング（デタッチ）で起動する共通ヘルパー。
+fn spawn_self_detached_inner<I, S>(
+    args: I,
+    working_dir: Option<&Path>,
+    null_stdio: bool,
+) -> Result<(), String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -53,11 +55,42 @@ where
     let mut cmd = build_self_command(&args_vec, working_dir).inspect_err(|msg| {
         logger::log_line("ERROR", msg);
     })?;
+    if null_stdio {
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    }
     cmd.spawn().map(|_| ()).map_err(|e| {
         let msg = format!("Failed to spawn sub-process ({args_vec:?}): {e}");
         logger::log_line("ERROR", &msg);
         msg
     })
+}
+
+/// 自身の実行バイナリを非ブロッキング（デタッチ）で起動します。
+///
+/// 解決・起動に失敗した場合は `logger::log_line("ERROR", ...)` に記録し、`Err` を返します。
+pub fn spawn_self_detached<I, S>(args: I, working_dir: Option<&Path>) -> Result<(), String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    spawn_self_detached_inner(args, working_dir, false)
+}
+
+/// 自身の実行バイナリを `stdin`/`stdout`/`stderr` を `Stdio::null()` に設定し、
+/// 非ブロッキング（デタッチ）で起動します。
+///
+/// 解決・起動に失敗した場合は `logger::log_line("ERROR", ...)` に記録し、`Err` を返します。
+pub fn spawn_self_detached_null_stdio<I, S>(
+    args: I,
+    working_dir: Option<&Path>,
+) -> Result<(), String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    spawn_self_detached_inner(args, working_dir, true)
 }
 
 /// 自身の実行バイナリを起動し、子プロセスの終了を待機して終了ステータスを返します。
