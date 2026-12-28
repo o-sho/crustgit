@@ -19,7 +19,6 @@ use iced::futures::channel::oneshot;
 use iced::widget::scrollable;
 use iced::{Point, Size, Task};
 
-use crate::fonts::load_app_fonts_with_default;
 use crate::git::repo::GitRepo;
 use crate::git::validate::validate_remote_name;
 use crate::i18n::{tr, Lang, TextKey};
@@ -62,34 +61,19 @@ pub(super) const ICON_CARET_RIGHT: &str = "\u{eab6}";
 
 /// Branch / Tag ウィンドウを起動します。
 pub fn run_branch_tag_view(working_dir: PathBuf) {
-    let win = iced::window::Settings {
-        size: Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
-        position: iced::window::Position::Centered,
-        min_size: Some(Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
-        ..Default::default()
-    };
-
-    // iced アプリケーションの構築と実行（状態初期化 / update / view / subscription / フォント / テーマ）
-    let (app_fonts, default_font) = load_app_fonts_with_default();
-    let _ = iced::application(
+    // iced アプリケーションの構築と実行
+    crate::app_runner::run_app_with_subscription(
+        "CrustGit - Branch / Tag",
+        crate::app_runner::WindowConfig::new(Size::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
+        .min_size(Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
         move || BranchTagView::new(working_dir.clone()),
         BranchTagView::update,
         BranchTagView::view,
-    )
-    .subscription(BranchTagView::subscription)
-    .title("CrustGit - Branch / Tag")
-    .settings(iced::Settings {
-        fonts: app_fonts,
-        default_font,
-        default_text_size: iced::Pixels(13.0),
-        ..Default::default()
-    })
-    .window(win)
-    .theme({
-        let t = crate::theme::current_resolved_theme().iced_theme();
-        move |_: &BranchTagView| t.clone()
-    })
-    .run();
+        BranchTagView::subscription,
+    );
 }
 
 /// 単一の参照（ローカルブランチ/リモートブランチ/タグ）エントリ。

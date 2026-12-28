@@ -9,7 +9,6 @@ use std::process::Command;
 use iced::widget::{button, column, container, image, row, rule, space, text, Space};
 use iced::{Alignment, Element, Length, Task};
 
-use crate::fonts::load_app_fonts_with_default;
 use crate::i18n::{tr, Lang, TextKey};
 use crate::logger;
 
@@ -134,28 +133,15 @@ impl AboutView {
 
 /// About 画面を `iced` アプリケーションとして起動します。
 pub fn run_about_view() {
-    let (app_fonts, default_font) = load_app_fonts_with_default();
-    let _ = iced::application(
+    crate::app_runner::run_app(
+        "CrustGit - About",
+        crate::app_runner::WindowConfig::new(iced::Size::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
+        .resizable(false),
         || (AboutView::new(), iced::Task::none()),
         AboutView::update,
         AboutView::view,
-    )
-    .title("CrustGit - About")
-    .settings(iced::Settings {
-        fonts: app_fonts,
-        default_font,
-        default_text_size: iced::Pixels(13.0),
-        ..Default::default()
-    })
-    .window(iced::window::Settings {
-        size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
-        position: iced::window::Position::Centered,
-        resizable: false,
-        ..Default::default()
-    })
-    .theme({
-        let t = crate::theme::current_resolved_theme().iced_theme();
-        move |_: &AboutView| t.clone()
-    })
-    .run();
+    );
 }

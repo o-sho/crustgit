@@ -17,7 +17,7 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length, Size, Task};
 
 use crate::encoding::{detect_and_decode, FileFormat, LineEnding};
-use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
+use crate::fonts::{icons, ICON_FONT};
 use crate::git::command::strip_unc_prefix;
 use crate::git::output::format_git_command_error;
 use crate::git::repo::GitRepo;
@@ -98,33 +98,18 @@ pub enum Message {
 /// 内蔵簡易 Merge ビューアを起動します（`docs/ui.md` 7.2節準拠）。
 pub fn run_merge_view(working_dir: PathBuf, rel_path: String) {
     let title = format!("CrustGit - Merge ({rel_path})");
-    let _ = iced::application(
+    crate::app_runner::run_app_with_subscription(
+        move |_state: &MergeViewApp| title.clone(),
+        crate::app_runner::WindowConfig::new(Size::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
+        .min_size(Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
         move || MergeViewApp::new(working_dir.clone(), rel_path.clone()),
         MergeViewApp::update,
         MergeViewApp::view,
-    )
-    .title(move |_state: &MergeViewApp| title.clone())
-    .subscription(MergeViewApp::subscription)
-    .window(iced::window::Settings {
-        size: Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
-        position: iced::window::Position::Centered,
-        min_size: Some(Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
-        ..Default::default()
-    })
-    .settings({
-        let (app_fonts, default_font) = load_app_fonts_with_default();
-        iced::Settings {
-            fonts: app_fonts,
-            default_font,
-            default_text_size: iced::Pixels(13.0),
-            ..Default::default()
-        }
-    })
-    .theme({
-        let t = crate::theme::current_resolved_theme().iced_theme();
-        move |_: &MergeViewApp| t.clone()
-    })
-    .run();
+        MergeViewApp::subscription,
+    );
 }
 
 const NORMAL_LINE_HEIGHT: f32 = 18.0;

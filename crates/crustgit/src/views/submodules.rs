@@ -14,7 +14,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Size, Subscription, Task};
 
-use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
+use crate::fonts::{icons, ICON_FONT};
 use crate::git::repo::GitRepo;
 use crate::i18n::{tr, tr_selected_count, Lang, TextKey};
 use crate::logger;
@@ -1021,37 +1021,19 @@ fn format_submodule_commit_tooltip(stdout: &str) -> Option<String> {
 
 /// Submodules 管理画面を起動します（Iced アプリケーションのエントリポイント）。
 pub fn run_submodules_view(working_dir: PathBuf) {
-    let win = iced::window::Settings {
-        size: Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
-        position: iced::window::Position::Centered,
-        min_size: Some(Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
-        icon: crate::load_app_icon(),
-        ..Default::default()
-    };
-
     // Iced アプリケーションの構築と実行
-    let _ = iced::application(
+    crate::app_runner::run_app_with_subscription(
+        "CrustGit - Submodules",
+        crate::app_runner::WindowConfig::new(Size::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
+        .min_size(Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
         move || SubmodulesView::new(working_dir.clone()),
         SubmodulesView::update,
         SubmodulesView::view,
-    )
-    .title("CrustGit - Submodules")
-    .subscription(SubmodulesView::subscription)
-    .settings({
-        let (app_fonts, default_font) = load_app_fonts_with_default();
-        iced::Settings {
-            fonts: app_fonts,
-            default_font,
-            default_text_size: iced::Pixels(13.0),
-            ..Default::default()
-        }
-    })
-    .window(win)
-    .theme({
-        let t = crate::theme::current_resolved_theme().iced_theme();
-        move |_: &SubmodulesView| t.clone()
-    })
-    .run();
+        SubmodulesView::subscription,
+    );
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod app_runner;
 mod cli;
 mod encoding;
 mod fonts;
@@ -73,37 +74,22 @@ fn main() {
         } => match action {
             // Changes 画面（変更ファイル管理・Stash 連携・コミット）
             Action::Changes => {
-                let mut win = build_window_settings(
-                    Size::new(
+                app_runner::run_app_with_subscription(
+                    "CrustGit - Changes",
+                    app_runner::WindowConfig::new(Size::new(
                         views::changes::DEFAULT_WINDOW_WIDTH,
                         views::changes::DEFAULT_WINDOW_HEIGHT,
-                    ),
-                    Some(Size::new(
+                    ))
+                    .min_size(Size::new(
                         views::changes::MIN_WINDOW_WIDTH,
                         views::changes::MIN_WINDOW_HEIGHT,
-                    )),
-                );
-                win.exit_on_close_request = false;
-                let (app_fonts, default_font) = fonts::load_app_fonts_with_default();
-                let _ = iced::application(
+                    ))
+                    .exit_on_close_request(false),
                     move || views::changes::ChangesApp::new(working_dir.clone()),
                     views::changes::ChangesApp::update,
                     views::changes::ChangesApp::view,
-                )
-                .title("CrustGit - Changes")
-                .settings(iced::Settings {
-                    fonts: app_fonts,
-                    default_font,
-                    default_text_size: iced::Pixels(13.0),
-                    ..Default::default()
-                })
-                .window(win)
-                .subscription(views::changes::ChangesApp::subscription)
-                .theme({
-                    let t = crate::theme::current_resolved_theme().iced_theme();
-                    move |_: &views::changes::ChangesApp| t.clone()
-                })
-                .run();
+                    views::changes::ChangesApp::subscription,
+                );
             }
             // 外部 Git GUI (`git gui blame`) 起動（文字コード自動判定付き）
             Action::Blame => {
@@ -125,13 +111,11 @@ fn main() {
                     Action::SubmoduleUpdate => "CrustGit - Submodule Update".to_string(),
                     _ => format!("CrustGit - {action:?}"),
                 };
-                let mut win = build_window_settings(
-                    Size::new(720.0, 520.0),
-                    Some(Size::new(500.0, 360.0)),
-                );
-                win.exit_on_close_request = false;
-                let (app_fonts, default_font) = fonts::load_app_fonts_with_default();
-                let _ = iced::application(
+                app_runner::run_app_with_subscription(
+                    move |_: &views::console::ConsoleView| title.clone(),
+                    app_runner::WindowConfig::new(Size::new(720.0, 520.0))
+                        .min_size(Size::new(500.0, 360.0))
+                        .exit_on_close_request(false),
                     move || {
                         let mut view = views::console::ConsoleView::new(
                             action,
@@ -147,31 +131,16 @@ fn main() {
                     },
                     views::console::ConsoleView::update,
                     views::console::ConsoleView::view,
-                )
-                .title(move |_: &views::console::ConsoleView| title.clone())
-                .subscription(views::console::ConsoleView::subscription)
-                .settings(iced::Settings {
-                    fonts: app_fonts,
-                    default_font,
-                    default_text_size: iced::Pixels(13.0),
-                    ..Default::default()
-                })
-                .window(win)
-                .theme({
-                    let t = crate::theme::current_resolved_theme().iced_theme();
-                    move |_: &views::console::ConsoleView| t.clone()
-                })
-                .run();
+                    views::console::ConsoleView::subscription,
+                );
             }
             Action::SparseCheckout => {
                 if exec {
-                    let mut win = build_window_settings(
-                        Size::new(720.0, 520.0),
-                        Some(Size::new(500.0, 360.0)),
-                    );
-                    win.exit_on_close_request = false;
-                    let (app_fonts, default_font) = fonts::load_app_fonts_with_default();
-                    let _ = iced::application(
+                    app_runner::run_app_with_subscription(
+                        "CrustGit - Sparse Checkout",
+                        app_runner::WindowConfig::new(Size::new(720.0, 520.0))
+                            .min_size(Size::new(500.0, 360.0))
+                            .exit_on_close_request(false),
                         move || {
                             views::console::ConsoleView::start_sparse(
                                 working_dir.clone(),
@@ -183,21 +152,8 @@ fn main() {
                         },
                         views::console::ConsoleView::update,
                         views::console::ConsoleView::view,
-                    )
-                    .title("CrustGit - Sparse Checkout")
-                    .subscription(views::console::ConsoleView::subscription)
-                    .settings(iced::Settings {
-                        fonts: app_fonts,
-                        default_font,
-                        default_text_size: iced::Pixels(13.0),
-                        ..Default::default()
-                    })
-                    .window(win)
-                    .theme({
-                        let t = crate::theme::current_resolved_theme().iced_theme();
-                        move |_: &views::console::ConsoleView| t.clone()
-                    })
-                    .run();
+                        views::console::ConsoleView::subscription,
+                    );
                 } else {
                     views::sparse_checkout::run_sparse_checkout_view(working_dir);
                 }
@@ -359,17 +315,6 @@ pub fn load_app_icon() -> Option<iced::window::Icon> {
     iced::window::icon::from_rgba(rgba, width, height).ok()
 }
 
-/// 指定した初期サイズ・最小サイズで `iced::window::Settings` を構築します。
-fn build_window_settings(size: Size, min_size: Option<Size>) -> iced::window::Settings {
-    iced::window::Settings {
-        size,
-        position: iced::window::Position::Centered,
-        min_size,
-        icon: load_app_icon(),
-        ..Default::default()
-    }
-}
-
 /// 指定ファイルに対して `git gui blame` をバックグラウンドで起動します。
 fn run_blame(working_dir: &std::path::Path, anchor_path: &std::path::Path) {
     let target = relative_repo_path(working_dir, anchor_path);
@@ -466,8 +411,10 @@ fn show_error_dialog(title: &str, message: String) {
 
     let title_owned = title.to_string();
     let lang = crate::settings::AppSettings::load().language;
-    let (app_fonts, default_font) = fonts::load_app_fonts_with_default();
-    let _ = iced::application(
+    app_runner::run_app(
+        move |_state: &ErrorDialogApp| title_owned.clone(),
+        app_runner::WindowConfig::new(Size::new(480.0, 220.0))
+            .min_size(Size::new(400.0, 180.0)),
         move || {
             (
                 ErrorDialogApp {
@@ -479,23 +426,7 @@ fn show_error_dialog(title: &str, message: String) {
         },
         ErrorDialogApp::update,
         ErrorDialogApp::view,
-    )
-    .title(move |_state: &ErrorDialogApp| title_owned.clone())
-    .settings(iced::Settings {
-        fonts: app_fonts,
-        default_font,
-        default_text_size: iced::Pixels(13.0),
-        ..Default::default()
-    })
-    .window(build_window_settings(
-        Size::new(480.0, 220.0),
-        Some(Size::new(400.0, 180.0)),
-    ))
-    .theme({
-        let t = crate::theme::current_resolved_theme().iced_theme();
-        move |_: &ErrorDialogApp| t.clone()
-    })
-    .run();
+    );
 }
 
 /// rebase todo テキストの最初の有効行（空行・`#` コメント行を除く）が `pick ` または `p ` で始まっていれば `reword ` へ置換します。

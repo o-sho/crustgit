@@ -14,7 +14,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Element, Length, Point, Size, Task};
 
-use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
+use crate::fonts::{icons, ICON_FONT};
 use crate::git::command::strip_unc_prefix;
 use crate::git::constants::EMPTY_TREE_HASH;
 use crate::git::output::{decode_git_output, format_git_command_error};
@@ -1373,36 +1373,18 @@ impl StashManagerApp {
 
 /// Stash Manager を独立ウィンドウとして起動します（初期 `780 x 520` / 最小 `520 x 360`）。
 pub fn run_stash_manager_view(working_dir: PathBuf) {
-    let win = iced::window::Settings {
-        size: Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
-        position: iced::window::Position::Centered,
-        min_size: Some(Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
-        icon: crate::load_app_icon(),
-        ..Default::default()
-    };
-
-    let _ = iced::application(
+    crate::app_runner::run_app_with_subscription(
+        "CrustGit - Stash Manager",
+        crate::app_runner::WindowConfig::new(Size::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
+        .min_size(Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
         move || StashManagerApp::new(working_dir.clone()),
         StashManagerApp::update,
         StashManagerApp::view,
-    )
-    .title("CrustGit - Stash Manager")
-    .settings({
-        let (app_fonts, default_font) = load_app_fonts_with_default();
-        iced::Settings {
-            fonts: app_fonts,
-            default_font,
-            default_text_size: iced::Pixels(13.0),
-            ..Default::default()
-        }
-    })
-    .window(win)
-    .subscription(StashManagerApp::subscription)
-    .theme({
-        let t = crate::theme::current_resolved_theme().iced_theme();
-        move |_: &StashManagerApp| t.clone()
-    })
-    .run();
+        StashManagerApp::subscription,
+    );
 }
 
 

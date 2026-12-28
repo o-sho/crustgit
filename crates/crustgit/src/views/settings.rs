@@ -5,7 +5,6 @@
 use iced::widget::{button, column, container, radio, row, rule, space, text};
 use iced::{Alignment, Element, Length, Task};
 
-use crate::fonts::load_app_fonts_with_default;
 use crate::i18n::{tr, Lang, TextKey};
 use crate::logger;
 use crate::settings::{detect_external_tools, AppSettings, DetectedTools, DiffMergeToolKind};
@@ -308,26 +307,15 @@ impl SettingsView {
 
 /// Settings 画面を起動します。
 pub fn run_settings_view() {
-    let _ = iced::application(
+    crate::app_runner::run_app_with_theme(
+        "CrustGit - Settings",
+        crate::app_runner::WindowConfig::new(iced::Size::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        )),
         || (SettingsView::new(), iced::Task::none()),
         SettingsView::update,
         SettingsView::view,
-    )
-    .title("CrustGit - Settings")
-    .theme(|s: &SettingsView| s.resolved_theme.iced_theme())
-    .window(iced::window::Settings {
-        size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
-        position: iced::window::Position::Centered,
-        ..Default::default()
-    })
-    .settings({
-        let (app_fonts, default_font) = load_app_fonts_with_default();
-        iced::Settings {
-            fonts: app_fonts,
-            default_font,
-            default_text_size: iced::Pixels(13.0),
-            ..Default::default()
-        }
-    })
-    .run();
+        |s: &SettingsView| s.resolved_theme.iced_theme(),
+    );
 }

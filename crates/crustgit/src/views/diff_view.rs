@@ -16,7 +16,7 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Subscription, 
 use similar::{DiffOp, TextDiff};
 
 use crate::encoding::{detect_and_decode, FileFormat, LineEnding};
-use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
+use crate::fonts::{icons, ICON_FONT};
 use crate::git::command::strip_unc_prefix;
 use crate::git::constants::EMPTY_TREE_HASH;
 use crate::git::output::decode_git_output;
@@ -628,33 +628,18 @@ fn compute_hunk_indices(rows: &[DiffRow]) -> Vec<usize> {
 
 /// 内蔵簡易 Diff ビューアを起動します。
 pub fn run_diff_view(req: DiffRequest) {
-    let _ = iced::application(
+    crate::app_runner::run_app_with_subscription(
+        |state: &DiffViewApp| format!("CrustGit - Diff ({})", state.req.path),
+        crate::app_runner::WindowConfig::new(iced::Size::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
+        .min_size(iced::Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
         move || DiffViewApp::new(req.clone()),
         DiffViewApp::update,
         DiffViewApp::view,
-    )
-    .title(|state: &DiffViewApp| format!("CrustGit - Diff ({})", state.req.path))
-    .subscription(DiffViewApp::subscription)
-    .theme({
-        let t = crate::theme::current_resolved_theme().iced_theme();
-        move |_: &DiffViewApp| t.clone()
-    })
-    .window(iced::window::Settings {
-        size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
-        position: iced::window::Position::Centered,
-        min_size: Some(iced::Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
-        ..Default::default()
-    })
-    .settings({
-        let (app_fonts, default_font) = load_app_fonts_with_default();
-        iced::Settings {
-            fonts: app_fonts,
-            default_font,
-            default_text_size: iced::Pixels(13.0),
-            ..Default::default()
-        }
-    })
-    .run();
+        DiffViewApp::subscription,
+    );
 }
 
 

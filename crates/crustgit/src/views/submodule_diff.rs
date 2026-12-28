@@ -12,7 +12,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Subscription, Task};
 
-use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
+use crate::fonts::{icons, ICON_FONT};
 use crate::git::command::strip_unc_prefix;
 use crate::git::constants::EMPTY_TREE_HASH;
 use crate::git::output::decode_git_output;
@@ -444,35 +444,18 @@ impl SubmoduleDiffViewApp {
 
 /// Submodule Diff 専用ビューアを起動します。
 pub fn run_submodule_diff_view(req: SubmoduleDiffRequest) {
-    let _ = iced::application(
+    crate::app_runner::run_app_with_subscription(
+        |state: &SubmoduleDiffViewApp| format!("CrustGit - Submodule Diff ({})", state.req.path),
+        crate::app_runner::WindowConfig::new(iced::Size::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
+        .min_size(iced::Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
         move || SubmoduleDiffViewApp::new(req.clone()),
         SubmoduleDiffViewApp::update,
         SubmoduleDiffViewApp::view,
-    )
-    .title(|state: &SubmoduleDiffViewApp| {
-        format!("CrustGit - Submodule Diff ({})", state.req.path)
-    })
-    .subscription(SubmoduleDiffViewApp::subscription)
-    .theme({
-        let t = crate::theme::current_resolved_theme().iced_theme();
-        move |_: &SubmoduleDiffViewApp| t.clone()
-    })
-    .window(iced::window::Settings {
-        size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
-        position: iced::window::Position::Centered,
-        min_size: Some(iced::Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
-        ..Default::default()
-    })
-    .settings({
-        let (app_fonts, default_font) = load_app_fonts_with_default();
-        iced::Settings {
-            fonts: app_fonts,
-            default_font,
-            default_text_size: iced::Pixels(13.0),
-            ..Default::default()
-        }
-    })
-    .run();
+        SubmoduleDiffViewApp::subscription,
+    );
 }
 
 /// アイコンフォントのみのクリップボードコピーボタンを生成します。

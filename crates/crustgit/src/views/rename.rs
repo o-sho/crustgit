@@ -12,7 +12,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Subscription, Task};
 
-use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
+use crate::fonts::{icons, ICON_FONT};
 use crate::git::command::strip_unc_prefix;
 use crate::git::repo::GitRepo;
 use crate::i18n::{tr, TextKey};
@@ -342,7 +342,13 @@ fn is_path_tracked(working_dir: &Path, rel_path: &str) -> bool {
 
 /// リネームダイアログを `iced` アプリケーションとして起動します。
 pub fn run_rename_view(working_dir: PathBuf, anchor_path: PathBuf) {
-    let _ = iced::application(
+    crate::app_runner::run_app_with_subscription(
+        "CrustGit - Rename / Move",
+        crate::app_runner::WindowConfig::new(iced::Size::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
+        .min_size(iced::Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
         move || {
             let view = RenameView::new(working_dir.clone(), anchor_path.clone());
             let focus_task = operation::focus(view.input_id.clone());
@@ -350,29 +356,8 @@ pub fn run_rename_view(working_dir: PathBuf, anchor_path: PathBuf) {
         },
         RenameView::update,
         RenameView::view,
-    )
-    .title("CrustGit - Rename / Move")
-    .subscription(RenameView::subscription)
-    .settings({
-        let (app_fonts, default_font) = load_app_fonts_with_default();
-        iced::Settings {
-            fonts: app_fonts,
-            default_font,
-            default_text_size: iced::Pixels(13.0),
-            ..Default::default()
-        }
-    })
-    .window(iced::window::Settings {
-        size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
-        position: iced::window::Position::Centered,
-        min_size: Some(iced::Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
-        ..Default::default()
-    })
-    .theme({
-        let t = crate::theme::current_resolved_theme().iced_theme();
-        move |_: &RenameView| t.clone()
-    })
-    .run();
+        RenameView::subscription,
+    );
 }
 
 #[cfg(test)]

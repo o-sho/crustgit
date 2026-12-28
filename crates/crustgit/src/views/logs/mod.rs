@@ -752,32 +752,17 @@ impl LogsViewApp {
 
 /// Logs ウィンドウを起動します。
 pub fn run_logs_view(working_dir: PathBuf, anchor_path: PathBuf, target_ref: Option<String>) {
-    let _ = iced::application(
+    crate::app_runner::run_app_with_subscription(
+        "CrustGit - Logs",
+        crate::app_runner::WindowConfig::new(iced::Size::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
+        .min_size(iced::Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT))
+        .exit_on_close_request(false),
         move || LogsViewApp::new(working_dir.clone(), anchor_path.clone(), target_ref.clone()),
         LogsViewApp::update,
         LogsViewApp::view,
-    )
-    .title("CrustGit - Logs")
-    .subscription(LogsViewApp::subscription)
-    .window(iced::window::Settings {
-        size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
-        position: iced::window::Position::Centered,
-        min_size: Some(iced::Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)),
-        exit_on_close_request: false,
-        ..Default::default()
-    })
-    .settings({
-        let (app_fonts, default_font) = crate::fonts::load_app_fonts_with_default();
-        iced::Settings {
-            fonts: app_fonts,
-            default_font,
-            default_text_size: iced::Pixels(13.0),
-            ..Default::default()
-        }
-    })
-    .theme({
-        let t = crate::theme::current_resolved_theme().iced_theme();
-        move |_: &LogsViewApp| t.clone()
-    })
-    .run();
+        LogsViewApp::subscription,
+    );
 }

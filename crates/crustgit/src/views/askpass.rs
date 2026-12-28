@@ -9,7 +9,6 @@ use iced::keyboard::{self, Key};
 use iced::widget::{button, column, container, operation, row, rule, space, text, text_input, Id};
 use iced::{Alignment, Element, Length, Subscription, Task};
 
-use crate::fonts::load_app_fonts_with_default;
 use crate::i18n::{tr, Lang, TextKey};
 
 /// ASKPASS 認証ダイアログのデフォルトウィンドウ幅。
@@ -134,7 +133,13 @@ pub fn run_askpass_view(prompt: String) -> Option<String> {
     let result = Arc::new(Mutex::new(None));
     let result_clone = Arc::clone(&result);
 
-    let _ = iced::application(
+    crate::app_runner::run_app_with_subscription(
+        "Authentication Required",
+        crate::app_runner::WindowConfig::new(iced::Size::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
+        .resizable(false),
         move || {
             let view = AskpassView::new(prompt.clone(), Arc::clone(&result_clone));
             let focus_task = operation::focus(view.input_id.clone());
@@ -142,29 +147,8 @@ pub fn run_askpass_view(prompt: String) -> Option<String> {
         },
         AskpassView::update,
         AskpassView::view,
-    )
-    .title("Authentication Required")
-    .subscription(AskpassView::subscription)
-    .settings({
-        let (app_fonts, default_font) = load_app_fonts_with_default();
-        iced::Settings {
-            fonts: app_fonts,
-            default_font,
-            default_text_size: iced::Pixels(13.0),
-            ..Default::default()
-        }
-    })
-    .window(iced::window::Settings {
-        size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
-        position: iced::window::Position::Centered,
-        resizable: false,
-        ..Default::default()
-    })
-    .theme({
-        let t = crate::theme::current_resolved_theme().iced_theme();
-        move |_: &AskpassView| t.clone()
-    })
-    .run();
+        AskpassView::subscription,
+    );
 
     result.lock().ok().and_then(|g| g.clone())
 }

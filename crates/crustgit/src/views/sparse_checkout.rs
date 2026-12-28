@@ -13,7 +13,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Task};
 
-use crate::fonts::{icons, load_app_fonts_with_default, ICON_FONT};
+use crate::fonts::{icons, ICON_FONT};
 use crate::git::repo::GitRepo;
 use crate::i18n::{tr, Lang, TextKey};
 use crate::settings::AppSettings;
@@ -1031,32 +1031,17 @@ impl SparseCheckoutView {
 
 /// Sparse Checkout 管理画面を起動します。
 pub fn run_sparse_checkout_view(working_dir: PathBuf) {
-    let _ = iced::application(
+    crate::app_runner::run_app(
+        "CrustGit - Sparse Checkout",
+        crate::app_runner::WindowConfig::new(iced::Size::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
+        .min_size(iced::Size::new(560.0, 400.0)),
         move || SparseCheckoutView::new(working_dir.clone()),
         SparseCheckoutView::update,
         SparseCheckoutView::view,
-    )
-    .title("CrustGit - Sparse Checkout")
-    .theme({
-        let t = crate::theme::current_resolved_theme().iced_theme();
-        move |_: &SparseCheckoutView| t.clone()
-    })
-    .window(iced::window::Settings {
-        size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
-        position: iced::window::Position::Centered,
-        min_size: Some(iced::Size::new(560.0, 400.0)),
-        ..Default::default()
-    })
-    .settings({
-        let (app_fonts, default_font) = load_app_fonts_with_default();
-        iced::Settings {
-            fonts: app_fonts,
-            default_font,
-            default_text_size: iced::Pixels(13.0),
-            ..Default::default()
-        }
-    })
-    .run();
+    );
 }
 
 /// リポジトリの現在の Sparse Checkout 設定と HEAD のファイルツリーを取得し、
