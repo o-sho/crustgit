@@ -383,7 +383,7 @@ impl GitConfigView {
         entry: &'a GitConfigEntry,
         position: iced::Point,
     ) -> Element<'a, Message> {
-        const MENU_W: f32 = 260.0;
+        const MENU_W: f32 = 300.0;
         const MENU_H: f32 = 148.0;
         // ウィンドウ外へはみ出さないよう表示位置をクランプ
         let max_x = (self.window_size.width - MENU_W - 8.0).max(4.0);
