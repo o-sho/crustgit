@@ -2150,3 +2150,181 @@ fn test_delete_untracked_files_validates_paths_and_allows_trailing_slash_dir() {
     delete_untracked_files(dir.path(), &["untracked_dir/".to_string()]).unwrap();
     assert!(!sub_dir.exists());
 }
+
+/// `SnapshotLoaded` による `Unmerged` 自動切替・復帰時に選択とコンテキストメニューがクリアされ、
+/// スクロール位置が退避・復元されることを検証する。
+#[test]
+fn test_snapshot_auto_tab_switch_clears_selection_and_restores_scroll() {
+    let make_fc = |p: &str, code: &str| FileChange {
+        path: p.to_string(),
+        orig_path: None,
+        status_code: code.to_string(),
+        is_untracked: false,
+        is_submodule: false,
+        submodule_summary: None,
+    };
+    let mut app = make_test_app_for_tabs();
+    app.viewport_height = 100.0;
+    app.active_tab = ActiveTab::StagedUnstaged;
+    app.scroll_offset_y = 60.0;
+    app.selected_section = Some(ContextSection::Unstaged);
+    app.selected_paths.insert("u0.rs".to_string());
+    app.last_selected_path = Some((ContextSection::Unstaged, "u0.rs".to_string()));
+    app.context_menu = Some(ContextMenuState {
+        position: Point::ORIGIN,
+        section: ContextSection::Unstaged,
+        paths: vec!["u0.rs".to_string()],
+        can_diff: true,
+        can_merge: false,
+    });
+
+    // Unmerged 発生で自動切替
+    let unmerged_snap = ChangesSnapshot {
+        unmerged: (0..10)
+            .map(|i| make_fc(&format!("c{i}.rs"), "UU"))
+            .collect(),
+        unstaged: (0..20).map(|i| make_fc(&format!("u{i}.rs"), "M")).collect(),
+        ..Default::default()
+    };
+    let _ = app.update(Message::SnapshotLoaded {
+        request_id: app.request_id,
+        result: Box::new(Ok(unmerged_snap)),
+    });
+    assert_eq!(app.active_tab, ActiveTab::Unmerged);
+    assert_eq!(app.changes_scroll_offset, 60.0);
+    assert!(app.selected_section.is_none());
+    assert!(app.selected_paths.is_empty());
+    assert!(app.last_selected_path.is_none());
+    assert!(app.context_menu.is_none());
+    assert_eq!(app.scroll_offset_y, 0.0);
+
+    // Unmerged 側でスクロール・選択・コンテキストメニューを設定
+    app.scroll_offset_y = 40.0;
+    app.selected_section = Some(ContextSection::Unmerged);
+    app.selected_paths.insert("c0.rs".to_string());
+    app.last_selected_path = Some((ContextSection::Unmerged, "c0.rs".to_string()));
+    app.context_menu = Some(ContextMenuState {
+        position: Point::ORIGIN,
+        section: ContextSection::Unmerged,
+        paths: vec!["c0.rs".to_string()],
+        can_diff: false,
+        can_merge: true,
+    });
+
+    // Unmerged 解消で StagedUnstaged へ自動復帰
+    let resolved_snap = ChangesSnapshot {
+        unstaged: (0..20).map(|i| make_fc(&format!("u{i}.rs"), "M")).collect(),
+        ..Default::default()
+    };
+    let _ = app.update(Message::SnapshotLoaded {
+        request_id: app.request_id,
+        result: Box::new(Ok(resolved_snap)),
+    });
+    assert_eq!(app.active_tab, ActiveTab::StagedUnstaged);
+    assert_eq!(app.unmerged_scroll_offset, 40.0);
+    assert!(app.selected_section.is_none());
+    assert!(app.selected_paths.is_empty());
+    assert!(app.last_selected_path.is_none());
+    assert!(app.context_menu.is_none());
+    assert_eq!(app.scroll_offset_y, 60.0);
+}
+
+/// `Ignored` 初回取得失敗時に `ignored_loaded` が `false` へ戻りラベルが `Ignored (-)` になることを検証する。
+#[test]
+fn test_ignored_initial_fetch_error_resets_loaded_flag_and_label() {
+    let mut app = make_test_app_for_tabs();
+    assert!(!app.ignored_loaded);
+    assert!(!app.ignored_fetched);
+    assert_eq!(app.ignored_tab_label(), "Ignored (-)");
+
+    // 初回 Ignored タブ切替でローディング状態になる
+    let _ = app.update(Message::SwitchTab(ActiveTab::Ignored));
+    assert!(app.ignored_loaded);
+    assert!(!app.ignored_fetched);
+    assert_eq!(app.ignored_tab_label(), "Ignored (...)");
+
+    // 取得失敗でフラグとラベルが未取得状態へ戻る
+    let _ = app.update(Message::SnapshotLoaded {
+        request_id: app.request_id,
+        result: Box::new(Err("git status failed".to_string())),
+    });
+    assert!(!app.ignored_loaded);
+    assert!(!app.ignored_fetched);
+    assert_eq!(app.ignored_tab_label(), "Ignored (-)");
+}
+
+/// 同一セクション内の連続 `Shift+Click` でアンカー（`last_selected_path`）が移動しないことを検証する。
+#[test]
+fn test_shift_click_keeps_anchor_within_same_section() {
+    let make_fc = |p: &str| FileChange {
+        path: p.to_string(),
+        orig_path: None,
+        status_code: "M".to_string(),
+        is_untracked: false,
+        is_submodule: false,
+        submodule_summary: None,
+    };
+    let mut app = make_test_app_for_tabs();
+    app.snapshot.unstaged = vec![
+        make_fc("a.rs"),
+        make_fc("b.rs"),
+        make_fc("c.rs"),
+        make_fc("d.rs"),
+    ];
+
+    // アンカーを b.rs (index 1) に設定
+    app.modifiers = Modifiers::empty();
+    let _ = app.update(Message::RowClicked {
+        section: ContextSection::Unstaged,
+        index: 1,
+    });
+    assert_eq!(
+        app.last_selected_path,
+        Some((ContextSection::Unstaged, "b.rs".to_string()))
+    );
+
+    // Shift+Click で d.rs (index 3) まで範囲選択 -> アンカーは b.rs のまま
+    app.modifiers = Modifiers::SHIFT;
+    let _ = app.update(Message::RowClicked {
+        section: ContextSection::Unstaged,
+        index: 3,
+    });
+    assert_eq!(
+        app.last_selected_path,
+        Some((ContextSection::Unstaged, "b.rs".to_string()))
+    );
+    assert_eq!(app.selected_paths.len(), 3);
+    assert!(app.selected_paths.contains("b.rs"));
+    assert!(app.selected_paths.contains("c.rs"));
+    assert!(app.selected_paths.contains("d.rs"));
+
+    // 続けて Shift+Click で a.rs (index 0) を選択 -> b.rs をアンカーに a.rs..=b.rs が選択される
+    let _ = app.update(Message::RowClicked {
+        section: ContextSection::Unstaged,
+        index: 0,
+    });
+    assert_eq!(
+        app.last_selected_path,
+        Some((ContextSection::Unstaged, "b.rs".to_string()))
+    );
+    assert_eq!(app.selected_paths.len(), 2);
+    assert!(app.selected_paths.contains("a.rs"));
+    assert!(app.selected_paths.contains("b.rs"));
+}
+
+/// `CreateStash` 実行中に `WindowFocused` を受けてもリフレッシュが発火しないことを検証する。
+#[test]
+fn test_window_focused_ignored_while_create_stash_loading() {
+    use crate::views::components::create_stash::{CreateStashMsg, CreateStashState};
+
+    let mut app = make_test_app_for_tabs();
+    let initial_req = app.request_id;
+    let mut state = CreateStashState::new(PathBuf::from("."));
+    let _ = state.update(CreateStashMsg::Submit);
+    assert!(state.is_loading());
+    app.active_modal = Some(ActiveModal::CreateStash(state));
+
+    let _ = app.update(Message::WindowFocused);
+    assert!(!app.loading);
+    assert_eq!(app.request_id, initial_req);
+}

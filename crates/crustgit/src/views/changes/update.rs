@@ -64,21 +64,45 @@ impl ChangesApp {
                             self.amend = false;
                         }
                         let has_unmerged = !snap.unmerged.is_empty();
-                        if has_unmerged && !self.had_unmerged {
-                            self.active_tab = ActiveTab::Unmerged;
+                        let auto_switched_to = if has_unmerged && !self.had_unmerged {
+                            Some(ActiveTab::Unmerged)
                         } else if !has_unmerged && self.active_tab == ActiveTab::Unmerged {
-                            self.active_tab = ActiveTab::StagedUnstaged;
-                        }
+                            Some(ActiveTab::StagedUnstaged)
+                        } else {
+                            None
+                        };
                         self.had_unmerged = has_unmerged;
                         if self.ignored_loaded {
                             self.ignored_fetched = true;
                         }
                         self.snapshot = snap;
+                        if let Some(tab) = auto_switched_to {
+                            let restored_scroll = self.apply_tab_switch(tab);
+                            self.rebuild_cached_rows();
+                            let max_y = (self.total_cached_height()
+                                + super::LIST_VERTICAL_PADDING * 2.0
+                                - self.viewport_height.max(100.0))
+                            .max(0.0);
+                            let clamped_scroll = restored_scroll.clamp(0.0, max_y);
+                            self.scroll_offset_y = clamped_scroll;
+                            return operation::scroll_to(
+                                self.current_scroll_id(),
+                                operation::AbsoluteOffset {
+                                    x: 0.0,
+                                    y: clamped_scroll,
+                                },
+                            );
+                        }
                         self.prune_selection_to_snapshot();
                         self.rebuild_cached_rows();
                         return self.clamp_scroll_offset();
                     }
-                    Err(e) => self.active_modal = Some(ActiveModal::Error(e)),
+                    Err(e) => {
+                        if self.ignored_loaded && !self.ignored_fetched {
+                            self.ignored_loaded = false;
+                        }
+                        self.active_modal = Some(ActiveModal::Error(e));
+                    }
                 }
             }
             Message::GitOpFinished {
@@ -134,21 +158,7 @@ impl ChangesApp {
                 );
             }
             Message::SwitchTab(tab) => {
-                match self.active_tab {
-                    ActiveTab::Unmerged => self.unmerged_scroll_offset = self.scroll_offset_y,
-                    ActiveTab::StagedUnstaged => self.changes_scroll_offset = self.scroll_offset_y,
-                    ActiveTab::Ignored => self.ignored_scroll_offset = self.scroll_offset_y,
-                }
-                self.active_tab = tab;
-                let restored_scroll = match tab {
-                    ActiveTab::Unmerged => self.unmerged_scroll_offset,
-                    ActiveTab::StagedUnstaged => self.changes_scroll_offset,
-                    ActiveTab::Ignored => self.ignored_scroll_offset,
-                };
-                self.selected_section = None;
-                self.selected_paths.clear();
-                self.last_selected_path = None;
-                self.context_menu = None;
+                let restored_scroll = self.apply_tab_switch(tab);
                 let fetch_ignored = tab == ActiveTab::Ignored && !self.ignored_loaded;
                 if fetch_ignored {
                     self.ignored_loaded = true;
@@ -224,9 +234,11 @@ impl ChangesApp {
                     self.selected_paths.clear();
                     self.selected_section = Some(section);
                 }
+                let mut keep_anchor = false;
                 if self.modifiers.shift() {
                     if let Some((anchor_sec, anchor_path)) = &self.last_selected_path {
                         if *anchor_sec == section {
+                            keep_anchor = true;
                             if let (Some(a), Some(b)) = (
                                 ordered.iter().position(|p| p == anchor_path),
                                 ordered.iter().position(|p| p == &path),
@@ -263,7 +275,9 @@ impl ChangesApp {
                     self.selected_paths.clear();
                     self.selected_paths.insert(path.clone());
                 }
-                self.last_selected_path = Some((section, path));
+                if !keep_anchor {
+                    self.last_selected_path = Some((section, path));
+                }
             }
             Message::RowDoubleClicked { section, path } => match section {
                 ContextSection::Unmerged => {
@@ -987,7 +1001,7 @@ impl ChangesApp {
             }
             Message::WindowFocused => {
                 if !self.loading
-                    && !self.busy
+                    && !self.is_busy_for_close()
                     && !self
                         .last_refresh_at
                         .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(800))
@@ -1006,6 +1020,26 @@ impl ChangesApp {
 }
 
 impl ChangesApp {
+    /// タブ切替時に現タブのスクロール位置を退避し、選択状態・コンテキストメニューをクリアして
+    /// 切替先タブの保存済みスクロール位置を返します。
+    fn apply_tab_switch(&mut self, tab: ActiveTab) -> f32 {
+        match self.active_tab {
+            ActiveTab::Unmerged => self.unmerged_scroll_offset = self.scroll_offset_y,
+            ActiveTab::StagedUnstaged => self.changes_scroll_offset = self.scroll_offset_y,
+            ActiveTab::Ignored => self.ignored_scroll_offset = self.scroll_offset_y,
+        }
+        self.active_tab = tab;
+        self.selected_section = None;
+        self.selected_paths.clear();
+        self.last_selected_path = None;
+        self.context_menu = None;
+        match tab {
+            ActiveTab::Unmerged => self.unmerged_scroll_offset,
+            ActiveTab::StagedUnstaged => self.changes_scroll_offset,
+            ActiveTab::Ignored => self.ignored_scroll_offset,
+        }
+    }
+
     /// ウィンドウクローズを抑止すべき実行中状態かどうかを返します。
     pub(super) fn is_busy_for_close(&self) -> bool {
         self.busy
