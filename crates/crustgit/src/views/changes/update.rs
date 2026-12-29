@@ -1643,9 +1643,11 @@ fn fetch_stage_bytes(working_dir: &Path, stage: u8, rel_path: &str) -> Vec<u8> {
 }
 
 /// 未追跡ファイル・ディレクトリをディスクから削除します。
-fn delete_untracked_files(working_dir: &Path, paths: &[String]) -> Result<(), String> {
+pub(super) fn delete_untracked_files(working_dir: &Path, paths: &[String]) -> Result<(), String> {
     for rel in paths {
-        let target = working_dir.join(rel);
+        let trimmed = rel.trim_end_matches(['/', '\\']);
+        let safe_rel = crate::temp_files::validate_safe_rel_path(trimmed)?;
+        let target = working_dir.join(safe_rel);
         let meta = match fs::symlink_metadata(&target) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
@@ -1682,13 +1684,12 @@ pub(super) fn format_full_paths_for_clipboard(working_dir: &Path, paths: &[Strin
 
 /// 作業ディレクトリと相対パスを結合し、OS に合わせた区切り文字の完全パス文字列を返します。
 pub(super) fn format_full_path(working_dir: &Path, rel: &str) -> String {
-    let base = working_dir.to_string_lossy();
-    let base_clean = base.strip_prefix(r"\\?\").unwrap_or(&base);
+    let base_clean = strip_unc_prefix(working_dir);
     let rel_clean = rel.trim_end_matches(&['/', '\\'][..]);
     let joined = if rel_clean.is_empty() {
-        PathBuf::from(base_clean)
+        base_clean
     } else {
-        Path::new(base_clean).join(rel_clean)
+        base_clean.join(rel_clean)
     };
     let s = joined.to_string_lossy();
     #[cfg(target_os = "windows")]

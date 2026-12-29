@@ -135,7 +135,10 @@ pub fn open_in_explorer(path: &Path, select_file: bool) -> std::io::Result<()> {
     {
         let clean = strip_unc_prefix(path);
         let normalized = clean.to_string_lossy().replace('/', "\\");
-        let mut cmd = Command::new("explorer.exe");
+        let explorer_path = std::env::var_os("SystemRoot")
+            .map(|root| Path::new(&root).join("explorer.exe"))
+            .unwrap_or_else(|| std::path::PathBuf::from("explorer.exe"));
+        let mut cmd = Command::new(explorer_path);
         if select_file {
             cmd.arg(format!("/select,{normalized}"));
         } else {

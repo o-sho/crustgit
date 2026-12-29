@@ -39,10 +39,16 @@ fn test_format_full_paths_for_clipboard() {
         );
     }
     #[cfg(target_os = "windows")]
-    assert_eq!(
-        format_full_paths_for_clipboard(Path::new(r"\\?\C:\repo"), &paths),
-        "C:\\repo\\src\\main.rs\nC:\\repo\\untracked_dir"
-    );
+    {
+        assert_eq!(
+            format_full_paths_for_clipboard(Path::new(r"\\?\C:\repo"), &paths),
+            "C:\\repo\\src\\main.rs\nC:\\repo\\untracked_dir"
+        );
+        assert_eq!(
+            format_full_path(Path::new(r"\\?\UNC\server\share\repo"), "src/main.rs"),
+            r"\\server\share\repo\src\main.rs"
+        );
+    }
 }
 
 /// 差分表示リクエスト（`DiffRequest`）のリビジョン指定とラベル生成を検証する。
@@ -2122,4 +2128,25 @@ fn test_create_stash_loading_guards_cancel_and_window_close() {
         app.active_modal,
         Some(ActiveModal::CreateStash(_))
     ));
+}
+
+/// `delete_untracked_files` がパストラバーサルを拒否し、末尾 `/` 付き未追跡ディレクトリを正常削除できることを検証する。
+#[test]
+fn test_delete_untracked_files_validates_paths_and_allows_trailing_slash_dir() {
+    let dir = crate::test_support::TestTempDir::new("crustgit_test_delete_untracked");
+    let sub_dir = dir.join("untracked_dir");
+    fs::create_dir_all(&sub_dir).unwrap();
+    fs::write(sub_dir.join("file.txt"), "hello").unwrap();
+
+    // 不正パス（パストラバーサル・絶対パス・空）は拒否される
+    assert!(delete_untracked_files(dir.path(), &["../outside.txt".to_string()]).is_err());
+    assert!(delete_untracked_files(dir.path(), &["a/../b.txt".to_string()]).is_err());
+    assert!(delete_untracked_files(dir.path(), &["/abs/path".to_string()]).is_err());
+    assert!(delete_untracked_files(dir.path(), &["/".to_string()]).is_err());
+    assert!(delete_untracked_files(dir.path(), &["".to_string()]).is_err());
+    assert!(sub_dir.exists());
+
+    // 末尾 `/` 付き未追跡ディレクトリは正常削除できる
+    delete_untracked_files(dir.path(), &["untracked_dir/".to_string()]).unwrap();
+    assert!(!sub_dir.exists());
 }

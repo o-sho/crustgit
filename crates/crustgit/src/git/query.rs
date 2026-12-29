@@ -16,14 +16,20 @@ pub fn resolve_git_dir(working_dir: &Path) -> Option<std::path::PathBuf> {
     }
     if meta.is_file() {
         let content = std::fs::read_to_string(&dot_git).ok()?;
+        let content = content.strip_prefix('\u{feff}').unwrap_or(&content);
         for line in content.lines() {
             if let Some(rest) = line.trim().strip_prefix("gitdir:") {
-                let p = Path::new(rest.trim());
-                return Some(if p.is_absolute() {
+                let raw = rest.trim();
+                if raw.is_empty() {
+                    return None;
+                }
+                let p = Path::new(raw);
+                let resolved = if p.is_absolute() {
                     p.to_path_buf()
                 } else {
                     working_dir.join(p)
-                });
+                };
+                return resolved.is_dir().then_some(resolved);
             }
         }
     }
@@ -156,10 +162,14 @@ pub fn launch_git_gui_blame(
                     .git_gui_encoding()
             })
     } else {
-        std::fs::read(working_dir.join(rel_path))
+        use std::io::Read;
+
+        let mut buf = Vec::new();
+        std::fs::File::open(working_dir.join(rel_path))
             .ok()
-            .and_then(|bytes| {
-                crate::encoding::detect_and_decode(&bytes)
+            .and_then(|f| f.take(64 * 1024).read_to_end(&mut buf).ok())
+            .and_then(|_| {
+                crate::encoding::detect_and_decode(&buf)
                     .format
                     .git_gui_encoding()
             })
@@ -175,7 +185,10 @@ pub fn launch_git_gui_blame(
 
     // 解決済みの git 絶対パスと CREATE_NO_WINDOW を使用して起動する
     let mut cmd = new_bare_git_command();
-    cmd.current_dir(&clean_dir).args(&args).stdin(Stdio::null());
+    cmd.env_remove("CRUSTGIT_ASKPASS")
+        .current_dir(&clean_dir)
+        .args(&args)
+        .stdin(Stdio::null());
 
     cmd.spawn()
         .map(|_| ())
@@ -227,5 +240,27 @@ mod tests {
         assert!(build_git_gui_blame_args("src/main.rs", Some("--help"), None).is_err());
         assert!(build_git_gui_blame_args("src/main.rs", Some(""), None).is_err());
         assert!(build_git_gui_blame_args("src/main.rs", Some("abc\ndef"), None).is_err());
+    }
+
+    #[test]
+    fn test_resolve_git_dir_validation_and_bom() {
+        let dir = crate::test_support::TestTempDir::new("crustgit_test_resolve_git_dir");
+
+        // 1. 空の gitdir: は None を返す（working_dir 自身を返さない）
+        std::fs::write(dir.join(".git"), "gitdir:\n").unwrap();
+        assert_eq!(resolve_git_dir(dir.path()), None);
+
+        std::fs::write(dir.join(".git"), "gitdir:   \r\n").unwrap();
+        assert_eq!(resolve_git_dir(dir.path()), None);
+
+        // 2. 存在しないリンク先（リンク切れ）は None を返す
+        std::fs::write(dir.join(".git"), "gitdir: missing_git_dir\n").unwrap();
+        assert_eq!(resolve_git_dir(dir.path()), None);
+
+        // 3. UTF-8 BOM 付きで実在ディレクトリを指す gitdir: を正しく解決する
+        let actual_git = dir.join("real_gitdir");
+        std::fs::create_dir_all(&actual_git).unwrap();
+        std::fs::write(dir.join(".git"), "\u{feff}gitdir: real_gitdir\n").unwrap();
+        assert_eq!(resolve_git_dir(dir.path()), Some(actual_git));
     }
 }
