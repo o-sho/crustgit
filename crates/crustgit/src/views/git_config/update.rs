@@ -30,6 +30,10 @@ impl GitConfigView {
             active_tab: ConfigTab::Active,
             filter_text: String::new(),
             snapshot: None,
+            all_active: Vec::new(),
+            all_local: Vec::new(),
+            all_global: Vec::new(),
+            all_system: Vec::new(),
             filtered_active: Vec::new(),
             filtered_local: Vec::new(),
             filtered_global: Vec::new(),
@@ -67,6 +71,7 @@ impl GitConfigView {
                         if !self.is_git_repo && self.active_tab == ConfigTab::Local {
                             self.active_tab = ConfigTab::Active;
                         }
+                        self.rebuild_sorted_indices();
                         self.rebuild_filtered();
                         self.error_message = None;
                     }
@@ -197,29 +202,42 @@ impl GitConfigView {
             Message::TableScrolled(vp) => {
                 let offset = vp.absolute_offset();
                 let bounds = vp.bounds();
-                if bounds.height > 1.0 {
+                let prev_y = *self.scroll_offsets_y.get(&self.active_tab).unwrap_or(&0.0);
+                let y_changed = (offset.y - prev_y).abs() >= 0.5;
+                let height_changed =
+                    bounds.height > 1.0 && (bounds.height - self.viewport_height).abs() >= 0.5;
+                let header_task = self.table_cols.on_body_scrolled(&vp);
+                if !y_changed && !height_changed && header_task.is_none() {
+                    return Task::none();
+                }
+                if height_changed {
                     self.viewport_height = bounds.height;
                 }
-                self.scroll_offsets_y.insert(self.active_tab, offset.y);
-                self.table_cols
-                    .on_body_scrolled(&vp)
-                    .unwrap_or_else(Task::none)
+                if y_changed {
+                    self.scroll_offsets_y.insert(self.active_tab, offset.y);
+                }
+                header_task.unwrap_or_else(Task::none)
             }
             Message::ColResizePressed(target) => {
                 let cursor_x = load_last_cursor().map(|p| p.x).unwrap_or(0.0);
                 // `self.table_cols` の可変借用と衝突しないよう、`self.current_entries()` ではなく
                 // フィールド単位の借用でスライスを取得する
-                let entries = match self.active_tab {
+                let indices = match self.active_tab {
                     ConfigTab::Active => self.filtered_active.as_slice(),
                     ConfigTab::Local => self.filtered_local.as_slice(),
                     ConfigTab::Global => self.filtered_global.as_slice(),
                     ConfigTab::System => self.filtered_system.as_slice(),
                 };
+                let all_entries = self
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.entries.as_slice())
+                    .unwrap_or(&[]);
                 let show_badge = self.active_tab == ConfigTab::Active;
                 let font = app_default_font();
                 self.table_cols
                     .on_handle_pressed(target, cursor_x, self.window_size.width, |c| {
-                        measure_column_max_width(entries, c, show_badge, font)
+                        measure_column_max_width(all_entries, indices, c, show_badge, font)
                     });
                 Task::none()
             }
@@ -260,8 +278,9 @@ impl GitConfigView {
 }
 
 /// 指定カラムの見出し・全表示行のテキスト幅から自動フィット用の最大幅（px）を算出します。
-fn measure_column_max_width(
+pub(super) fn measure_column_max_width(
     entries: &[super::data::GitConfigEntry],
+    indices: &[usize],
     target: ConfigColTarget,
     show_badge: bool,
     font: iced::Font,
@@ -272,7 +291,8 @@ fn measure_column_max_width(
         ConfigColTarget::Value => measure_text_width("Value", font, size) + 20.0,
     };
     let badge_extra = if show_badge { 28.0 } else { 0.0 };
-    for entry in entries {
+    for &idx in indices {
+        let entry = &entries[idx];
         let w = match target {
             ConfigColTarget::Key => measure_text_width(&entry.key, font, size) + 16.0,
             ConfigColTarget::Value => {

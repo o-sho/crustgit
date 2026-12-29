@@ -7,7 +7,6 @@ use crate::test_support::TestTempDir;
 
 use super::data::{
     ConfigScope, GitConfigEntry, GitConfigSnapshot, load_git_config, parse_git_config_z,
-    resolve_active_entries,
 };
 use super::{ConfigTab, GitConfigView, Message};
 
@@ -323,7 +322,13 @@ fn test_resolve_active_entries_and_multi_value() {
     ));
 
     let entries = parse_git_config_z(&raw);
-    let active = resolve_active_entries(&entries);
+    let view = make_view(true, entries);
+    let snapshot = view.snapshot.as_ref().unwrap();
+    let active: Vec<&GitConfigEntry> = view
+        .all_active
+        .iter()
+        .map(|&i| &snapshot.entries[i])
+        .collect();
 
     assert_eq!(active.len(), 4);
     assert_eq!(active[0].key, "core.autocrlf");
@@ -369,8 +374,13 @@ fn test_sort_entries_user_name_email_first() {
     ));
 
     let entries = parse_git_config_z(&raw);
-    let active = resolve_active_entries(&entries);
-    let keys: Vec<&str> = active.iter().map(|e| e.key.as_str()).collect();
+    let view = make_view(true, entries);
+    let snapshot = view.snapshot.as_ref().unwrap();
+    let keys: Vec<&str> = view
+        .all_active
+        .iter()
+        .map(|&i| snapshot.entries[i].key.as_str())
+        .collect();
     assert_eq!(
         keys,
         vec![
@@ -428,7 +438,11 @@ fn test_load_git_config_real_repo() {
     assert!(snapshot.is_git_repo);
     assert!(snapshot.entries.iter().all(|e| e.scope_raw != "command"));
 
-    let locals = snapshot.scope_entries(ConfigScope::Local);
+    let locals: Vec<&GitConfigEntry> = snapshot
+        .entries
+        .iter()
+        .filter(|e| matches!(e.scope, ConfigScope::Local | ConfigScope::Worktree))
+        .collect();
     assert!(
         locals
             .iter()
@@ -467,10 +481,10 @@ fn test_parse_git_config_z_multiline_display_value() {
     assert!(!entries[0].display_value.contains('\n'));
 }
 
-/// `ConfigScope::Worktree` エントリが `scope_entries(ConfigScope::Local)` に含まれることを検証します。
+/// `ConfigScope::Worktree` エントリが `all_local` に含まれることを検証します。
 #[test]
 fn test_scope_entries_local_includes_worktree() {
-    let snapshot = make_snapshot(
+    let view = make_view(
         true,
         vec![
             make_entry(
@@ -497,8 +511,12 @@ fn test_scope_entries_local_includes_worktree() {
         ],
     );
 
-    let locals = snapshot.scope_entries(ConfigScope::Local);
-    let keys: Vec<&str> = locals.iter().map(|e| e.key.as_str()).collect();
+    let snapshot = view.snapshot.as_ref().unwrap();
+    let keys: Vec<&str> = view
+        .all_local
+        .iter()
+        .map(|&i| snapshot.entries[i].key.as_str())
+        .collect();
     assert_eq!(keys, vec!["core.bare", "core.worktreeOption"]);
 }
 
@@ -548,7 +566,8 @@ fn test_refresh_guard_and_stale_loaded_ignored() {
     });
     assert!(!view.is_loading);
     assert_eq!(view.filtered_local.len(), 1);
-    assert_eq!(view.filtered_local[0].key, "fresh.key");
+    let snapshot = view.snapshot.as_ref().unwrap();
+    assert_eq!(snapshot.entries[view.filtered_local[0]].key, "fresh.key");
 
     // 読み込み完了後の Refresh は request_id を進めて is_loading を true にする
     let _ = view.update(Message::Refresh);
@@ -562,4 +581,87 @@ fn test_view_smoke_error_modal() {
     let mut view = make_view(true, vec![]);
     view.error_message = Some("Sample git config error".to_string());
     let _ = view.view();
+}
+
+/// 日本語を含むフィルタ検索（ASCII 大文字小文字非区別と非 ASCII 部分一致）および `entry_at` を検証します。
+#[test]
+fn test_filter_unicode_and_case_insensitive() {
+    let entries = vec![
+        make_entry(
+            ConfigScope::Global,
+            "global",
+            "file:/home/user/.gitconfig",
+            "user.name",
+            Some("山田 太郎 (Taro)"),
+        ),
+        make_entry(
+            ConfigScope::Local,
+            "local",
+            "file:.git/config",
+            "custom.description",
+            Some("リポジトリ設定"),
+        ),
+        make_entry(
+            ConfigScope::System,
+            "system",
+            "file:/etc/gitconfig",
+            "core.editor",
+            Some("Code --wait"),
+        ),
+    ];
+
+    let mut view = make_view(true, entries);
+
+    // 非 ASCII（日本語）クエリでの一致
+    let _ = view.update(Message::FilterChanged("太郎".to_string()));
+    assert_eq!(view.filtered_active.len(), 1);
+    assert_eq!(view.filtered_global.len(), 1);
+    assert_eq!(view.filtered_local.len(), 0);
+    assert_eq!(view.filtered_system.len(), 0);
+    assert_eq!(view.entry_at(0).unwrap().key, "user.name");
+
+    // タブ切替後も同じフィルタ結果が維持され、entry_at が正しく解決される
+    let _ = view.update(Message::FilterChanged("リポジトリ".to_string()));
+    let _ = view.update(Message::SelectTab(ConfigTab::Local));
+    assert_eq!(view.current_entries().len(), 1);
+    assert_eq!(view.entry_at(0).unwrap().key, "custom.description");
+
+    // ASCII 大文字小文字非区別クエリでの一致
+    let _ = view.update(Message::FilterChanged("CODE".to_string()));
+    let _ = view.update(Message::SelectTab(ConfigTab::System));
+    assert_eq!(view.current_entries().len(), 1);
+    assert_eq!(view.entry_at(0).unwrap().key, "core.editor");
+}
+
+/// インデックス配列ベースの `measure_column_max_width` がフィルタ済みエントリ幅を計測できることを検証します。
+#[test]
+fn test_measure_column_max_width_uses_indices() {
+    use super::ConfigColTarget;
+    use super::update::measure_column_max_width;
+    use crate::views::components::table_utils::app_default_font;
+
+    let entries = vec![
+        make_entry(
+            ConfigScope::Global,
+            "global",
+            "file:/home/user/.gitconfig",
+            "a.b",
+            Some("short"),
+        ),
+        make_entry(
+            ConfigScope::Global,
+            "global",
+            "file:/home/user/.gitconfig",
+            "very.long.configuration.key.name.for.testing",
+            Some("very long configuration value text for width measurement"),
+        ),
+    ];
+    let font = app_default_font();
+    let short_key_w = measure_column_max_width(&entries, &[0], ConfigColTarget::Key, false, font);
+    let long_key_w = measure_column_max_width(&entries, &[1], ConfigColTarget::Key, false, font);
+    assert!(long_key_w > short_key_w);
+
+    let no_badge_w = measure_column_max_width(&entries, &[1], ConfigColTarget::Value, false, font);
+    let with_badge_w = measure_column_max_width(&entries, &[1], ConfigColTarget::Value, true, font);
+    assert!(with_badge_w >= no_badge_w);
 }

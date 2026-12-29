@@ -46,7 +46,7 @@ impl GitConfigView {
         ];
 
         if let Some(menu) = &self.context_menu
-            && let Some(entry) = self.current_entries().get(menu.row_index)
+            && let Some(entry) = self.entry_at(menu.row_index)
         {
             layers.push(self.view_context_menu(entry, menu.position));
         }
@@ -224,17 +224,20 @@ impl GitConfigView {
             );
             let show_badge = self.active_tab == ConfigTab::Active;
             let mut list_col = column![Space::new().height(Length::Fixed(top_spacer))];
-            for (offset, entry) in entries[start..end].iter().enumerate() {
-                let idx = start + offset;
-                list_col = list_col.push(self.view_row(
-                    idx,
-                    entry,
-                    self.selected_index == Some(idx),
-                    show_badge,
-                    key_w,
-                    value_w,
-                    row_total_w,
-                ));
+            if let Some(snapshot) = &self.snapshot {
+                for (offset, &entry_idx) in entries[start..end].iter().enumerate() {
+                    let idx = start + offset;
+                    let entry = &snapshot.entries[entry_idx];
+                    list_col = list_col.push(self.view_row(
+                        idx,
+                        entry,
+                        self.selected_index == Some(idx),
+                        show_badge,
+                        key_w,
+                        value_w,
+                        row_total_w,
+                    ));
+                }
             }
             list_col = list_col.push(Space::new().height(Length::Fixed(bottom_spacer)));
             scrollable(list_col.width(Length::Fixed(row_total_w)))

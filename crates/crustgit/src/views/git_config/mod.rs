@@ -266,10 +266,14 @@ pub struct GitConfigView {
     pub active_tab: ConfigTab,
     pub filter_text: String,
     pub snapshot: Option<GitConfigSnapshot>,
-    pub filtered_active: Vec<GitConfigEntry>,
-    pub filtered_local: Vec<GitConfigEntry>,
-    pub filtered_global: Vec<GitConfigEntry>,
-    pub filtered_system: Vec<GitConfigEntry>,
+    pub all_active: Vec<usize>,
+    pub all_local: Vec<usize>,
+    pub all_global: Vec<usize>,
+    pub all_system: Vec<usize>,
+    pub filtered_active: Vec<usize>,
+    pub filtered_local: Vec<usize>,
+    pub filtered_global: Vec<usize>,
+    pub filtered_system: Vec<usize>,
     pub selected_index: Option<usize>,
     pub context_menu: Option<ContextMenuState>,
     pub error_message: Option<String>,
@@ -281,8 +285,8 @@ pub struct GitConfigView {
 }
 
 impl GitConfigView {
-    /// 指定タブのフィルタ済みエントリ一覧を返します。
-    pub fn entries_for_tab(&self, tab: ConfigTab) -> &[GitConfigEntry] {
+    /// 指定タブのフィルタ済みエントリ（`snapshot.entries` へのインデックス）一覧を返します。
+    pub fn entries_for_tab(&self, tab: ConfigTab) -> &[usize] {
         match tab {
             ConfigTab::Active => &self.filtered_active,
             ConfigTab::Local => &self.filtered_local,
@@ -291,9 +295,16 @@ impl GitConfigView {
         }
     }
 
-    /// 現在選択中タブのフィルタ済みエントリ一覧を返します。
-    pub fn current_entries(&self) -> &[GitConfigEntry] {
+    /// 現在選択中タブのフィルタ済みエントリ（`snapshot.entries` へのインデックス）一覧を返します。
+    pub fn current_entries(&self) -> &[usize] {
         self.entries_for_tab(self.active_tab)
+    }
+
+    /// 現在選択中タブの指定行インデックスに対応する `GitConfigEntry` を返します。
+    pub fn entry_at(&self, row_index: usize) -> Option<&GitConfigEntry> {
+        let snapshot = self.snapshot.as_ref()?;
+        let entry_idx = *self.current_entries().get(row_index)?;
+        snapshot.entries.get(entry_idx)
     }
 
     /// 現在の環境（Git リポジトリかどうか）で表示すべきタブ一覧を返します。
@@ -310,7 +321,50 @@ impl GitConfigView {
         }
     }
 
-    /// `filter_text` と `snapshot` から全タブのフィルタ済み配列を再構築します。
+    /// `snapshot` から全タブのソート済みインデックス配列を 1 回だけ構築します。
+    pub fn rebuild_sorted_indices(&mut self) {
+        self.all_active.clear();
+        self.all_local.clear();
+        self.all_global.clear();
+        self.all_system.clear();
+
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        let entries = &snapshot.entries;
+
+        let mut best_priority: HashMap<&str, u8> = HashMap::new();
+        for entry in entries {
+            let prio = entry.scope.priority();
+            best_priority
+                .entry(entry.key.as_str())
+                .and_modify(|cur| {
+                    if prio < *cur {
+                        *cur = prio;
+                    }
+                })
+                .or_insert(prio);
+        }
+
+        for (idx, entry) in entries.iter().enumerate() {
+            if best_priority.get(entry.key.as_str()) == Some(&entry.scope.priority()) {
+                self.all_active.push(idx);
+            }
+            match entry.scope {
+                ConfigScope::Local | ConfigScope::Worktree => self.all_local.push(idx),
+                ConfigScope::Global => self.all_global.push(idx),
+                ConfigScope::System => self.all_system.push(idx),
+                ConfigScope::Other => {}
+            }
+        }
+
+        sort_indices(entries, &mut self.all_active);
+        sort_indices(entries, &mut self.all_local);
+        sort_indices(entries, &mut self.all_global);
+        sort_indices(entries, &mut self.all_system);
+    }
+
+    /// `filter_text` と事前ソート済みインデックス配列から全タブのフィルタ済みインデックス配列を再構築します。
     pub fn rebuild_filtered(&mut self) {
         self.filtered_active.clear();
         self.filtered_local.clear();
@@ -320,49 +374,44 @@ impl GitConfigView {
         let Some(snapshot) = &self.snapshot else {
             return;
         };
-        let query = self.filter_text.trim().to_ascii_lowercase();
+        let entries = &snapshot.entries;
+        let query = self.filter_text.trim().to_lowercase();
 
         // キー・値（マスク済み/表示用）・定義元のいずれかに大文字小文字を無視して一致するか判定
         let matches = |entry: &GitConfigEntry| -> bool {
             if query.is_empty() {
                 return true;
             }
-            entry.key.to_ascii_lowercase().contains(&query)
-                || entry
-                    .value
-                    .as_deref()
-                    .unwrap_or("")
-                    .to_ascii_lowercase()
-                    .contains(&query)
-                || entry.display_value.to_ascii_lowercase().contains(&query)
-                || entry.origin.to_ascii_lowercase().contains(&query)
+            contains_ignore_case(&entry.key, &query)
+                || contains_ignore_case(entry.value.as_deref().unwrap_or(""), &query)
+                || contains_ignore_case(&entry.display_value, &query)
+                || contains_ignore_case(&entry.origin, &query)
         };
 
-        // タブ別にフィルタ結果をキャッシュ
-        self.filtered_active = snapshot
-            .active_entries()
-            .into_iter()
-            .filter(|e| matches(e))
-            .cloned()
-            .collect();
-        self.filtered_local = snapshot
-            .scope_entries(ConfigScope::Local)
-            .into_iter()
-            .filter(|e| matches(e))
-            .cloned()
-            .collect();
-        self.filtered_global = snapshot
-            .scope_entries(ConfigScope::Global)
-            .into_iter()
-            .filter(|e| matches(e))
-            .cloned()
-            .collect();
-        self.filtered_system = snapshot
-            .scope_entries(ConfigScope::System)
-            .into_iter()
-            .filter(|e| matches(e))
-            .cloned()
-            .collect();
+        self.filtered_active.extend(
+            self.all_active
+                .iter()
+                .copied()
+                .filter(|&i| matches(&entries[i])),
+        );
+        self.filtered_local.extend(
+            self.all_local
+                .iter()
+                .copied()
+                .filter(|&i| matches(&entries[i])),
+        );
+        self.filtered_global.extend(
+            self.all_global
+                .iter()
+                .copied()
+                .filter(|&i| matches(&entries[i])),
+        );
+        self.filtered_system.extend(
+            self.all_system
+                .iter()
+                .copied()
+                .filter(|&i| matches(&entries[i])),
+        );
 
         // フィルタ結果が縮んで選択インデックスが範囲外になった場合は選択解除
         if let Some(idx) = self.selected_index
@@ -371,6 +420,50 @@ impl GitConfigView {
             self.selected_index = None;
         }
     }
+}
+
+/// `user.name` を 1 番目、`user.email` を 2 番目に固定し、その他をキー名の昇順でインデックスをソートします。
+fn sort_indices(entries: &[GitConfigEntry], indices: &mut [usize]) {
+    indices.sort_by(|&ia, &ib| {
+        let a = &entries[ia];
+        let b = &entries[ib];
+        let rank_a = key_sort_rank(&a.key);
+        let rank_b = key_sort_rank(&b.key);
+        rank_a
+            .cmp(&rank_b)
+            .then_with(|| a.key.to_ascii_lowercase().cmp(&b.key.to_ascii_lowercase()))
+            .then_with(|| a.key.cmp(&b.key))
+    });
+}
+
+/// 表示ソート用の固定ランクを返します（`user.name`: 0, `user.email`: 1, その他: 2）。
+fn key_sort_rank(key: &str) -> u8 {
+    if key.eq_ignore_ascii_case("user.name") {
+        0
+    } else if key.eq_ignore_ascii_case("user.email") {
+        1
+    } else {
+        2
+    }
+}
+
+/// 大文字・小文字を区別しない部分一致検索（`needle_lower` は事前小文字化済み）。
+///
+/// 双方 ASCII の場合はヒープアロケーションなしで比較し、非 ASCII を含む場合のみ `to_lowercase()` へフォールバックします。
+#[inline]
+pub(super) fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let h = haystack.as_bytes();
+        let n = needle_lower.as_bytes();
+        if n.len() > h.len() {
+            return false;
+        }
+        return h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n));
+    }
+    haystack.to_lowercase().contains(needle_lower)
 }
 
 /// Git Config 閲覧画面を起動します。

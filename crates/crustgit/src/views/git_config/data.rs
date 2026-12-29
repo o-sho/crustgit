@@ -1,6 +1,5 @@
 //! Git Config の取得・パース・Active スコープ解決・ソートロジック。
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -64,31 +63,6 @@ pub struct GitConfigSnapshot {
     pub working_dir: PathBuf,
     pub is_git_repo: bool,
     pub entries: Vec<GitConfigEntry>,
-}
-
-impl GitConfigSnapshot {
-    /// Active スコープ解決済み・ソート済みのエントリ一覧を返します。
-    pub fn active_entries(&self) -> Vec<&GitConfigEntry> {
-        resolve_active_entries(&self.entries)
-    }
-
-    /// 指定スコープに属するソート済みのエントリ一覧を返します。
-    /// `ConfigScope::Local` の場合は `ConfigScope::Worktree` も含めます。
-    pub fn scope_entries(&self, scope: ConfigScope) -> Vec<&GitConfigEntry> {
-        let mut items: Vec<&GitConfigEntry> = self
-            .entries
-            .iter()
-            .filter(|entry| {
-                if scope == ConfigScope::Local {
-                    matches!(entry.scope, ConfigScope::Local | ConfigScope::Worktree)
-                } else {
-                    entry.scope == scope
-                }
-            })
-            .collect();
-        sort_entries(&mut items);
-        items
-    }
 }
 
 /// 指定ディレクトリから Git 設定一覧を取得します。
@@ -185,55 +159,4 @@ pub fn parse_git_config_z(bytes: &[u8]) -> Vec<GitConfigEntry> {
     }
 
     entries
-}
-
-/// 同一キーごとに最優先スコープのエントリを採用して Active 一覧を構築します。
-///
-/// 同一キーが同じ最優先スコープ内に複数回定義されている場合（例: `safe.directory`, `remote.origin.fetch`）は
-/// すべて保持します。
-pub fn resolve_active_entries(entries: &[GitConfigEntry]) -> Vec<&GitConfigEntry> {
-    // 1. キーごとに最優先（最小値）のスコープ優先度を記録
-    let mut best_priority: HashMap<&str, u8> = HashMap::new();
-    for entry in entries {
-        let prio = entry.scope.priority();
-        best_priority
-            .entry(entry.key.as_str())
-            .and_modify(|cur| {
-                if prio < *cur {
-                    *cur = prio;
-                }
-            })
-            .or_insert(prio);
-    }
-
-    // 2. 最優先スコープと一致するエントリのみを抽出してソート
-    let mut active: Vec<&GitConfigEntry> = entries
-        .iter()
-        .filter(|entry| best_priority.get(entry.key.as_str()) == Some(&entry.scope.priority()))
-        .collect();
-    sort_entries(&mut active);
-    active
-}
-
-/// `user.name` を 1 番目、`user.email` を 2 番目に固定し、その他をキー名の昇順でソートします。
-pub fn sort_entries(entries: &mut [&GitConfigEntry]) {
-    entries.sort_by(|a, b| {
-        let rank_a = key_sort_rank(&a.key);
-        let rank_b = key_sort_rank(&b.key);
-        rank_a
-            .cmp(&rank_b)
-            .then_with(|| a.key.to_ascii_lowercase().cmp(&b.key.to_ascii_lowercase()))
-            .then_with(|| a.key.cmp(&b.key))
-    });
-}
-
-/// 表示ソート用の固定ランクを返します（`user.name`: 0, `user.email`: 1, その他: 2）。
-fn key_sort_rank(key: &str) -> u8 {
-    if key.eq_ignore_ascii_case("user.name") {
-        0
-    } else if key.eq_ignore_ascii_case("user.email") {
-        1
-    } else {
-        2
-    }
 }
