@@ -704,7 +704,10 @@ mod tests {
             normalize_path(Path::new("../../foo/bar")),
             PathBuf::from("../../foo/bar")
         );
-        assert_eq!(normalize_path(Path::new("a/../../b")), PathBuf::from("../b"));
+        assert_eq!(
+            normalize_path(Path::new("a/../../b")),
+            PathBuf::from("../b")
+        );
         assert_eq!(
             normalize_path(Path::new("a/b/../c/./d")),
             PathBuf::from("a/c/d")

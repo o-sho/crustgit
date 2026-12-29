@@ -102,23 +102,26 @@ pub unsafe extern "system" fn DllGetClassObject(
     riid: *const GUID,
     ppv: *mut *mut core::ffi::c_void,
 ) -> HRESULT {
-    if ppv.is_null() {
-        return E_INVALIDARG;
-    }
-    unsafe {
-        *ppv = core::ptr::null_mut();
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ppv.is_null() {
+            return E_INVALIDARG;
+        }
+        unsafe {
+            *ppv = core::ptr::null_mut();
+        }
 
-    if rclsid.is_null() || riid.is_null() {
-        return E_INVALIDARG;
-    }
+        if rclsid.is_null() || riid.is_null() {
+            return E_INVALIDARG;
+        }
 
-    if unsafe { *rclsid } != CLSID_CRUSTGIT_SHELL {
-        return CLASS_E_CLASSNOTAVAILABLE;
-    }
+        if unsafe { *rclsid } != CLSID_CRUSTGIT_SHELL {
+            return CLASS_E_CLASSNOTAVAILABLE;
+        }
 
-    let factory: IClassFactory = CrustGitClassFactory::new().into();
-    unsafe { factory.query(riid, ppv) }
+        let factory: IClassFactory = CrustGitClassFactory::new().into();
+        unsafe { factory.query(riid, ppv) }
+    }))
+    .unwrap_or(E_FAIL)
 }
 
 /// CrustGit COM クラスファクトリ構造体。
@@ -146,39 +149,45 @@ impl IClassFactory_Impl for CrustGitClassFactory_Impl {
         riid: *const GUID,
         ppvobject: *mut *mut core::ffi::c_void,
     ) -> windows::core::Result<()> {
-        if ppvobject.is_null() {
-            return Err(Error::from(E_INVALIDARG));
-        }
-        unsafe {
-            *ppvobject = core::ptr::null_mut();
-        }
-        if riid.is_null() {
-            return Err(Error::from(E_INVALIDARG));
-        }
-        if punkouter.is_some() {
-            return Err(Error::from(
-                windows::Win32::Foundation::CLASS_E_NOAGGREGATION,
-            ));
-        }
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if ppvobject.is_null() {
+                return Err(Error::from(E_INVALIDARG));
+            }
+            unsafe {
+                *ppvobject = core::ptr::null_mut();
+            }
+            if riid.is_null() {
+                return Err(Error::from(E_INVALIDARG));
+            }
+            if punkouter.is_some() {
+                return Err(Error::from(
+                    windows::Win32::Foundation::CLASS_E_NOAGGREGATION,
+                ));
+            }
 
-        let ext: IShellExtInit = CrustGitShellExt::new().into();
-        let hr = unsafe { ext.query(riid, ppvobject) };
-        if hr.is_ok() {
-            Ok(())
-        } else {
-            Err(Error::from(hr))
-        }
+            let ext: IShellExtInit = CrustGitShellExt::new().into();
+            let hr = unsafe { ext.query(riid, ppvobject) };
+            if hr.is_ok() {
+                Ok(())
+            } else {
+                Err(Error::from(hr))
+            }
+        }))
+        .unwrap_or_else(|_| Err(Error::from(E_FAIL)))
     }
 
     fn LockServer(&self, flock: BOOL) -> windows::core::Result<()> {
-        if flock.as_bool() {
-            DLL_REF_COUNT.fetch_add(1, Ordering::AcqRel);
-        } else {
-            let _ = DLL_REF_COUNT.try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                count.checked_sub(1)
-            });
-        }
-        Ok(())
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if flock.as_bool() {
+                DLL_REF_COUNT.fetch_add(1, Ordering::AcqRel);
+            } else {
+                let _ = DLL_REF_COUNT.try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                    count.checked_sub(1)
+                });
+            }
+            Ok(())
+        }))
+        .unwrap_or_else(|_| Err(Error::from(E_FAIL)))
     }
 }
 
@@ -203,19 +212,23 @@ impl CrustGitShellExt {
             bitmaps: RefCell::new(Vec::new()),
         }
     }
-}
-
-impl Drop for CrustGitShellExt {
-    /// メニュー描画用に生成したすべての `HBITMAP` を `DeleteObject` で解放し、
-    /// DLL 参照カウントをデクリメントします。
-    fn drop(&mut self) {
-        for hbmp in self.bitmaps.get_mut().drain(..) {
+    /// 保持しているすべての `HBITMAP` を `DeleteObject` で解放します。
+    fn clear_bitmaps(&self) {
+        for hbmp in self.bitmaps.borrow_mut().drain(..) {
             if !hbmp.is_invalid() {
                 unsafe {
                     let _ = DeleteObject(hbmp);
                 }
             }
         }
+    }
+}
+
+impl Drop for CrustGitShellExt {
+    /// メニュー描画用に生成したすべての `HBITMAP` を `DeleteObject` で解放し、
+    /// DLL 参照カウントをデクリメントします。
+    fn drop(&mut self) {
+        self.clear_bitmaps();
         DLL_REF_COUNT.fetch_sub(1, Ordering::AcqRel);
     }
 }
@@ -275,6 +288,9 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             if built.entries.is_empty() {
                 return Ok(());
             }
+
+            // 再呼び出し時に前回の GDI ビットマップが蓄積しないよう先に解放する
+            self.clear_bitmaps();
 
             let Ok(h_submenu) = (unsafe { CreatePopupMenu() }) else {
                 return Err(Error::from(E_FAIL));
@@ -398,6 +414,11 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                 )
             }
             .is_ok();
+            let submenu_pos = if sep_inserted {
+                indexmenu + 1
+            } else {
+                indexmenu
+            };
 
             let hbmp = create_crustgit_menu_bitmap();
             let has_root_bmp = !hbmp.is_invalid();
@@ -420,7 +441,7 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                 hbmpItem: hbmp,
                 ..Default::default()
             };
-            let ok = unsafe { InsertMenuItemW(hmenu, indexmenu + 1, true, &mii) };
+            let ok = unsafe { InsertMenuItemW(hmenu, submenu_pos, true, &mii) };
             if ok.is_err() {
                 unsafe {
                     let _ = DestroyMenu(h_submenu);
@@ -434,7 +455,7 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             let _ = unsafe {
                 InsertMenuW(
                     hmenu,
-                    indexmenu + 2,
+                    submenu_pos + 1,
                     MF_BYPOSITION | MF_SEPARATOR,
                     0,
                     PCWSTR::null(),
