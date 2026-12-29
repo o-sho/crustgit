@@ -190,7 +190,7 @@ pub fn fallback_diff_temp_path(tmp_dir: &Path, side: &str, pid: u32, seq: usize)
 
 /// 指定ファイルを削除します。Windows 等で読み取り専用属性により削除に失敗した場合は、
 /// `readonly` を解除してから1回リトライします。
-fn remove_file_force(path: &Path) -> std::io::Result<()> {
+pub fn remove_file_force(path: &Path) -> std::io::Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(first_err) => {

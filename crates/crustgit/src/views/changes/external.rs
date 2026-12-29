@@ -259,25 +259,28 @@ fn launch_external_merge(
     let pid = std::process::id();
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-    let file_name = crate::temp_files::sanitize_temp_file_name(&rel_path, "merge.txt");
-
-    let base_path = tmp_dir.join(format!("base_{pid}_{seq}_{file_name}"));
-    let local_path = tmp_dir.join(format!("ours_{pid}_{seq}_{file_name}"));
-    let remote_path = tmp_dir.join(format!("theirs_{pid}_{seq}_{file_name}"));
     let merged_path = strip_unc_prefix(&working_dir).join(safe_rel);
 
     let base_bytes = fetch_stage_bytes(&working_dir, 1, &rel_path);
     let local_bytes = fetch_stage_bytes(&working_dir, 2, &rel_path);
     let remote_bytes = fetch_stage_bytes(&working_dir, 3, &rel_path);
 
-    if let Err(e) = fs::write(&base_path, base_bytes)
-        .and_then(|_| fs::write(&local_path, local_bytes))
-        .and_then(|_| fs::write(&remote_path, remote_bytes))
-    {
-        let msg = format!("Failed to write external merge temp files for {rel_path}: {e}");
-        logger::log_line("ERROR", &msg);
-        return Err(msg);
-    }
+    let (base_path, local_path, remote_path) = match write_external_merge_temp_files(
+        &tmp_dir,
+        &rel_path,
+        pid,
+        seq,
+        &base_bytes,
+        &local_bytes,
+        &remote_bytes,
+    ) {
+        Ok(paths) => paths,
+        Err(e) => {
+            let msg = format!("Failed to write external merge temp files for {rel_path}: {e}");
+            logger::log_line("ERROR", &msg);
+            return Err(msg);
+        }
+    };
 
     let args = build_external_merge_args(
         tool_kind,
@@ -312,5 +315,180 @@ fn fetch_stage_bytes(working_dir: &Path, stage: u8, rel_path: &str) -> Vec<u8> {
     {
         Ok(out) if out.status.success() => out.stdout,
         _ => Vec::new(),
+    }
+}
+
+/// 3-way マージ用の一時ファイル（Base/Ours/Theirs）を書き込み、失敗時は作成済みファイルをベストエフォートで削除します。
+fn write_external_merge_temp_files(
+    tmp_dir: &Path,
+    rel_path: &str,
+    pid: u32,
+    seq: usize,
+    base_bytes: &[u8],
+    local_bytes: &[u8],
+    remote_bytes: &[u8],
+) -> Result<(PathBuf, PathBuf, PathBuf), String> {
+    let mut created: Vec<PathBuf> = Vec::with_capacity(3);
+    for (side, bytes) in [
+        ("base", base_bytes),
+        ("ours", local_bytes),
+        ("theirs", remote_bytes),
+    ] {
+        match write_temp_merge_file_with_fallback(tmp_dir, rel_path, side, pid, seq, "merge", bytes)
+        {
+            Ok(path) => created.push(path),
+            Err(e) => {
+                for p in &created {
+                    let _ = crate::temp_files::remove_file_force(p);
+                }
+                return Err(e);
+            }
+        }
+    }
+    let mut iter = created.into_iter();
+    Ok((
+        iter.next().expect("base temp path"),
+        iter.next().expect("ours temp path"),
+        iter.next().expect("theirs temp path"),
+    ))
+}
+
+/// 外部 Merge 用の一時ファイルを書き込み、読み取り専用属性を付与します。
+///
+/// Primary パス（ファイル名先頭 + `MAX_PATH` 制限内）で失敗した場合は最短フォールバック名で1回リトライします。
+fn write_temp_merge_file_with_fallback(
+    tmp_dir: &Path,
+    raw_rel_path: &str,
+    side: &str,
+    pid: u32,
+    seq: usize,
+    fallback_stem: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    let primary = crate::temp_files::build_bounded_diff_temp_path(
+        tmp_dir,
+        raw_rel_path,
+        side,
+        pid,
+        seq,
+        fallback_stem,
+    );
+    let written = match fs::write(&primary, bytes) {
+        Ok(()) => primary,
+        Err(primary_err) => {
+            logger::log_line(
+                "WARN",
+                &format!(
+                    "Primary temp merge file write failed ({}): {primary_err}; retrying with fallback name",
+                    primary.display()
+                ),
+            );
+            let fallback = crate::temp_files::fallback_diff_temp_path(tmp_dir, side, pid, seq);
+            fs::write(&fallback, bytes)
+                .map(|()| fallback.clone())
+                .map_err(|fallback_err| {
+                    format!(
+                        "Failed to write temp merge file ({}) and fallback ({}): {primary_err} / {fallback_err}",
+                        primary.display(),
+                        fallback.display()
+                    )
+                })?
+        }
+    };
+
+    match fs::metadata(&written) {
+        Ok(meta) => {
+            let mut perms = meta.permissions();
+            perms.set_readonly(true);
+            if let Err(e) = fs::set_permissions(&written, perms) {
+                logger::log_line(
+                    "WARN",
+                    &format!(
+                        "Failed to set readonly on temp merge file ({}): {e}",
+                        written.display()
+                    ),
+                );
+            }
+        }
+        Err(e) => {
+            logger::log_line(
+                "WARN",
+                &format!(
+                    "Failed to read metadata for temp merge file ({}): {e}",
+                    written.display()
+                ),
+            );
+        }
+    }
+
+    Ok(written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temp_files::MAX_SAFE_TEMP_PATH_UNITS;
+    use crate::test_support::TestTempDir;
+
+    fn utf16_len(s: &str) -> usize {
+        s.encode_utf16().count()
+    }
+
+    #[test]
+    fn test_write_external_merge_temp_files_respects_max_path_and_sets_readonly() {
+        let dir = TestTempDir::new("crustgit_external_merge_bounded");
+        let long_ascii = format!("src/{}.rs", "a".repeat(260));
+        let (base, ours, theirs) = write_external_merge_temp_files(
+            &dir,
+            &long_ascii,
+            12345,
+            1,
+            b"base",
+            b"ours",
+            b"theirs",
+        )
+        .unwrap();
+
+        for (p, expected) in [
+            (&base, b"base".as_slice()),
+            (&ours, b"ours".as_slice()),
+            (&theirs, b"theirs".as_slice()),
+        ] {
+            let units = utf16_len(&p.to_string_lossy());
+            assert!(
+                units <= MAX_SAFE_TEMP_PATH_UNITS,
+                "expected <= {MAX_SAFE_TEMP_PATH_UNITS}, got {units}: {}",
+                p.display()
+            );
+            assert_eq!(p.extension().and_then(|e| e.to_str()), Some("rs"));
+            assert_eq!(fs::read(p).unwrap(), expected);
+            assert!(fs::metadata(p).unwrap().permissions().readonly());
+        }
+    }
+
+    #[test]
+    fn test_write_external_merge_temp_files_japanese_long_name() {
+        let dir = TestTempDir::new("crustgit_external_merge_jp");
+        let long_jp = format!("フォルダ/{}.txt", "あ".repeat(200));
+        let (base, ours, theirs) =
+            write_external_merge_temp_files(&dir, &long_jp, 12345, 2, b"b", b"o", b"t").unwrap();
+
+        for p in [&base, &ours, &theirs] {
+            let units = utf16_len(&p.to_string_lossy());
+            assert!(
+                units <= MAX_SAFE_TEMP_PATH_UNITS,
+                "expected <= {MAX_SAFE_TEMP_PATH_UNITS}, got {units}: {}",
+                p.display()
+            );
+            assert!(
+                matches!(
+                    p.extension().and_then(|e| e.to_str()),
+                    Some("txt") | Some("tmp")
+                ),
+                "unexpected extension for {}",
+                p.display()
+            );
+            assert!(fs::metadata(p).unwrap().permissions().readonly());
+        }
     }
 }
