@@ -3558,3 +3558,31 @@ fn test_switch_branch_and_refresh_clears_saved_filters() {
     assert_eq!(app.start_date, "");
     assert_eq!(app.end_date, "");
 }
+
+/// 非 UTF-8（CP932 / Shift-JIS）のコミットメッセージ・作成者名が文字化けせずデコードされることを検証する。
+#[test]
+fn test_parse_commit_log_output_decodes_cp932() {
+    let sjis_test = [0x83, 0x65, 0x83, 0x58, 0x83, 0x67]; // "テスト" in Shift-JIS
+    let mut raw = Vec::new();
+    raw.extend_from_slice(b"1111111111111111111111111111111111111111\x1f");
+    raw.extend_from_slice(b"\x1f"); // parents
+    raw.extend_from_slice(b"\x1f"); // decorations
+    raw.extend_from_slice(b"fix: ");
+    raw.extend_from_slice(&sjis_test); // subject
+    raw.extend_from_slice(b"\x1f");
+    raw.extend_from_slice(&sjis_test); // body
+    raw.extend_from_slice(b"\x1f");
+    raw.extend_from_slice(b"author: ");
+    raw.extend_from_slice(&sjis_test); // author_name
+    raw.extend_from_slice(b"\x1f");
+    raw.extend_from_slice(b"test@example.com\x1f");
+    raw.extend_from_slice(b"2026/12/29 10:00:00\0");
+
+    let entries = parse_commit_log_output(&raw);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].subject, "fix: テスト");
+    assert_eq!(entries[0].body, "テスト");
+    assert_eq!(entries[0].author_name, "author: テスト");
+    assert_eq!(entries[0].author_email, "test@example.com");
+    assert_eq!(entries[0].date, "2026/12/29 10:00:00");
+}

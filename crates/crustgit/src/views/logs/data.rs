@@ -175,7 +175,7 @@ pub fn parse_commit_log_output(raw: &[u8]) -> Vec<CommitEntry> {
         if record.is_empty() {
             continue;
         }
-        let text = String::from_utf8_lossy(record);
+        let text = decode_git_output(record);
         let mut fields = text.split('\x1f');
         let full_hash = match fields.next() {
             Some(h) if !h.trim().is_empty() => h.trim().to_string(),
@@ -852,7 +852,7 @@ pub fn fetch_merged_subcommits(
         if record.is_empty() {
             continue;
         }
-        let text = String::from_utf8_lossy(record);
+        let text = decode_git_output(record);
         let mut fields = text.split('\x1f');
         let h = match fields.next() {
             Some(s) if !s.trim().is_empty() => s.trim().to_string(),
