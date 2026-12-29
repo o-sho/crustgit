@@ -85,9 +85,11 @@ impl GitConfigView {
                 );
         }
 
-        let refresh_btn = button(text(icons::REFRESH.to_string()).font(ICON_FONT).size(13))
-            .padding([4, 8])
-            .on_press(Message::Refresh);
+        let mut refresh_btn =
+            button(text(icons::REFRESH.to_string()).font(ICON_FONT).size(13)).padding([4, 8]);
+        if !self.is_loading {
+            refresh_btn = refresh_btn.on_press(Message::Refresh);
+        }
 
         let row1 = row![title_row, space::horizontal(), refresh_btn]
             .spacing(8)
