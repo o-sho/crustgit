@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use iced::keyboard::{self, Modifiers};
+use iced::keyboard::Modifiers;
 use iced::widget::scrollable;
 use iced::{Pixels, Point, Subscription, Task};
 
@@ -632,50 +632,16 @@ impl LogsViewApp {
 
     /// キーボードショートカット・マウス移動・ウィンドウリサイズ等のグローバルイベントを購読します。
     fn subscription(&self) -> Subscription<Message> {
-        // キーボードイベント購読: F5(更新), Esc(閉じる), 上下矢印(選択移動), Ctrl/Cmd+A(全選択), 修飾キー追跡
-        let kb = keyboard::listen().filter_map(|event| match event {
-            keyboard::Event::KeyPressed {
-                key: keyboard::Key::Named(keyboard::key::Named::Escape),
-                ..
-            } => Some(Message::EscapePressed),
-            keyboard::Event::KeyPressed {
-                key: keyboard::Key::Named(keyboard::key::Named::Enter),
-                ..
-            } => Some(Message::EnterPressed),
-            keyboard::Event::KeyPressed {
-                key: keyboard::Key::Named(keyboard::key::Named::F5),
-                ..
-            } => Some(Message::Refresh),
-            keyboard::Event::KeyPressed {
-                key: keyboard::Key::Named(keyboard::key::Named::ArrowUp),
-                ..
-            } => Some(Message::MoveCommitSelection(-1)),
-            keyboard::Event::KeyPressed {
-                key: keyboard::Key::Named(keyboard::key::Named::ArrowDown),
-                ..
-            } => Some(Message::MoveCommitSelection(1)),
-            keyboard::Event::KeyPressed {
-                key: keyboard::Key::Character(ref c),
-                modifiers,
-                ..
-            } if modifiers.command() && c.eq_ignore_ascii_case("a") => {
-                Some(Message::SelectAllCommits)
-            }
-            keyboard::Event::KeyPressed { modifiers, .. } => {
-                Some(Message::ModifiersChanged(modifiers))
-            }
-            _ => None,
-        });
-        // マウス・ウィンドウイベント購読: 通常時は CursorMoved を座標保存のみに留めて再構築を抑止し、
+        // マウス・ウィンドウ・キーボードイベント購読: 通常時は CursorMoved を座標保存のみに留めて再構築を抑止し、
         // スプリッター / カラム境界のドラッグ中のみ CursorMoved・ButtonReleased(Left) を流す。
         let is_dragging = self.dragging.is_some() || self.files_table_cols.dragging.is_some();
-        let ms = if is_dragging {
+        let events_sub = if is_dragging {
             iced::event::listen_with(listen_events_dragging)
         } else {
             iced::event::listen_with(listen_events_idle)
         };
         let close_sub = iced::window::close_requests().map(Message::WindowCloseRequested);
-        Subscription::batch([kb, ms, close_sub])
+        Subscription::batch([events_sub, close_sub])
     }
 
     /// 現在選択中のコミットのフルハッシュ一覧と `last_clicked` に対応するハッシュを返します。

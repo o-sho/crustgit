@@ -403,6 +403,7 @@ impl LogsViewApp {
                 if self.is_busy() || self.has_open_modal() {
                     return Task::none();
                 }
+                self.context_menu = None;
                 return self.trigger_refresh_all();
             }
             Message::HeaderLoaded(snap) => {
@@ -982,9 +983,8 @@ impl LogsViewApp {
             Message::SelectAllCommits => {
                 if !self.is_busy()
                     && !self.commits.is_empty()
-                    && self.date_dialog.is_none()
-                    && self.notice_dialog.is_none()
-                    && !self.action_ctrl.has_open_modal()
+                    && !self.has_open_modal()
+                    && self.context_menu.is_none()
                 {
                     self.commit_selection.selected = (0..self.commits.len()).collect();
                     self.commit_selection.last_clicked = Some(0);
@@ -999,9 +999,7 @@ impl LogsViewApp {
             Message::MoveCommitSelection(delta) => {
                 if !self.is_busy()
                     && !self.commits.is_empty()
-                    && self.date_dialog.is_none()
-                    && self.notice_dialog.is_none()
-                    && !self.action_ctrl.has_open_modal()
+                    && !self.has_open_modal()
                     && self.context_menu.is_none()
                 {
                     let len = self.commits.len();
@@ -1595,13 +1593,58 @@ pub(super) use super::export::{
     validate_windows_rel_path,
 };
 
+/// キーボードイベントを `Message` へ変換します。
+///
+/// `Escape` と修飾キー変化は `status` に関わらず受け取り、
+/// `F5` / `Enter` / 上下矢印 / `Ctrl/Cmd+A` は `Status::Ignored` の場合のみ発行して
+/// `text_input` / `text_editor` 側で消費された入力と競合しないようにします。
+fn map_keyboard_event(event: &keyboard::Event, status: iced::event::Status) -> Option<Message> {
+    match event {
+        keyboard::Event::ModifiersChanged(m) => Some(Message::ModifiersChanged(*m)),
+        keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Escape),
+            ..
+        } => Some(Message::EscapePressed),
+        keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Enter),
+            ..
+        } if status == iced::event::Status::Ignored => Some(Message::EnterPressed),
+        keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::F5),
+            ..
+        } if status == iced::event::Status::Ignored => Some(Message::Refresh),
+        keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::ArrowUp),
+            ..
+        } if status == iced::event::Status::Ignored => Some(Message::MoveCommitSelection(-1)),
+        keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::ArrowDown),
+            ..
+        } if status == iced::event::Status::Ignored => Some(Message::MoveCommitSelection(1)),
+        keyboard::Event::KeyPressed {
+            key: keyboard::Key::Character(c),
+            modifiers,
+            ..
+        } if status == iced::event::Status::Ignored
+            && modifiers.command()
+            && c.eq_ignore_ascii_case("a") =>
+        {
+            Some(Message::SelectAllCommits)
+        }
+        keyboard::Event::KeyPressed { modifiers, .. } => {
+            Some(Message::ModifiersChanged(*modifiers))
+        }
+        _ => None,
+    }
+}
+
 /// 非ドラッグ時のグローバルイベントフィルタ。
 ///
 /// `CursorMoved` は `store_last_cursor` への保存のみに留め、`ButtonReleased(Left)` も破棄して
 /// 不要な `update()` / `view()` 再構築を抑止します。
 pub(super) fn listen_events_idle(
     event: iced::Event,
-    _status: iced::event::Status,
+    status: iced::event::Status,
     _id: iced::window::Id,
 ) -> Option<Message> {
     match event {
@@ -1609,9 +1652,7 @@ pub(super) fn listen_events_idle(
             store_last_cursor(position);
             None
         }
-        iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
-            Some(Message::ModifiersChanged(m))
-        }
+        iced::Event::Keyboard(kb_event) => map_keyboard_event(&kb_event, status),
         iced::Event::Window(iced::window::Event::Resized(size)) => {
             Some(Message::WindowResized(size))
         }
@@ -1622,7 +1663,7 @@ pub(super) fn listen_events_idle(
 /// スプリッター / カラム境界ドラッグ中のグローバルイベントフィルタ。
 pub(super) fn listen_events_dragging(
     event: iced::Event,
-    _status: iced::event::Status,
+    status: iced::event::Status,
     _id: iced::window::Id,
 ) -> Option<Message> {
     match event {
@@ -1633,9 +1674,7 @@ pub(super) fn listen_events_dragging(
         iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
             Some(Message::MouseReleased)
         }
-        iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
-            Some(Message::ModifiersChanged(m))
-        }
+        iced::Event::Keyboard(kb_event) => map_keyboard_event(&kb_event, status),
         iced::Event::Window(iced::window::Event::Resized(size)) => {
             Some(Message::WindowResized(size))
         }

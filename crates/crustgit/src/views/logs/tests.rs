@@ -3346,3 +3346,101 @@ fn test_restore_and_revert_modal_texts_and_render() {
     );
     assert!(ctrl.view_modal(Lang::En).is_some());
 }
+
+/// `result_modal` 表示中に `SelectAllCommits` / `MoveCommitSelection` が無視されることを検証する。
+#[test]
+fn test_result_modal_blocks_select_all_and_move_commit_selection() {
+    let mut app = new_test_logs_app();
+    app.commits = vec![
+        make_test_commit("1111111aaaaaaaa", vec![]),
+        make_test_commit("2222222bbbbbbbb", vec!["1111111aaaaaaaa"]),
+    ];
+    app.commit_selection.selected.insert(0);
+    app.commit_selection.last_clicked = Some(0);
+    app.result_modal = Some(ResultModalState::new(ActionResultSummary::success(
+        "Result", "Done", None, false,
+    )));
+
+    let _ = app.update(Message::SelectAllCommits);
+    assert_eq!(app.commit_selection.sorted_indices(), vec![0]);
+
+    let _ = app.update(Message::MoveCommitSelection(1));
+    assert_eq!(app.commit_selection.sorted_indices(), vec![0]);
+    assert_eq!(app.commit_selection.last_clicked, Some(0));
+}
+
+/// `Message::Refresh` 時に開いていた `context_menu` が閉じられることを検証する。
+#[test]
+fn test_refresh_closes_open_context_menu() {
+    let mut app = new_test_logs_app();
+    app.context_menu = Some(ContextMenuState::Commit {
+        pos: Point::new(10.0, 20.0),
+    });
+
+    let _ = app.update(Message::Refresh);
+    assert!(app.context_menu.is_none());
+}
+
+/// `status == Captured` の `Ctrl+A` / `ArrowDown` が無視され、`Escape` は通ることを検証する。
+#[test]
+fn test_keyboard_event_filter_respects_event_status() {
+    use iced::keyboard::{Event as KbEvent, Key, Location, key::Named};
+
+    let win_id = iced::window::Id::unique();
+    let ctrl_a = iced::Event::Keyboard(KbEvent::KeyPressed {
+        key: Key::Character("a".into()),
+        modified_key: Key::Character("a".into()),
+        physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::KeyA),
+        location: Location::Standard,
+        modifiers: Modifiers::CTRL,
+        text: None,
+        repeat: false,
+    });
+    let arrow_down = iced::Event::Keyboard(KbEvent::KeyPressed {
+        key: Key::Named(Named::ArrowDown),
+        modified_key: Key::Named(Named::ArrowDown),
+        physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::ArrowDown),
+        location: Location::Standard,
+        modifiers: Modifiers::empty(),
+        text: None,
+        repeat: false,
+    });
+    let escape = iced::Event::Keyboard(KbEvent::KeyPressed {
+        key: Key::Named(Named::Escape),
+        modified_key: Key::Named(Named::Escape),
+        physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::Escape),
+        location: Location::Standard,
+        modifiers: Modifiers::empty(),
+        text: None,
+        repeat: false,
+    });
+
+    // Captured のときは Ctrl+A / ArrowDown はショートカットを発行せず、ModifiersChanged に落ちる
+    assert!(matches!(
+        listen_events_idle(ctrl_a.clone(), iced::event::Status::Captured, win_id),
+        Some(Message::ModifiersChanged(_))
+    ));
+    assert!(matches!(
+        listen_events_idle(arrow_down.clone(), iced::event::Status::Captured, win_id),
+        Some(Message::ModifiersChanged(_))
+    ));
+    // Escape は Captured でも通る
+    assert!(matches!(
+        listen_events_idle(escape.clone(), iced::event::Status::Captured, win_id),
+        Some(Message::EscapePressed)
+    ));
+
+    // Ignored のときはそれぞれのショートカットメッセージを発行する
+    assert!(matches!(
+        listen_events_idle(ctrl_a, iced::event::Status::Ignored, win_id),
+        Some(Message::SelectAllCommits)
+    ));
+    assert!(matches!(
+        listen_events_idle(arrow_down, iced::event::Status::Ignored, win_id),
+        Some(Message::MoveCommitSelection(1))
+    ));
+    assert!(matches!(
+        listen_events_idle(escape, iced::event::Status::Ignored, win_id),
+        Some(Message::EscapePressed)
+    ));
+}
