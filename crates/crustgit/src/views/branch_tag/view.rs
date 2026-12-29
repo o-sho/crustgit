@@ -627,7 +627,7 @@ impl BranchTagView {
         locked: bool,
     ) -> Element<'a, Message> {
         let busy = locked || self.loading;
-        let mut items = Column::new().spacing(2).width(280.0);
+        let mut items = Column::new().spacing(2).width(300.0);
 
         if locked {
             items = items
@@ -663,7 +663,7 @@ impl BranchTagView {
                     let can_switch = !item.is_current && !busy;
                     items = items.push(menu_item(
                         icons::SWAP_HORIZONTAL,
-                        "Switch",
+                        tr(self.lang, TextKey::MenuSwitch),
                         can_switch.then(|| Message::SwitchLocal(item.name.clone())),
                     ));
 
@@ -685,7 +685,7 @@ impl BranchTagView {
                     let can_pull = item.is_current && item.upstream.is_some() && !busy;
                     items = items.push(menu_item(
                         icons::DOWNLOAD,
-                        "Pull...",
+                        tr(self.lang, TextKey::MenuPull),
                         can_pull.then_some(Message::OpenPullDialog),
                     ));
 
@@ -708,7 +708,11 @@ impl BranchTagView {
                     } else {
                         Some(Message::PushLocalBranch(item.name.clone()))
                     };
-                    items = items.push(menu_item(icons::CLOUD_UPLOAD, "Push...", push_msg));
+                    items = items.push(menu_item(
+                        icons::CLOUD_UPLOAD,
+                        tr(self.lang, TextKey::MenuPush),
+                        push_msg,
+                    ));
 
                     let merge_label = merge_into_label(self.lang, current_branch);
                     let can_merge = !item.is_current && current_branch.is_some() && !busy;
@@ -720,7 +724,7 @@ impl BranchTagView {
 
                     items = items.push(menu_item(
                         icons::LOG,
-                        "Log",
+                        tr(self.lang, TextKey::MenuLog),
                         (!busy).then(|| Message::OpenLog(item.name.clone())),
                     ));
 
@@ -804,7 +808,7 @@ impl BranchTagView {
 
                     items = items.push(menu_item(
                         icons::LOG,
-                        "Log",
+                        tr(self.lang, TextKey::MenuLog),
                         (!busy).then(|| Message::OpenLog(item.name.clone())),
                     ));
 
@@ -912,7 +916,7 @@ impl BranchTagView {
         let x = menu
             .position
             .x
-            .min((self.window_size.width - 296.0).max(8.0))
+            .min((self.window_size.width - 316.0).max(8.0))
             .max(8.0);
         let y = menu
             .position

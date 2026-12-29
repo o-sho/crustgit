@@ -18,7 +18,7 @@ impl ChangesApp {
         menu: &'a ContextMenuState,
     ) -> Element<'a, Message> {
         let lang = self.lang();
-        let mut items = Column::new().spacing(2).width(225.0);
+        let mut items = Column::new().spacing(2).width(250.0);
         let mut item_count = 0usize;
         let mut sep_count = 0usize;
 
@@ -35,7 +35,7 @@ impl ChangesApp {
                 if menu.can_diff {
                     items = items.push(icon_menu_button(
                         icons::DIFF,
-                        "Diff",
+                        tr(lang, TextKey::MenuDiff),
                         Message::MenuDiff {
                             section: menu.section,
                             path: p.clone(),
@@ -50,7 +50,7 @@ impl ChangesApp {
                 {
                     items = items.push(icon_menu_button(
                         icons::LOG,
-                        "Log",
+                        tr(lang, TextKey::MenuLog),
                         Message::MenuLog(p.clone()),
                     ));
                     *count += 1;
@@ -86,7 +86,7 @@ impl ChangesApp {
                 {
                     items = items.push(icon_menu_button(
                         icons::MERGE,
-                        "Merge",
+                        tr(lang, TextKey::MenuMerge),
                         Message::MenuMerge(p),
                     ));
                     item_count += 1;
@@ -141,7 +141,7 @@ impl ChangesApp {
                 if !self.busy {
                     items = items.push(icon_menu_button(
                         icons::MINUS,
-                        "Unstage",
+                        tr(lang, TextKey::MenuUnstage),
                         Message::MenuUnstage(menu.paths.clone()),
                     ));
                     item_count += 1;
@@ -178,7 +178,7 @@ impl ChangesApp {
                     if has_stageable {
                         items = items.push(icon_menu_button(
                             icons::PLUS,
-                            "Stage",
+                            tr(lang, TextKey::MenuStage),
                             Message::MenuStage(menu.paths.clone()),
                         ));
                         item_count += 1;
@@ -190,7 +190,7 @@ impl ChangesApp {
                     if has_revertable {
                         items = items.push(icon_menu_button(
                             icons::REVERT,
-                            "Revert",
+                            tr(lang, TextKey::MenuRevertChanges),
                             Message::MenuRevert {
                                 section: menu.section,
                                 paths: menu.paths.clone(),
@@ -265,7 +265,7 @@ impl ChangesApp {
             ..Default::default()
         });
 
-        let menu_w = 233.0_f32;
+        let menu_w = 258.0_f32;
         let menu_h = (item_count as f32) * 28.0 + (sep_count as f32) * 9.0 + 12.0;
         let max_x = (self.window_size.width - menu_w - 8.0).max(4.0);
         let max_y = (self.window_size.height - menu_h - 8.0).max(4.0);

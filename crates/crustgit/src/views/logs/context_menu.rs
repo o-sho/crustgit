@@ -20,7 +20,7 @@ impl LogsViewApp {
     /// 選択数・マージコミット有無・ロック状態（リベース中等）に応じて表示項目を動的に切り替えます。
     /// メニュー外をクリックすると `Message::CloseContextMenu` で閉じます。
     pub(super) fn view_context_menu(&self, menu: &ContextMenuState) -> Element<'_, Message> {
-        let mut items = Column::new().spacing(2).width(270);
+        let mut items = Column::new().spacing(2).width(280);
         let pos = match menu {
             ContextMenuState::Commit { pos } => {
                 let selected = self.selected_commits_oldest_to_newest();
@@ -42,7 +42,7 @@ impl LogsViewApp {
                         if can_cherry_pick {
                             items = items.push(icon_menu_button(
                                 icons::GIT_COMMIT,
-                                "Cherry-pick",
+                                tr(self.lang, TextKey::MenuCherryPick),
                                 Message::OpenActionCherryPick,
                             ));
                         }
@@ -54,14 +54,14 @@ impl LogsViewApp {
                         if is_head_branch && self.action_ctrl.cached_all_ancestors() {
                             items = items.push(icon_menu_button(
                                 icons::REVERT,
-                                "Revert",
+                                tr(self.lang, TextKey::MenuRevertCommit),
                                 Message::OpenActionRevert,
                             ));
                         }
                         if is_head_branch && self.action_ctrl.cached_single_on_first_parent() {
                             items = items.push(icon_menu_button(
                                 icons::BACKUP_RESTORE,
-                                "Reset",
+                                tr(self.lang, TextKey::MenuReset),
                                 Message::OpenActionReset,
                             ));
                         }
@@ -153,7 +153,7 @@ impl LogsViewApp {
                         has_git_ops = true;
                         items = items.push(icon_menu_button(
                             icons::GIT_COMMIT,
-                            "Cherry-pick",
+                            tr(self.lang, TextKey::MenuCherryPick),
                             Message::OpenActionCherryPick,
                         ));
                     }
@@ -165,7 +165,7 @@ impl LogsViewApp {
                         has_git_ops = true;
                         items = items.push(icon_menu_button(
                             icons::REVERT,
-                            "Revert",
+                            tr(self.lang, TextKey::MenuRevertCommit),
                             Message::OpenActionRevert,
                         ));
                     }
@@ -211,7 +211,7 @@ impl LogsViewApp {
                         has_primary_group = true;
                         items = items.push(icon_menu_button(
                             icons::DIFF,
-                            "Diff",
+                            tr(self.lang, TextKey::MenuDiff),
                             Message::FileDoubleClicked(selected_files[0].0),
                         ));
                     }
@@ -240,14 +240,14 @@ impl LogsViewApp {
                     if is_single {
                         items = items.push(icon_menu_button(
                             icons::LOG,
-                            "Log",
+                            tr(self.lang, TextKey::MenuLog),
                             Message::OpenFileHistory(selected_files[0].1.path.clone()),
                         ));
                     }
                     if can_blame {
                         items = items.push(icon_menu_button(
                             icons::BLAME,
-                            "Blame",
+                            tr(self.lang, TextKey::MenuBlame),
                             Message::BlameSelectedFile(selected_files[0].1.path.clone()),
                         ));
                     }
@@ -307,7 +307,7 @@ impl LogsViewApp {
             Space::new().height(Length::Fixed(pos.y.min(440.0))),
             row![
                 Space::new().width(Length::Fixed(
-                    pos.x.min((self.window_width - 278.0).max(0.0))
+                    pos.x.min((self.window_width - 288.0).max(0.0))
                 )),
                 menu_box
             ],

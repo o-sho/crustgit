@@ -310,6 +310,22 @@ pub enum TextKey {
     GitConfigNotGitRepo,
     GitConfigFileNotFound,
     // Context Menu 共通
+    MenuDiff,
+    MenuLog,
+    MenuBlame,
+    MenuStage,
+    MenuUnstage,
+    MenuMerge,
+    MenuRevertChanges,
+    MenuRevertCommit,
+    MenuReset,
+    MenuCherryPick,
+    MenuSwitch,
+    MenuPull,
+    MenuPush,
+    MenuApply,
+    MenuPop,
+    MenuDrop,
     MenuResolveOurs,
     MenuResolveTheirs,
     MenuResolveOursUpstream,
@@ -458,11 +474,11 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         }
         (Lang::Ja, TextKey::ForceDeleteButton) => "強制削除 (-D)",
         (Lang::En, TextKey::ForceDeleteButton) => "Force Delete (-D)",
-        (Lang::Ja, TextKey::FastForwardPull) => "Fast-forward pull（切り替えずに最新化）",
+        (Lang::Ja, TextKey::FastForwardPull) => "切り替えずに最新化 (Fast-forward pull)",
         (Lang::En, TextKey::FastForwardPull) => "Fast-forward pull",
         (Lang::Ja, TextKey::CreateLocalBranchNoSwitch) => "ローカルブランチを作成（切り替えなし）",
         (Lang::En, TextKey::CreateLocalBranchNoSwitch) => "Create local branch",
-        (Lang::Ja, TextKey::SwitchDetachedPreview) => "Switch（Detached HEAD / 確認用）",
+        (Lang::Ja, TextKey::SwitchDetachedPreview) => "確認用に切り替え (Detached HEAD)",
         (Lang::En, TextKey::SwitchDetachedPreview) => "Switch (Detached HEAD)",
         // 9.1 共通
         (Lang::Ja, TextKey::ConfirmIndexLock) => {
@@ -726,7 +742,7 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
             "No local changes to save (enable -u to include untracked files)."
         }
         // Ignored ファイル強制ステージング
-        (Lang::Ja, TextKey::StageForceAddLabel) => "Stage（強制追加）",
+        (Lang::Ja, TextKey::StageForceAddLabel) => "強制的にステージへ追加 (Stage)",
         (Lang::En, TextKey::StageForceAddLabel) => "Stage (Force add)",
         // 内蔵 Diff ビューア
         (Lang::Ja, TextKey::LargeFileSkipMessage) => {
@@ -1112,6 +1128,38 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::Ja, TextKey::GitConfigFileNotFound) => "設定ファイルが見つかりません。",
         (Lang::En, TextKey::GitConfigFileNotFound) => "Configuration file not found.",
         // Context Menu 共通
+        (Lang::Ja, TextKey::MenuDiff) => "差分を表示 (Diff)",
+        (Lang::En, TextKey::MenuDiff) => "Diff",
+        (Lang::Ja, TextKey::MenuLog) => "履歴を表示 (Log)",
+        (Lang::En, TextKey::MenuLog) => "Log",
+        (Lang::Ja, TextKey::MenuBlame) => "行ごとの変更履歴 (Blame)",
+        (Lang::En, TextKey::MenuBlame) => "Blame",
+        (Lang::Ja, TextKey::MenuStage) => "ステージに追加 (Stage)",
+        (Lang::En, TextKey::MenuStage) => "Stage",
+        (Lang::Ja, TextKey::MenuUnstage) => "ステージから除外 (Unstage)",
+        (Lang::En, TextKey::MenuUnstage) => "Unstage",
+        (Lang::Ja, TextKey::MenuMerge) => "競合をマージ (Merge)",
+        (Lang::En, TextKey::MenuMerge) => "Merge",
+        (Lang::Ja, TextKey::MenuRevertChanges) => "変更を元に戻す (Revert)",
+        (Lang::En, TextKey::MenuRevertChanges) => "Revert",
+        (Lang::Ja, TextKey::MenuRevertCommit) => "打ち消しコミットを作成 (Revert)",
+        (Lang::En, TextKey::MenuRevertCommit) => "Revert",
+        (Lang::Ja, TextKey::MenuReset) => "このコミットへ戻す (Reset)",
+        (Lang::En, TextKey::MenuReset) => "Reset",
+        (Lang::Ja, TextKey::MenuCherryPick) => "このコミットを取り込む (Cherry-pick)",
+        (Lang::En, TextKey::MenuCherryPick) => "Cherry-pick",
+        (Lang::Ja, TextKey::MenuSwitch) => "ブランチを切り替え (Switch)",
+        (Lang::En, TextKey::MenuSwitch) => "Switch",
+        (Lang::Ja, TextKey::MenuPull) => "リモートから取得して統合 (Pull)...",
+        (Lang::En, TextKey::MenuPull) => "Pull...",
+        (Lang::Ja, TextKey::MenuPush) => "リモートへ送信 (Push)...",
+        (Lang::En, TextKey::MenuPush) => "Push...",
+        (Lang::Ja, TextKey::MenuApply) => "変更を適用 (Apply)",
+        (Lang::En, TextKey::MenuApply) => "Apply",
+        (Lang::Ja, TextKey::MenuPop) => "適用して削除 (Pop)",
+        (Lang::En, TextKey::MenuPop) => "Pop",
+        (Lang::Ja, TextKey::MenuDrop) => "スタッシュを削除 (Drop)",
+        (Lang::En, TextKey::MenuDrop) => "Drop",
         (Lang::Ja, TextKey::MenuResolveOurs) => "Ours で解決",
         (Lang::En, TextKey::MenuResolveOurs) => "Resolve Ours",
         (Lang::Ja, TextKey::MenuResolveTheirs) => "Theirs で解決",
@@ -1146,11 +1194,13 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::MenuCopyDetails) => "Copy Details",
         (Lang::Ja, TextKey::MenuExport) => "エクスポート...",
         (Lang::En, TextKey::MenuExport) => "Export...",
-        (Lang::Ja, TextKey::MenuMergeIntoCurrent) => "現在のブランチに Merge",
+        (Lang::Ja, TextKey::MenuMergeIntoCurrent) => "現在のブランチにマージ (Merge)",
         (Lang::En, TextKey::MenuMergeIntoCurrent) => "Merge into current",
-        (Lang::Ja, TextKey::MenuSwitchCreateLocalTrack) => "Switch（ローカル追跡を作成）",
+        (Lang::Ja, TextKey::MenuSwitchCreateLocalTrack) => {
+            "ローカル追跡を作成して切り替え (Switch)"
+        }
         (Lang::En, TextKey::MenuSwitchCreateLocalTrack) => "Switch (Create local track)",
-        (Lang::Ja, TextKey::MenuPushToRemote) => "リモートへ Push",
+        (Lang::Ja, TextKey::MenuPushToRemote) => "リモートへ送信 (Push)",
         (Lang::En, TextKey::MenuPushToRemote) => "Push to remote",
         (Lang::Ja, TextKey::MenuCopyName) => "名前をコピー",
         (Lang::En, TextKey::MenuCopyName) => "Copy Name",
@@ -1525,7 +1575,7 @@ pub fn tr_move_to_merged_parent_idx(lang: Lang, idx: usize, short: &str) -> Stri
 
 pub fn tr_merge_into_branch(lang: Lang, branch: &str) -> String {
     match lang {
-        Lang::Ja => format!("'{branch}' に Merge"),
+        Lang::Ja => format!("'{branch}' にマージ (Merge)"),
         Lang::En => format!("Merge into '{branch}'"),
     }
 }

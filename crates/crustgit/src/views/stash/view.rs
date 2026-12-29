@@ -441,7 +441,7 @@ impl StashManagerState {
         lang: Lang,
     ) -> Element<'_, StashManagerMsg> {
         let busy = self.loading_list || self.loading_action;
-        let mut items = column![].spacing(2).width(190.0);
+        let mut items = column![].spacing(2).width(230.0);
 
         match menu.target {
             StashContextTarget::Stash(idx) => {
@@ -449,12 +449,12 @@ impl StashManagerState {
                     items = items
                         .push(icon_menu_button(
                             icons::STASH_APPLY,
-                            "Apply",
+                            tr(lang, TextKey::MenuApply),
                             StashManagerMsg::ContextApply(idx),
                         ))
                         .push(icon_menu_button(
                             icons::STASH_POP,
-                            "Pop",
+                            tr(lang, TextKey::MenuPop),
                             StashManagerMsg::ContextPop(idx),
                         ))
                         .push(rule::horizontal(1))
@@ -466,7 +466,7 @@ impl StashManagerState {
                         .push(rule::horizontal(1))
                         .push(icon_menu_button(
                             icons::TRASH,
-                            "Drop",
+                            tr(lang, TextKey::MenuDrop),
                             StashManagerMsg::ContextDrop(idx),
                         ));
                 }
@@ -475,7 +475,7 @@ impl StashManagerState {
                 if !busy {
                     items = items.push(icon_menu_button(
                         icons::DIFF,
-                        "Diff",
+                        tr(lang, TextKey::MenuDiff),
                         StashManagerMsg::ContextDiff(idx),
                     ));
                 }
@@ -486,7 +486,7 @@ impl StashManagerState {
             .padding(4)
             .style(crate::views::menu_container_style);
 
-        let menu_w = 198.0_f32;
+        let menu_w = 238.0_f32;
         let menu_h = match menu.target {
             StashContextTarget::Stash(_) => 145.0_f32,
             StashContextTarget::File(_) => 42.0_f32,
