@@ -159,21 +159,16 @@ impl RenameView {
             return Ok(None);
         }
 
-        if Path::new(&target).is_absolute()
-            || Path::new(&target).components().any(|c| {
-                matches!(
-                    c,
-                    std::path::Component::ParentDir
-                        | std::path::Component::RootDir
-                        | std::path::Component::Prefix(_)
-                )
-            })
-        {
+        if crate::temp_files::validate_safe_rel_path(&target).is_err() {
             self.error_msg = Some(tr(self.lang, TextKey::RenameTargetOutsideRepo).to_string());
             return Err(());
         }
 
         let dest_abs = self.working_dir.join(&target);
+        if !is_within_working_dir(&self.working_dir, &dest_abs) {
+            self.error_msg = Some(tr(self.lang, TextKey::RenameTargetOutsideRepo).to_string());
+            return Err(());
+        }
         let is_case_rename = target.to_lowercase() == self.old_rel_path.to_lowercase();
         if !is_case_rename && dest_abs.is_dir() {
             self.error_msg = Some(crate::i18n::tr_rename_dest_is_dir(self.lang, &target));
@@ -364,6 +359,26 @@ fn find_unique_temp_rename_path(src_abs: &Path, pid: u32) -> PathBuf {
     }
 }
 
+/// 移動先の最も近い既存祖先ディレクトリを `canonicalize` し、
+/// シンボリックリンク経由で `working_dir` 外へ出ないことを検証します。
+/// `canonicalize` が利用できない環境・ケースでは安全側（`true`）にフォールバックします。
+fn is_within_working_dir(working_dir: &Path, dest_abs: &Path) -> bool {
+    let Ok(canon_wd) = std::fs::canonicalize(working_dir) else {
+        return true;
+    };
+    let mut probe = dest_abs.parent();
+    while let Some(dir) = probe {
+        if let Ok(canon_dir) = std::fs::canonicalize(dir) {
+            return canon_dir.starts_with(&canon_wd);
+        }
+        if dir == working_dir {
+            break;
+        }
+        probe = dir.parent();
+    }
+    true
+}
+
 /// 検証済みのリネーム処理（親ディレクトリ作成・`git mv` または `std::fs::rename`）を実行します。
 fn perform_rename_sync(
     working_dir: &Path,
@@ -372,13 +387,24 @@ fn perform_rename_sync(
     is_case_rename: bool,
 ) -> Result<(), String> {
     let dest_abs = working_dir.join(target);
+    let mut created_dirs: Vec<PathBuf> = Vec::new();
     if let Some(parent) = dest_abs.parent()
-        && let Err(e) = std::fs::create_dir_all(parent)
+        && !parent.exists()
     {
-        return Err(format!("Failed to create parent directory: {e}"));
+        let mut cur = Some(parent);
+        while let Some(dir) = cur {
+            if dir.exists() || dir == working_dir {
+                break;
+            }
+            created_dirs.push(dir.to_path_buf());
+            cur = dir.parent();
+        }
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            return Err(format!("Failed to create parent directory: {e}"));
+        }
     }
 
-    if is_path_tracked(working_dir, old_rel_path) {
+    let result = if is_path_tracked(working_dir, old_rel_path) {
         let mut cmd = GitRepo::new(working_dir).command(false);
         cmd.args(["mv", "-f", "--", old_rel_path, target])
             .stdin(Stdio::null());
@@ -404,7 +430,14 @@ fn perform_rename_sync(
         } else {
             std::fs::rename(&src_abs, &dest_abs).map_err(|e| format!("Failed to rename: {e}"))
         }
+    };
+
+    if result.is_err() {
+        for dir in created_dirs {
+            let _ = std::fs::remove_dir(&dir);
+        }
     }
+    result
 }
 
 /// 指定パスが Git のインデックスで追跡されているかを `git ls-files --error-unmatch` で判定します。
@@ -487,7 +520,7 @@ mod tests {
 
         let mut view = RenameView::new(dir.to_path_buf(), src.clone());
 
-        let mut bad_paths = vec!["../outside.txt", "/etc/passwd"];
+        let mut bad_paths = vec!["../outside.txt", "/etc/passwd", "foo\0.txt", "a//b"];
         if cfg!(windows) {
             bad_paths.push(r"C:\outside.txt");
         }
@@ -638,5 +671,29 @@ mod tests {
         std::fs::write(&second, "occupied").unwrap();
         let third = find_unique_temp_rename_path(&src, pid);
         assert_eq!(third.file_name().unwrap(), ".crustgit_tmp_rename_12345_2");
+    }
+
+    /// `git mv` 失敗時に新規作成した親ディレクトリが残留せずクリーンアップされることを検証する。
+    #[test]
+    fn test_perform_rename_sync_cleans_up_created_dirs_on_git_mv_failure() {
+        let dir = TestTempDir::new("crustgit_rename_cleanup_on_fail");
+        run_git(&dir, &["init"]);
+        run_git(&dir, &["config", "user.name", "Test User"]);
+        run_git(&dir, &["config", "user.email", "test@example.com"]);
+
+        let src = dir.join("tracked.txt");
+        std::fs::write(&src, "tracked content").unwrap();
+        run_git(&dir, &["add", "tracked.txt"]);
+        run_git(&dir, &["commit", "-m", "init"]);
+
+        // 追跡済みのまま作業ツリーから削除することで git mv を確実に失敗させる
+        std::fs::remove_file(&src).unwrap();
+
+        let err = perform_rename_sync(&dir, "tracked.txt", "new_dir/sub/moved.txt", false);
+        assert!(err.is_err(), "expected git mv to fail for missing source");
+        assert!(
+            !dir.join("new_dir").exists(),
+            "newly created parent directories should be cleaned up on failure"
+        );
     }
 }
