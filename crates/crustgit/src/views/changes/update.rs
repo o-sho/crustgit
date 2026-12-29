@@ -13,15 +13,15 @@ use crate::git::constants::EMPTY_TREE_HASH;
 use crate::git::refs::RefTargetKind;
 use crate::git::repo::GitRepo;
 use crate::git::status::SpecialStatus;
-use crate::i18n::{tr, tr_ref_conflict, TextKey};
+use crate::i18n::{TextKey, tr, tr_ref_conflict};
 use crate::logger;
-use crate::settings::{detect_external_tools, DiffMergeToolKind};
+use crate::settings::{DiffMergeToolKind, detect_external_tools};
 use crate::views::{filter_ascii_ref, load_last_cursor};
 
-use super::data::{is_file_binary, is_revision_binary, load_last_commit_message, FileChange};
+use super::data::{FileChange, is_file_binary, is_revision_binary, load_last_commit_message};
 use super::{
-    join_commit_message, ActiveModal, ActiveTab, ChangesApp, ContextMenuState, ContextSection,
-    DeleteConfirmState, DeleteKind, Message, ResolveMode,
+    ActiveModal, ActiveTab, ChangesApp, ContextMenuState, ContextSection, DeleteConfirmState,
+    DeleteKind, Message, ResolveMode, join_commit_message,
 };
 
 /// 指定パスをエクスプローラーで開きます（`select_file` が `true` の場合は `/select,` でファイルを選択）。
@@ -33,7 +33,6 @@ fn open_in_explorer(path: &Path, select_file: bool) {
         );
     }
 }
-
 
 impl ChangesApp {
     /// Elm `update` 関数。
@@ -109,9 +108,8 @@ impl ChangesApp {
                             let resolved_submods =
                                 std::mem::take(&mut self.pending_resolved_submodules);
                             if !resolved_submods.is_empty() {
-                                self.active_modal = Some(
-                                    ActiveModal::SubmoduleConflictResolved(resolved_submods),
-                                );
+                                self.active_modal =
+                                    Some(ActiveModal::SubmoduleConflictResolved(resolved_submods));
                             }
                         }
                         return self.trigger_refresh();
@@ -269,28 +267,26 @@ impl ChangesApp {
                 }
                 self.last_selected_path = Some((section, path));
             }
-            Message::RowDoubleClicked { section, path } => {
-                match section {
-                    ContextSection::Unmerged => {
-                        if let Some(fc) = self.find_file(section, &path)
-                            && !is_non_text_merge_conflict(fc) {
-                                return self.update(Message::MenuMerge(path));
-                            }
+            Message::RowDoubleClicked { section, path } => match section {
+                ContextSection::Unmerged => {
+                    if let Some(fc) = self.find_file(section, &path)
+                        && !is_non_text_merge_conflict(fc)
+                    {
+                        return self.update(Message::MenuMerge(path));
                     }
-                    ContextSection::Staged | ContextSection::Unstaged => {
-                        if let Some(fc) = self.find_file(section, &path) {
-                            let is_dir = section == ContextSection::Unstaged
-                                && !fc.is_submodule
-                                && (fc.path.ends_with('/')
-                                    || self.working_dir.join(&fc.path).is_dir());
-                            if !is_dir {
-                                return self.update(Message::MenuDiff { section, path });
-                            }
+                }
+                ContextSection::Staged | ContextSection::Unstaged => {
+                    if let Some(fc) = self.find_file(section, &path) {
+                        let is_dir = section == ContextSection::Unstaged
+                            && !fc.is_submodule
+                            && (fc.path.ends_with('/') || self.working_dir.join(&fc.path).is_dir());
+                        if !is_dir {
+                            return self.update(Message::MenuDiff { section, path });
                         }
                     }
-                    ContextSection::Ignored => {}
                 }
-            }
+                ContextSection::Ignored => {}
+            },
             Message::RowRightClicked { section, index } => {
                 let Some(fc) = (match section {
                     ContextSection::Unmerged => self.snapshot.unmerged.get(index),
@@ -344,7 +340,8 @@ impl ChangesApp {
                     .and_then(|p| self.find_file(section, p))
                     .is_some_and(|fc| {
                         let full_path = self.working_dir.join(&fc.path);
-                        let exists_file = fs::symlink_metadata(&full_path).is_ok_and(|m| !m.is_dir());
+                        let exists_file =
+                            fs::symlink_metadata(&full_path).is_ok_and(|m| !m.is_dir());
                         let is_bin = self.settings.tool_kind == DiffMergeToolKind::BuiltIn
                             && is_file_binary(&full_path);
                         !is_non_text_merge_conflict(fc) && exists_file && !is_bin
@@ -453,13 +450,13 @@ impl ChangesApp {
                         ));
                         return Task::none();
                     }
-                    if let Err(conflict) =
-                        GitRepo::new(&self.working_dir).check_ref_name_conflict(&b, RefTargetKind::Branch, None)
-                    {
-                        self.active_modal = Some(ActiveModal::Error(tr_ref_conflict(
-                            self.lang(),
-                            &conflict,
-                        )));
+                    if let Err(conflict) = GitRepo::new(&self.working_dir).check_ref_name_conflict(
+                        &b,
+                        RefTargetKind::Branch,
+                        None,
+                    ) {
+                        self.active_modal =
+                            Some(ActiveModal::Error(tr_ref_conflict(self.lang(), &conflict)));
                         return Task::none();
                     }
                     cmds.push(vec!["switch".into(), "-c".into(), b]);
@@ -561,7 +558,9 @@ impl ChangesApp {
             }
             Message::OpenStashTodo => {
                 self.active_modal = Some(ActiveModal::CreateStash(
-                    crate::views::components::create_stash::CreateStashState::new(self.working_dir.clone()),
+                    crate::views::components::create_stash::CreateStashState::new(
+                        self.working_dir.clone(),
+                    ),
                 ));
             }
             Message::OpenStashManagerTodo => {
@@ -639,9 +638,10 @@ impl ChangesApp {
                 } else if let Some(parent) = full_path.parent().filter(|p| p.exists()) {
                     open_in_explorer(parent, false);
                 } else {
-                    self.active_modal = Some(ActiveModal::Error(
-                        crate::i18n::tr_path_not_found(self.lang(), trimmed),
-                    ));
+                    self.active_modal = Some(ActiveModal::Error(crate::i18n::tr_path_not_found(
+                        self.lang(),
+                        trimmed,
+                    )));
                 }
             }
             Message::MenuCopyRelativePath(paths) => {
@@ -698,9 +698,8 @@ impl ChangesApp {
                 if self.busy {
                     return Task::none();
                 }
-                let expanded = expand_unstage_paths(&paths, |p| {
-                    self.find_file(ContextSection::Staged, p)
-                });
+                let expanded =
+                    expand_unstage_paths(&paths, |p| self.find_file(ContextSection::Staged, p));
                 let cmds = build_unstage_cmds(self.snapshot.branch.is_unborn, &expanded);
                 return self.spawn_git_commands(cmds, false);
             }
@@ -724,7 +723,8 @@ impl ChangesApp {
                 let revertable_paths: Vec<String> = paths
                     .into_iter()
                     .filter(|p| {
-                        self.find_file(section, p).is_some_and(is_unstaged_revertable)
+                        self.find_file(section, p)
+                            .is_some_and(is_unstaged_revertable)
                     })
                     .collect();
                 if revertable_paths.is_empty() {
@@ -766,11 +766,13 @@ impl ChangesApp {
                         return Task::none();
                     }
                 };
-                let (normal_paths, submod_paths) =
-                    self.partition_revert_paths(section, &paths);
+                let (normal_paths, submod_paths) = self.partition_revert_paths(section, &paths);
                 let mut cmds = Vec::new();
                 if !normal_paths.is_empty() {
-                    cmds.extend(build_chunked_git_commands(&["checkout", "--"], &normal_paths));
+                    cmds.extend(build_chunked_git_commands(
+                        &["checkout", "--"],
+                        &normal_paths,
+                    ));
                 }
                 if !submod_paths.is_empty() {
                     cmds.extend(build_chunked_git_commands(
@@ -798,11 +800,13 @@ impl ChangesApp {
                         return Task::none();
                     }
                 };
-                let (normal_paths, submod_paths) =
-                    self.partition_revert_paths(section, &paths);
+                let (normal_paths, submod_paths) = self.partition_revert_paths(section, &paths);
                 let mut cmds = Vec::new();
                 if !normal_paths.is_empty() {
-                    cmds.extend(build_chunked_git_commands(&["checkout", "--"], &normal_paths));
+                    cmds.extend(build_chunked_git_commands(
+                        &["checkout", "--"],
+                        &normal_paths,
+                    ));
                 }
                 if discard_inside {
                     for submod in dirty_submodules {
@@ -892,10 +896,8 @@ impl ChangesApp {
                         match state.kind {
                             DeleteKind::Untracked => delete_untracked_files(&dir, &state.paths),
                             DeleteKind::TrackedForce => {
-                                let cmds = build_chunked_git_commands(
-                                    &["rm", "-f", "--"],
-                                    &state.paths,
-                                );
+                                let cmds =
+                                    build_chunked_git_commands(&["rm", "-f", "--"], &state.paths);
                                 GitRepo::new(&dir).run_sequence(&cmds)
                             }
                             DeleteKind::Mixed { tracked, untracked } => {
@@ -1004,7 +1006,6 @@ impl ChangesApp {
         Task::none()
     }
 }
-
 
 impl ChangesApp {
     /// ウィンドウクローズを抑止すべき実行中状態かどうかを返します。
@@ -1177,7 +1178,6 @@ impl ChangesApp {
         }
     }
 }
-
 
 /// Staged / Unstaged ファイルから `DiffRequest` を構築します。
 pub(super) fn build_diff_request(
@@ -1512,29 +1512,28 @@ pub(super) fn build_unstage_cmds(is_unborn: bool, paths: &[String]) -> Vec<Vec<S
 /// Rebase 継続時に編集済みコミットメッセージを書き戻し、`-c commit.cleanup=whitespace` 付きで `rebase --continue` を実行します。
 fn continue_rebase_with_message(working_dir: &Path, message: &str) -> Result<(), String> {
     if !message.is_empty()
-        && let Some(git_dir) = GitRepo::new(working_dir).git_dir() {
-            let msg_path = git_dir.join("rebase-merge").join("message");
-            let apply_msg_path = git_dir.join("rebase-apply").join("final-commit");
-            let target_msg_path = if msg_path.exists() {
-                Some(msg_path)
-            } else if apply_msg_path.exists() {
-                Some(apply_msg_path)
-            } else {
-                None
-            };
-            if let Some(p) = target_msg_path {
-                fs::write(&p, format!("{message}\n"))
-                    .map_err(|e| format!("Failed to update rebase message: {e}"))?;
-            }
+        && let Some(git_dir) = GitRepo::new(working_dir).git_dir()
+    {
+        let msg_path = git_dir.join("rebase-merge").join("message");
+        let apply_msg_path = git_dir.join("rebase-apply").join("final-commit");
+        let target_msg_path = if msg_path.exists() {
+            Some(msg_path)
+        } else if apply_msg_path.exists() {
+            Some(apply_msg_path)
+        } else {
+            None
+        };
+        if let Some(p) = target_msg_path {
+            fs::write(&p, format!("{message}\n"))
+                .map_err(|e| format!("Failed to update rebase message: {e}"))?;
         }
-    GitRepo::new(working_dir).run_sequence(
-        &[vec![
-            "-c".to_string(),
-            "commit.cleanup=whitespace".to_string(),
-            "rebase".to_string(),
-            "--continue".to_string(),
-        ]],
-    )
+    }
+    GitRepo::new(working_dir).run_sequence(&[vec![
+        "-c".to_string(),
+        "commit.cleanup=whitespace".to_string(),
+        "rebase".to_string(),
+        "--continue".to_string(),
+    ]])
 }
 
 /// 通常ファイルに標準的な Git コンフリクトマーカー（`<<<<<<<` / `|||||||` / `>>>>>>>`）が残存しているかを判定します。
@@ -1617,7 +1616,10 @@ fn launch_external_merge(
     let mut cmd = Command::new(&exe);
     cmd.args(&args);
     if let Err(e) = cmd.spawn() {
-        let msg = format!("Failed to launch external merge tool ({}): {e}", exe.display());
+        let msg = format!(
+            "Failed to launch external merge tool ({}): {e}",
+            exe.display()
+        );
         logger::log_line("ERROR", &msg);
         return Err(msg);
     }

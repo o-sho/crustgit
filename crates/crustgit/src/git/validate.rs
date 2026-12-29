@@ -238,9 +238,6 @@ mod tests {
             sanitize_url_input("https://example.com/repo.git\r\n\x07"),
             "https://example.com/repo.git"
         );
-        assert_eq!(
-            sanitize_dir_name_input("my-repo\t\n\x1b"),
-            "my-repo"
-        );
+        assert_eq!(sanitize_dir_name_input("my-repo\t\n\x1b"), "my-repo");
     }
 }

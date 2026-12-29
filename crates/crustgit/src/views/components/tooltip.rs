@@ -7,9 +7,11 @@ use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::text::{self as adv_text, Paragraph as _};
 use iced::advanced::widget::{self, Tree, Widget};
-use iced::advanced::{overlay, Clipboard, Shell};
+use iced::advanced::{Clipboard, Shell, overlay};
 use iced::widget::{container, text, tooltip};
-use iced::{mouse, window, Background, Border, Element, Event, Length, Point, Rectangle, Size, Vector};
+use iced::{
+    Background, Border, Element, Event, Length, Point, Rectangle, Size, Vector, mouse, window,
+};
 
 use super::styles::tooltip_container_style;
 use crate::theme::ColorKey;
@@ -85,7 +87,6 @@ struct LazyTooltip<'a, Message> {
     gap: f32,
     max_width: f32,
 }
-
 
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for LazyTooltip<'_, Message> {
     fn tag(&self) -> widget::tree::Tag {

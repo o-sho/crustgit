@@ -14,7 +14,6 @@ fn git_command(working_dir: &Path, args: &[&str]) -> std::process::Command {
     cmd
 }
 
-
 /// コンソールプロセス（自身を `--exec` モードで起動）を実行し、Sparse Checkout の適用または無効化を行う。
 pub(super) fn run_console_dispatch(
     working_dir: &Path,
@@ -69,11 +68,14 @@ pub(super) fn load_sparse_state(working_dir: &Path) -> SparseLoadResult {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "true")
         .unwrap_or(false);
 
-    let is_cone = git_command(working_dir, &["config", "--bool", "core.sparseCheckoutCone"])
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim() != "false")
-        .unwrap_or(true);
+    let is_cone = git_command(
+        working_dir,
+        &["config", "--bool", "core.sparseCheckoutCone"],
+    )
+    .output()
+    .ok()
+    .map(|o| String::from_utf8_lossy(&o.stdout).trim() != "false")
+    .unwrap_or(true);
 
     // 2. 有効な場合、現在設定されている sparse-checkout パターン一覧を取得
     let mut active_paths = HashSet::new();
@@ -81,26 +83,27 @@ pub(super) fn load_sparse_state(working_dir: &Path) -> SparseLoadResult {
 
     if enabled
         && let Ok(out) = git_command(working_dir, &["sparse-checkout", "list"]).output()
-            && out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                for line in text.lines() {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    if trimmed.contains('*')
-                        || trimmed.contains('?')
-                        || trimmed.starts_with('!')
-                        || trimmed.contains('[')
-                    {
-                        has_custom_patterns = true;
-                    }
-                    let normalized = trimmed.trim_start_matches('/').trim_end_matches('/');
-                    if !normalized.is_empty() {
-                        active_paths.insert(normalized.to_string());
-                    }
-                }
+        && out.status.success()
+    {
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
             }
+            if trimmed.contains('*')
+                || trimmed.contains('?')
+                || trimmed.starts_with('!')
+                || trimmed.contains('[')
+            {
+                has_custom_patterns = true;
+            }
+            let normalized = trimmed.trim_start_matches('/').trim_end_matches('/');
+            if !normalized.is_empty() {
+                active_paths.insert(normalized.to_string());
+            }
+        }
+    }
 
     // 3. HEAD の全エントリ（ディレクトリ・ファイル）を NUL 区切りで取得
     let ls_out = match git_command(working_dir, &["ls-tree", "-r", "-t", "-z", "HEAD"]).output() {
@@ -166,7 +169,10 @@ struct TempNode {
 }
 
 /// `(パス, ディレクトリフラグ)` の一覧から階層構造の `SparseTreeNode` リストを構築する。
-pub(super) fn build_tree(entries: Vec<(String, bool)>, active_paths: &HashSet<String>) -> Vec<SparseTreeNode> {
+pub(super) fn build_tree(
+    entries: Vec<(String, bool)>,
+    active_paths: &HashSet<String>,
+) -> Vec<SparseTreeNode> {
     let mut root = TempNode::default();
     for (path, is_dir) in entries {
         let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();

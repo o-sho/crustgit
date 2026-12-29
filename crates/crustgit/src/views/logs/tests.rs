@@ -2,14 +2,14 @@ use std::path::Path;
 use std::process::Stdio;
 
 use crate::git::repo::GitRepo;
-use crate::views::compute_fixed_virtual_window;
 use crate::views::components::table_utils::measure_text_width;
+use crate::views::compute_fixed_virtual_window;
 
-use super::*;
 use super::actions::*;
 use super::data::*;
 use super::update::*;
 use super::view::*;
+use super::*;
 
 /// 実行マシンの `settings.json` や言語設定に依存しないテスト用 `LogsViewApp` を生成します。
 fn new_test_logs_app() -> LogsViewApp {
@@ -229,7 +229,6 @@ fn test_export_commit_files_sync_single_multi_and_errors() {
     .expect_err("all-failed export should return Err");
     assert!(err.contains("Failed to export 1 file(s)"));
     assert!(err.contains("does_not_exist.txt"));
-
 }
 
 /// `git cat-file --batch` でバイナリ（NUL・改行含む）・ネストファイルが完全一致し、
@@ -299,6 +298,57 @@ fn test_export_commit_files_sync_batch_binary_and_stream_sync() {
     assert_eq!(std::fs::read(dest.join("a/text.txt")).unwrap(), text_bytes);
 }
 
+/// 非 blob（tree）や改行を含むパスが混在しても、ストリーム同期を崩さず安全にエラー記録することを検証する。
+#[test]
+fn test_export_commit_files_sync_skips_non_blob_and_newline_path() {
+    let root = crate::test_support::TestTempDir::new("crustgit_test_export_non_blob");
+    let repo_dir = root.join("repo");
+    std::fs::create_dir_all(repo_dir.join("sub")).unwrap();
+
+    let run_git = |args: &[&str]| -> String {
+        let out = crate::git::repo::GitRepo::new(&repo_dir)
+            .command(false)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    std::fs::write(repo_dir.join("sub/file.txt"), "ok\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "initial"]);
+    let head = run_git(&["rev-parse", "HEAD"]);
+
+    let dest = root.join("out_non_blob");
+    let summary = export_commit_files_sync(
+        &repo_dir,
+        &head,
+        &dest,
+        &[
+            "sub".to_string(),
+            "bad\npath.txt".to_string(),
+            "sub/file.txt".to_string(),
+        ],
+    )
+    .expect("export should succeed for valid blob despite errors");
+
+    assert_eq!(summary.exported_count, 1);
+    assert_eq!(summary.failed_count, 2);
+    assert_eq!(
+        std::fs::read_to_string(dest.join("sub/file.txt")).unwrap(),
+        "ok\n"
+    );
+}
+
 fn make_test_commit(hash: &str, parents: Vec<&str>) -> CommitEntry {
     CommitEntry {
         full_hash: hash.to_string(),
@@ -341,7 +391,10 @@ fn test_resolve_log_diff_revisions_single_root_merge_and_multi() {
     }
 
     // 単一マージコミット（merge_manual_only = true）
-    let merge = make_test_commit("3333333cccccccc", vec!["2222222bbbbbbbb", "9999999dddddddd"]);
+    let merge = make_test_commit(
+        "3333333cccccccc",
+        vec!["2222222bbbbbbbb", "9999999dddddddd"],
+    );
     let res = resolve_log_diff_revisions(&[&merge], true, false).unwrap();
     assert_eq!(res.left_rev, "2222222bbbbbbbb");
     assert_eq!(res.right_rev, "3333333cccccccc");
@@ -457,7 +510,10 @@ fn test_special_view_mode_saves_and_restores_filters() {
     assert_eq!(app.search_query, "");
     assert_eq!(app.start_date, "");
     assert_eq!(app.end_date, "");
-    let saved = app.saved_filters.as_ref().expect("saved_filters must exist");
+    let saved = app
+        .saved_filters
+        .as_ref()
+        .expect("saved_filters must exist");
     assert_eq!(saved.limit, 2000);
     assert_eq!(saved.selected_hashes, vec!["2222222bbbbbbbb".to_string()]);
     assert_eq!(saved.last_clicked_hash.as_deref(), Some("2222222bbbbbbbb"));
@@ -475,7 +531,9 @@ fn test_special_view_mode_saves_and_restores_filters() {
     assert!(app.saved_filters.is_some());
 
     // 3. 続けて MergedCommits へチェーンしても最初の退避内容が上書きされないこと
-    app.enter_special_view_mode(SpecialViewMode::MergedCommits("3333333cccccccc".to_string()));
+    app.enter_special_view_mode(SpecialViewMode::MergedCommits(
+        "3333333cccccccc".to_string(),
+    ));
     assert_eq!(
         app.special_mode,
         SpecialViewMode::MergedCommits("3333333cccccccc".to_string())
@@ -514,10 +572,7 @@ fn test_logs_loaded_restore_selection_and_scroll_and_fallback() {
         sync_map: HashMap::new(),
         first_parent_hashes: HashSet::new(),
         restore: LogsLoadRestore::RestoreSelection {
-            selected_hashes: vec![
-                entries[15].full_hash.clone(),
-                entries[20].full_hash.clone(),
-            ],
+            selected_hashes: vec![entries[15].full_hash.clone(), entries[20].full_hash.clone()],
             last_clicked_hash: Some(entries[20].full_hash.clone()),
             scroll_offset_y: 330.0,
         },
@@ -587,7 +642,10 @@ fn test_fit_text_with_ellipsis_respects_measured_width() {
     let full_w = measure_text_width(sample, font, size);
 
     // 十分な幅があれば省略されない
-    assert_eq!(fit_text_with_ellipsis(sample, full_w + 1.0, font, size), sample);
+    assert_eq!(
+        fit_text_with_ellipsis(sample, full_w + 1.0, font, size),
+        sample
+    );
 
     // 狭い幅では "..." 付きになり、結果の描画幅が max_width 以下に収まる
     let target_w = full_w * 0.55;
@@ -603,7 +661,8 @@ fn test_files_col_double_click_expands_and_toggles_back() {
     let mut app = new_test_logs_app();
     app.commit_files = vec![LogFileChange {
         status: "A".to_string(),
-        path: "Misc/NEWS.d/next/Core_and_Builtins/2026-11-03-20-28-15.gh-issue-161288.LjkC_U.rst".to_string(),
+        path: "Misc/NEWS.d/next/Core_and_Builtins/2026-11-03-20-28-15.gh-issue-161288.LjkC_U.rst"
+            .to_string(),
         old_path: None,
         added: Some(3),
         deleted: Some(0),
@@ -793,12 +852,18 @@ fn test_files_sort_by_file_and_directory_and_clear() {
 
     // File 昇順: alpha.rs (0), beta.rs (3), root.rs (2), zebra.rs (1)
     let _ = app.update(Message::FilesSortClicked(FileSortColumn::File));
-    assert_eq!(app.file_sort, Some((FileSortColumn::File, SortDirection::Asc)));
+    assert_eq!(
+        app.file_sort,
+        Some((FileSortColumn::File, SortDirection::Asc))
+    );
     assert_eq!(app.cached_filtered_files, vec![0, 3, 2, 1]);
 
     // File 降順
     let _ = app.update(Message::FilesSortClicked(FileSortColumn::File));
-    assert_eq!(app.file_sort, Some((FileSortColumn::File, SortDirection::Desc)));
+    assert_eq!(
+        app.file_sort,
+        Some((FileSortColumn::File, SortDirection::Desc))
+    );
     assert_eq!(app.cached_filtered_files, vec![1, 2, 3, 0]);
 
     // 3回目クリックで解除 (None)
@@ -816,7 +881,10 @@ fn test_files_sort_by_file_and_directory_and_clear() {
 
     // 別カラム (File) クリック時は Asc に切り替わる
     let _ = app.update(Message::FilesSortClicked(FileSortColumn::File));
-    assert_eq!(app.file_sort, Some((FileSortColumn::File, SortDirection::Asc)));
+    assert_eq!(
+        app.file_sort,
+        Some((FileSortColumn::File, SortDirection::Asc))
+    );
     assert_eq!(app.cached_filtered_files, vec![0, 3, 2, 1]);
 
     // フィルタ併用時もソート順を維持する ("a/" または "alpha" にマッチ: 0, 1, 3)
@@ -874,13 +942,7 @@ fn test_compute_target_dropdown_width_bounds() {
     assert_eq!(w_sub_wide, 320.0);
 
     // 最小ウィンドウ幅 + 日本語チェックボックス + 特殊モードでも折り返さず 120..=320 に収まる
-    let w_min = compute_target_dropdown_width(
-        MIN_WINDOW_WIDTH,
-        true,
-        ja_scope,
-        true,
-        ja_exit,
-    );
+    let w_min = compute_target_dropdown_width(MIN_WINDOW_WIDTH, true, ja_scope, true, ja_exit);
     assert!((120.0..=320.0).contains(&w_min));
 }
 
@@ -893,7 +955,11 @@ fn test_target_options_cache_ellipsizes_long_branches_and_preserves_value() {
     let long_branch = format!("origin/{}", "a".repeat(120));
     let snap = LogsHeaderSnapshot {
         current_branch: "main".to_string(),
-        branches: vec!["main".to_string(), long_branch.clone(), "origin/main".to_string()],
+        branches: vec![
+            "main".to_string(),
+            long_branch.clone(),
+            "origin/main".to_string(),
+        ],
         ..Default::default()
     };
     let _ = app.update(Message::HeaderLoaded(snap));
@@ -936,7 +1002,8 @@ fn test_escape_closes_overlays_in_priority_order_and_blocks_refresh() {
     });
     let _ = app.update(Message::OpenDateDialog);
     let _ = app.update(Message::DatePickerOpen(DatePickerTarget::Start));
-    app.action_ctrl.open_delete_tag(vec!["v1.0.0".to_string()], app.lang);
+    app.action_ctrl
+        .open_delete_tag(vec!["v1.0.0".to_string()], app.lang);
     app.result_modal = Some(ResultModalState::new(ActionResultSummary::error(
         "Cherry-pick Result",
         "Conflict",
@@ -962,12 +1029,22 @@ fn test_escape_closes_overlays_in_priority_order_and_blocks_refresh() {
     // 3. action_ctrl モーダルが閉じる
     let _ = app.update(Message::EscapePressed);
     assert!(!app.action_ctrl.has_open_modal());
-    assert!(app.date_dialog.as_ref().and_then(|d| d.picker.as_ref()).is_some());
+    assert!(
+        app.date_dialog
+            .as_ref()
+            .and_then(|d| d.picker.as_ref())
+            .is_some()
+    );
 
     // 3. date_dialog のカレンダーピッカーが閉じる（ダイアログ本体はまだ開いたまま）
     let _ = app.update(Message::EscapePressed);
     assert!(app.date_dialog.is_some());
-    assert!(app.date_dialog.as_ref().and_then(|d| d.picker.as_ref()).is_none());
+    assert!(
+        app.date_dialog
+            .as_ref()
+            .and_then(|d| d.picker.as_ref())
+            .is_none()
+    );
 
     // 4. date_dialog 本体が閉じる
     let _ = app.update(Message::EscapePressed);
@@ -984,14 +1061,8 @@ fn test_escape_closes_overlays_in_priority_order_and_blocks_refresh() {
 #[test]
 fn test_enter_closes_result_modal_without_interfering_with_other_modals() {
     let (mut app, _) = LogsViewApp::new(PathBuf::from("."), PathBuf::from("."), None);
-    let make_result = || {
-        ResultModalState::new(ActionResultSummary::success(
-            "Result",
-            "Done",
-            None,
-            false,
-        ))
-    };
+    let make_result =
+        || ResultModalState::new(ActionResultSummary::success("Result", "Done", None, false));
 
     // notice_dialog 表示中は Enter で result_modal を閉じない
     app.result_modal = Some(make_result());
@@ -1002,7 +1073,8 @@ fn test_enter_closes_result_modal_without_interfering_with_other_modals() {
     app.notice_dialog = None;
 
     // action_ctrl モーダル表示中は Enter で result_modal を閉じない
-    app.action_ctrl.open_delete_tag(vec!["v1.0.0".to_string()], app.lang);
+    app.action_ctrl
+        .open_delete_tag(vec!["v1.0.0".to_string()], app.lang);
     let _ = app.update(Message::EnterPressed);
     assert!(app.result_modal.is_some());
     assert!(app.action_ctrl.has_open_modal());
@@ -1037,10 +1109,7 @@ fn test_busy_overlay_guards_and_export_finished_resets_flag() {
     // オーバーレイの挙動検証用に通知ダイアログと結果モーダルを用意
     app.notice_dialog = Some("notice".to_string());
     app.result_modal = Some(ResultModalState::new(ActionResultSummary::success(
-        "Result",
-        "Done",
-        None,
-        false,
+        "Result", "Done", None, false,
     )));
 
     // is_exporting == true のとき is_busy() が true になり、各種操作が抑止される
@@ -1132,7 +1201,8 @@ fn test_is_on_head_first_parent() {
     let dir = crate::test_support::TestTempDir::new("crustgit_test_first_parent");
 
     let run = |args: &[&str]| -> String {
-        let out = GitRepo::new(&dir).command(false)
+        let out = GitRepo::new(&dir)
+            .command(false)
             .args(args)
             .output()
             .expect("git command failed");
@@ -1182,7 +1252,6 @@ fn test_is_on_head_first_parent() {
     assert!(is_on_head_first_parent(&dir, &m1));
     assert!(!is_on_head_first_parent(&dir, &f2));
     assert!(!is_on_head_first_parent(&dir, &f1));
-
 }
 
 /// 前進・分岐した履歴における HEAD first-parent 判定を検証する。
@@ -1191,7 +1260,8 @@ fn test_is_on_head_first_parent_forward_and_diverged() {
     let dir = crate::test_support::TestTempDir::new("crustgit_test_first_parent_fwd");
 
     let run = |args: &[&str]| -> String {
-        let out = GitRepo::new(&dir).command(false)
+        let out = GitRepo::new(&dir)
+            .command(false)
             .args(args)
             .output()
             .expect("git command failed");
@@ -1300,7 +1370,6 @@ fn test_is_on_head_first_parent_forward_and_diverged() {
     );
     assert!(!is_on_head_first_parent(&dir, &m2));
     assert!(!is_on_head_first_parent(&dir, &merge_head));
-
 }
 
 /// `invalidate_cache` がログ画面のキャッシュ状態を正しく破棄することを検証する。
@@ -1384,7 +1453,8 @@ fn test_fetch_merge_resolution_file_changes_uses_remerge_diff() {
     let base = crate::test_support::TestTempDir::new("crustgit_test_remerge_list");
 
     let git = |args: &[&str]| {
-        let out = GitRepo::new(&base).command(false)
+        let out = GitRepo::new(&base)
+            .command(false)
             .args(args)
             .stdin(Stdio::null())
             .output()
@@ -1407,16 +1477,25 @@ fn test_fetch_merge_resolution_file_changes_uses_remerge_diff() {
     git(&["commit", "-m", "base"]);
 
     git(&["checkout", "-b", "side"]);
-    std::fs::write(base.join("auto.txt"), "1\n2\n3\n4\n5\n6\n7\n8\n9\n10-side\n").unwrap();
+    std::fs::write(
+        base.join("auto.txt"),
+        "1\n2\n3\n4\n5\n6\n7\n8\n9\n10-side\n",
+    )
+    .unwrap();
     std::fs::write(base.join("conflict.txt"), "a\nb-side\nc\n").unwrap();
     git(&["commit", "-am", "side"]);
 
     git(&["checkout", "main"]);
-    std::fs::write(base.join("auto.txt"), "1-main\n2\n3\n4\n5\n6\n7\n8\n9\n10\n").unwrap();
+    std::fs::write(
+        base.join("auto.txt"),
+        "1-main\n2\n3\n4\n5\n6\n7\n8\n9\n10\n",
+    )
+    .unwrap();
     std::fs::write(base.join("conflict.txt"), "a\nb-main\nc\n").unwrap();
     git(&["commit", "-am", "main"]);
 
-    let _ = GitRepo::new(&base).command(false)
+    let _ = GitRepo::new(&base)
+        .command(false)
         .args(["merge", "side"])
         .stdin(Stdio::null())
         .output()
@@ -1435,7 +1514,6 @@ fn test_fetch_merge_resolution_file_changes_uses_remerge_diff() {
     assert_eq!(changes[0].status, "M");
     assert_eq!(changes[0].added, Some(1));
     assert_eq!(changes[0].deleted, Some(5));
-
 }
 
 /// `git diff-tree` 出力からのリネームおよびバイナリファイル変更のパースを検証する。
@@ -1586,14 +1664,15 @@ fn test_combine_surrounding_commits_returns_center_idx() {
 /// 対象コミットが見つからない場合に `combine_surrounding_commits` が None を返すことを検証する。
 #[test]
 fn test_combine_surrounding_commits_missing_center_returns_none() {
-    let newer = vec![make_dummy_commit("aaaaaaa111111111111111111111111111111111")];
-    let older = vec![make_dummy_commit("ddddddd444444444444444444444444444444444")];
+    let newer = vec![make_dummy_commit(
+        "aaaaaaa111111111111111111111111111111111",
+    )];
+    let older = vec![make_dummy_commit(
+        "ddddddd444444444444444444444444444444444",
+    )];
 
-    let (combined, center_idx) = combine_surrounding_commits(
-        newer,
-        older,
-        "ccccccc333333333333333333333333333333333",
-    );
+    let (combined, center_idx) =
+        combine_surrounding_commits(newer, older, "ccccccc333333333333333333333333333333333");
     assert_eq!(combined.len(), 2);
     assert_eq!(center_idx, None);
 }
@@ -1761,8 +1840,7 @@ fn test_fetch_commit_file_changes_multi_commit_two_point_vs_include_parent() {
     let c3 = run_git(&["rev-parse", "HEAD"]);
 
     // 純粋な 2 点間（c2 -> c3）: newest.txt のみ
-    let two_point =
-        fetch_commit_file_changes(&repo_dir, &[c2.clone(), c3.clone()], false).unwrap();
+    let two_point = fetch_commit_file_changes(&repo_dir, &[c2.clone(), c3.clone()], false).unwrap();
     assert_eq!(two_point.len(), 1);
     assert_eq!(two_point[0].path, "newest.txt");
 
@@ -1947,7 +2025,6 @@ fn test_fetch_commit_logs_hash_search_prefix_and_beyond_limit() {
     )
     .unwrap();
     assert!(res_non_hex.is_empty());
-
 }
 
 /// 同名タグが存在する場合でもブランチ解決でブランチ（`refs/heads/`）が優先されることを検証する。
@@ -1988,10 +2065,7 @@ fn test_resolve_branch_full_ref_prefers_branch_over_same_name_tag() {
 
     assert_ne!(tag_hash, branch_hash);
     assert_eq!(resolve_branch_full_ref(&repo_dir, "v1"), "refs/heads/v1");
-    assert_eq!(
-        resolve_branch_full_ref(&repo_dir, "HEAD"),
-        "HEAD"
-    );
+    assert_eq!(resolve_branch_full_ref(&repo_dir, "HEAD"), "HEAD");
     assert_eq!(resolve_branch_full_ref(&repo_dir, ""), "HEAD");
     assert_eq!(
         resolve_branch_full_ref(&repo_dir, "refs/tags/v1"),
@@ -2019,8 +2093,10 @@ fn test_resolve_branch_full_ref_prefers_branch_over_same_name_tag() {
         None,
     )
     .unwrap();
-    assert_eq!(entries.first().map(|e| e.full_hash.as_str()), Some(branch_hash.as_str()));
-
+    assert_eq!(
+        entries.first().map(|e| e.full_hash.as_str()),
+        Some(branch_hash.as_str())
+    );
 }
 
 /// リモート ref 判定が完全修飾名・短縮名の両方を正しく扱うことを検証する。
@@ -2058,7 +2134,6 @@ fn test_is_remote_ref_handles_full_and_short_refs() {
     assert!(is_remote_ref(&repo_dir, "origin/main"));
     assert!(!is_remote_ref(&repo_dir, "refs/heads/main"));
     assert!(!is_remote_ref(&repo_dir, "refs/tags/v1"));
-
 }
 
 /// 同名タグがある状況での upstream ブランチ解決を検証する。
@@ -2103,7 +2178,10 @@ fn test_resolve_upstream_branch_with_same_name_tag() {
     std::fs::write(repo_dir.join("file.txt"), "branch\n").unwrap();
     run_git(&repo_dir, &["add", "file.txt"]);
     run_git(&repo_dir, &["commit", "-m", "branch commit"]);
-    run_git(&repo_dir, &["push", "-u", "origin", "refs/heads/main:refs/heads/main"]);
+    run_git(
+        &repo_dir,
+        &["push", "-u", "origin", "refs/heads/main:refs/heads/main"],
+    );
 
     assert_eq!(
         resolve_upstream_branch(&repo_dir, "main"),
@@ -2117,7 +2195,6 @@ fn test_resolve_upstream_branch_with_same_name_tag() {
         resolve_upstream_branch(&repo_dir, "refs/remotes/origin/main"),
         Some("origin/main".to_string())
     );
-
 }
 
 /// 同名タグが存在するリポジトリでのログヘッダースナップショット取得を検証する。
@@ -2185,7 +2262,6 @@ fn test_fetch_logs_header_snapshot_branches_with_same_name_tag() {
         "did not expect 'origin/HEAD' in {:?}",
         snap.branches
     );
-
 }
 
 /// 2件目の cherry-pick がコンフリクト以外の理由で失敗した際のハンドリングを検証する。
@@ -2252,7 +2328,10 @@ fn test_run_cherry_pick_sync_second_commit_non_conflict_failure() {
 
     assert_eq!(summary.status, ActionResultStatus::Failed);
     assert!(!summary.offer_open_changes);
-    assert_eq!(summary.summary_line, crate::i18n::tr_cherry_pick_failed(Lang::En, 1, 3, 1));
+    assert_eq!(
+        summary.summary_line,
+        crate::i18n::tr_cherry_pick_failed(Lang::En, 1, 3, 1)
+    );
     assert_eq!(summary.steps.len(), 3);
     assert_eq!(summary.steps[0].status, ActionStepStatus::Succeeded);
     assert_eq!(summary.steps[1].status, ActionStepStatus::Failed);
@@ -2391,7 +2470,6 @@ fn test_run_revert_sync_applies_m1_only_to_merge_commit() {
 
     assert!(!dir.join("normal.txt").exists());
     assert!(!dir.join("feature.txt").exists());
-
 }
 
 /// アクション結果サマリーのクリップボードコピー用テキスト生成を検証する。
@@ -2456,9 +2534,7 @@ fn test_result_modal_state_initial_details_expanded() {
         .details_expanded
     );
     assert!(make(ActionResultStatus::Partial, vec![], Some("push failed")).details_expanded);
-    assert!(
-        make(ActionResultStatus::Partial, vec![step], Some("push failed")).details_expanded
-    );
+    assert!(make(ActionResultStatus::Partial, vec![step], Some("push failed")).details_expanded);
 
     // Error（Failed）も非空 detail_output があれば初期展開する
     assert!(make(ActionResultStatus::Failed, vec![], Some("fatal: err")).details_expanded);
@@ -2746,7 +2822,10 @@ fn test_run_edit_message_sync_head_and_guards() {
     std::fs::write(dir.join("b.txt"), "uncommitted\n").unwrap();
     let (err_msg, detail) =
         run_edit_message_sync(&dir, &c1_amended, &msg_path, Lang::En).unwrap_err();
-    assert_eq!(err_msg, tr(Lang::En, TextKey::EditMessageUncommittedBlocked));
+    assert_eq!(
+        err_msg,
+        tr(Lang::En, TextKey::EditMessageUncommittedBlocked)
+    );
     assert!(detail.is_none());
     run(&["checkout", "--", "b.txt"]);
 
@@ -2759,7 +2838,10 @@ fn test_run_edit_message_sync_head_and_guards() {
     run(&["merge", "--no-ff", "feature", "-m", "merge feature"]);
     let (err_msg, detail) =
         run_edit_message_sync(&dir, &c1_amended, &msg_path, Lang::En).unwrap_err();
-    assert_eq!(err_msg, tr(Lang::En, TextKey::EditMessageMergeCommitBlocked));
+    assert_eq!(
+        err_msg,
+        tr(Lang::En, TextKey::EditMessageMergeCommitBlocked)
+    );
     assert!(detail.is_none());
 
     // 備考: 過去コミットの自動 reword 正常系は run_edit_message_sync が
@@ -2881,14 +2963,34 @@ fn test_fetch_commit_logs_path_and_fixed_strings_search() {
     run(&["commit", "-m", "add bracket file"]);
 
     // 部分一致・大文字小文字無視
-    let res = fetch_commit_logs(&dir, "HEAD", 100, None, None, SearchKind::Path, "ROOT.RS", true, None)
-        .expect("path search should succeed");
+    let res = fetch_commit_logs(
+        &dir,
+        "HEAD",
+        100,
+        None,
+        None,
+        SearchKind::Path,
+        "ROOT.RS",
+        true,
+        None,
+    )
+    .expect("path search should succeed");
     assert_eq!(res.len(), 1);
     assert_eq!(res[0].subject, "add root.rs");
 
     // ワイルドカード *
-    let res = fetch_commit_logs(&dir, "HEAD", 100, None, None, SearchKind::Path, "*.rs", true, None)
-        .expect("wildcard * search should succeed");
+    let res = fetch_commit_logs(
+        &dir,
+        "HEAD",
+        100,
+        None,
+        None,
+        SearchKind::Path,
+        "*.rs",
+        true,
+        None,
+    )
+    .expect("wildcard * search should succeed");
     assert_eq!(res.len(), 1);
     assert_eq!(res[0].subject, "add root.rs");
 
@@ -2909,23 +3011,63 @@ fn test_fetch_commit_logs_path_and_fixed_strings_search() {
     assert_eq!(res[0].subject, "[WIP] add nested file");
 
     // [ ] を含むファイル名
-    let res = fetch_commit_logs(&dir, "HEAD", 100, None, None, SearchKind::Path, "[v1].txt", true, None)
-        .expect("bracket path search should succeed");
+    let res = fetch_commit_logs(
+        &dir,
+        "HEAD",
+        100,
+        None,
+        None,
+        SearchKind::Path,
+        "[v1].txt",
+        true,
+        None,
+    )
+    .expect("bracket path search should succeed");
     assert_eq!(res.len(), 1);
     assert_eq!(res[0].subject, "add bracket file");
 
     // 禁則入力はエラーにせず空 Vec
-    let res = fetch_commit_logs(&dir, "HEAD", 100, None, None, SearchKind::Path, "../outside", true, None)
-        .expect("forbidden path should return empty Ok");
+    let res = fetch_commit_logs(
+        &dir,
+        "HEAD",
+        100,
+        None,
+        None,
+        SearchKind::Path,
+        "../outside",
+        true,
+        None,
+    )
+    .expect("forbidden path should return empty Ok");
     assert!(res.is_empty());
 
-    let res = fetch_commit_logs(&dir, "HEAD", 100, None, None, SearchKind::Path, r"C:\foo", true, None)
-        .expect("drive path should return empty Ok");
+    let res = fetch_commit_logs(
+        &dir,
+        "HEAD",
+        100,
+        None,
+        None,
+        SearchKind::Path,
+        r"C:\foo",
+        true,
+        None,
+    )
+    .expect("drive path should return empty Ok");
     assert!(res.is_empty());
 
     // SearchKind::Message の --fixed-strings（[WIP] をリテラル一致）
-    let res = fetch_commit_logs(&dir, "HEAD", 100, None, None, SearchKind::Message, "[WIP]", true, None)
-        .expect("fixed-strings message search should succeed");
+    let res = fetch_commit_logs(
+        &dir,
+        "HEAD",
+        100,
+        None,
+        None,
+        SearchKind::Message,
+        "[WIP]",
+        true,
+        None,
+    )
+    .expect("fixed-strings message search should succeed");
     assert_eq!(res.len(), 1);
     assert_eq!(res[0].subject, "[WIP] add nested file");
 
@@ -3015,7 +3157,11 @@ fn test_fetch_commit_file_changes_batch_matches_single() {
     assert!(batch[&empty_hash].is_empty());
 
     // 空スライスは即座に空 HashMap を返す
-    assert!(fetch_commit_file_changes_batch(&repo_dir, &[]).unwrap().is_empty());
+    assert!(
+        fetch_commit_file_changes_batch(&repo_dir, &[])
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// 詳細コピーの上限超過時に通知を表示し、画面状態をアイドルに維持することを検証する。
@@ -3200,5 +3346,3 @@ fn test_restore_and_revert_modal_texts_and_render() {
     );
     assert!(ctrl.view_modal(Lang::En).is_some());
 }
-
-

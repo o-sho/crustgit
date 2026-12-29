@@ -17,7 +17,7 @@ use iced::{Point, Size, Task};
 
 use crate::git::command::strip_unc_prefix;
 use crate::i18n::Lang;
-use crate::settings::{detect_external_tools, AppSettings, DetectedTools, DiffMergeToolKind};
+use crate::settings::{AppSettings, DetectedTools, DiffMergeToolKind, detect_external_tools};
 
 #[allow(unused_imports)]
 pub use data::{
@@ -243,9 +243,7 @@ impl StashManagerState {
     pub fn new(working_dir: PathBuf) -> (Self, Task<StashManagerMsg>) {
         let settings = AppSettings::load();
         let detected_tools = detect_external_tools();
-        let working_dir_display = strip_unc_prefix(&working_dir)
-            .to_string_lossy()
-            .to_string();
+        let working_dir_display = strip_unc_prefix(&working_dir).to_string_lossy().to_string();
         let mut state = Self {
             working_dir,
             working_dir_display,
@@ -289,10 +287,9 @@ impl StashManagerState {
         let req_id = self.list_request_id;
         self.loading_list = true;
         let dir = self.working_dir.clone();
-        Task::perform(
-            async move { load_stash_detail_list(&dir) },
-            move |res| StashManagerMsg::ListLoaded(req_id, res),
-        )
+        Task::perform(async move { load_stash_detail_list(&dir) }, move |res| {
+            StashManagerMsg::ListLoaded(req_id, res)
+        })
     }
 
     /// 指定された Stash セレクタの変更ファイル一覧を非同期で読み込むタスクを生成します。
@@ -305,10 +302,9 @@ impl StashManagerState {
         self.files_scroll_offset = 0.0;
         let dir = self.working_dir.clone();
         let sel = selector.to_string();
-        Task::perform(
-            async move { load_stash_files(&dir, &sel) },
-            move |res| StashManagerMsg::FilesLoaded(req_id, res),
-        )
+        Task::perform(async move { load_stash_files(&dir, &sel) }, move |res| {
+            StashManagerMsg::FilesLoaded(req_id, res)
+        })
     }
 
     /// 指定された Stash に対して `git stash apply` または `pop` を非同期実行するタスクを生成します。
@@ -348,10 +344,9 @@ impl StashManagerState {
             branch.to_string(),
             selector.to_string(),
         ];
-        Task::perform(
-            async move { run_git_simple(&dir, &args) },
-            move |res| StashManagerMsg::CreateBranchFinished(req_id, res),
-        )
+        Task::perform(async move { run_git_simple(&dir, &args) }, move |res| {
+            StashManagerMsg::CreateBranchFinished(req_id, res)
+        })
     }
 
     /// 指定された Stash を削除する（`git stash drop`）非同期タスクを生成します。
@@ -366,10 +361,9 @@ impl StashManagerState {
             "--".to_string(),
             selector.to_string(),
         ];
-        Task::perform(
-            async move { run_git_simple(&dir, &args) },
-            move |res| StashManagerMsg::MutateListFinished(req_id, res),
-        )
+        Task::perform(async move { run_git_simple(&dir, &args) }, move |res| {
+            StashManagerMsg::MutateListFinished(req_id, res)
+        })
     }
 
     /// すべての Stash を削除する（`git stash clear`）非同期タスクを生成します。
@@ -379,10 +373,9 @@ impl StashManagerState {
         self.loading_action = true;
         let dir = self.working_dir.clone();
         let args = vec!["stash".to_string(), "clear".to_string()];
-        Task::perform(
-            async move { run_git_simple(&dir, &args) },
-            move |res| StashManagerMsg::MutateListFinished(req_id, res),
-        )
+        Task::perform(async move { run_git_simple(&dir, &args) }, move |res| {
+            StashManagerMsg::MutateListFinished(req_id, res)
+        })
     }
 }
 

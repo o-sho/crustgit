@@ -3,18 +3,18 @@
 use std::sync::OnceLock;
 
 use iced::widget::{
-    button, checkbox, column, container, radio, row, rule, scrollable, space, text, text_input,
-    Space,
+    Space, button, checkbox, column, container, radio, row, rule, scrollable, space, text,
+    text_input,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
-use crate::fonts::{icons, ICON_FONT};
-use crate::i18n::{tr, TextKey};
-use crate::theme::{color as theme_color, current_resolved_theme, ColorKey};
+use crate::fonts::{ICON_FONT, icons};
+use crate::i18n::{TextKey, tr};
+use crate::theme::{ColorKey, color as theme_color, current_resolved_theme};
 use crate::views::{badge_container, compute_fixed_virtual_window};
 
 use super::{
-    CheckState, FlatTreeRow, Message, SparseCheckoutView, INDENT_WIDTH, ROW_HEIGHT,
+    CheckState, FlatTreeRow, INDENT_WIDTH, Message, ROW_HEIGHT, SparseCheckoutView,
     VIRTUAL_SCROLL_OVERSCAN,
 };
 
@@ -77,7 +77,11 @@ impl SparseCheckoutView {
     ) -> Element<'a, Message> {
         let mut row_items: Vec<Element<'a, Message>> = Vec::with_capacity(5);
         if row_data.depth > 0 {
-            row_items.push(Space::new().width((row_data.depth as f32) * INDENT_WIDTH).into());
+            row_items.push(
+                Space::new()
+                    .width((row_data.depth as f32) * INDENT_WIDTH)
+                    .into(),
+            );
         }
 
         if row_data.is_dir {
@@ -97,7 +101,9 @@ impl SparseCheckoutView {
                 .padding([2, 0])
                 .style(|theme, status| button::Style {
                     background: if matches!(status, button::Status::Hovered) {
-                        Some(Background::Color(ColorKey::FlatButtonHoverBg.from_iced(theme)))
+                        Some(Background::Color(
+                            ColorKey::FlatButtonHoverBg.from_iced(theme),
+                        ))
                     } else {
                         None
                     },
@@ -151,7 +157,12 @@ impl SparseCheckoutView {
             } else {
                 colors.text_primary
             };
-            row_items.push(text(&row_data.display_name).size(13).color(name_color).into());
+            row_items.push(
+                text(&row_data.display_name)
+                    .size(13)
+                    .color(name_color)
+                    .into(),
+            );
         } else {
             row_items.push(Space::new().width(22.0).into());
             if is_cone {
@@ -206,15 +217,24 @@ impl SparseCheckoutView {
         let is_busy = self.is_loading || self.is_dispatching;
 
         let (status_text, status_bg) = if !self.enabled {
-            ("Disabled", crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeNeutralBg))
+            (
+                "Disabled",
+                crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeNeutralBg),
+            )
         } else if self.repo_is_cone {
-            ("Enabled (Cone)", crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeSuccessBg))
+            (
+                "Enabled (Cone)",
+                crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeSuccessBg),
+            )
         } else {
-            ("Enabled (Non-cone)", crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeInfoBg))
+            (
+                "Enabled (Non-cone)",
+                crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeInfoBg),
+            )
         };
 
-        let mut refresh_btn = button(text(icons::REFRESH.to_string()).font(ICON_FONT).size(13))
-            .padding([4, 8]);
+        let mut refresh_btn =
+            button(text(icons::REFRESH.to_string()).font(ICON_FONT).size(13)).padding([4, 8]);
         if !is_busy {
             refresh_btn = refresh_btn.on_press(Message::Refresh);
         }
@@ -223,12 +243,21 @@ impl SparseCheckoutView {
             text(icons::SPARSE_CHECKOUT.to_string())
                 .font(ICON_FONT)
                 .size(16)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderIcon)),
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::HeaderIcon
+                )),
             text("Sparse Checkout").size(16),
-            text("|").size(14).color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderSeparator)),
+            text("|").size(14).color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::HeaderSeparator
+            )),
             text(self.working_dir.display().to_string())
                 .size(13)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderPath)),
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::HeaderPath
+                )),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -236,9 +265,10 @@ impl SparseCheckoutView {
         let status_row = row![
             text("Status:").size(13),
             badge_container(
-                text(status_text)
-                    .size(12)
-                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
+                text(status_text).size(12).color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::TextOnBadge
+                )),
                 status_bg
             ),
             space::horizontal(),
@@ -280,15 +310,17 @@ impl SparseCheckoutView {
         .spacing(8)
         .align_y(Alignment::Center);
 
-        let mut top_col =
-            column![header_row, status_row, mode_row, filter_row].spacing(8);
+        let mut top_col = column![header_row, status_row, mode_row, filter_row].spacing(8);
 
         if self.has_custom_patterns {
             top_col = top_col.push(
                 badge_container(
                     text(tr(self.lang, TextKey::SparseCustomPatternsWarning))
                         .size(12)
-                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
+                        .color(crate::theme::color(
+                            resolved_theme,
+                            crate::theme::ColorKey::TextOnBadge,
+                        )),
                     crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg),
                 )
                 .width(Length::Fill),
@@ -298,9 +330,10 @@ impl SparseCheckoutView {
         if let Some(err) = &self.error_message {
             top_col = top_col.push(
                 badge_container(
-                    text(err)
-                        .size(12)
-                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
+                    text(err).size(12).color(crate::theme::color(
+                        resolved_theme,
+                        crate::theme::ColorKey::TextOnBadge,
+                    )),
                     crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeErrorBg),
                 )
                 .width(Length::Fill),
@@ -308,21 +341,22 @@ impl SparseCheckoutView {
         }
 
         let center_elem: Element<'_, Message> = if self.is_loading {
-            container(
-                text(tr(self.lang, TextKey::LoadingLabel))
-                    .size(13)
-                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)),
-            )
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill)
-                .into()
+            container(text(tr(self.lang, TextKey::LoadingLabel)).size(13).color(
+                crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted),
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into()
         } else if self.nodes.is_empty() {
             container(
                 text(tr(self.lang, TextKey::SparseEmptyTree))
                     .size(13)
-                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)),
+                    .color(crate::theme::color(
+                        resolved_theme,
+                        crate::theme::ColorKey::TextMuted,
+                    )),
             )
             .width(Length::Fill)
             .height(Length::Fill)
@@ -367,11 +401,13 @@ impl SparseCheckoutView {
         };
 
         let selected_count = self.selected_count;
-        let mut disable_btn = button(text(tr(self.lang, TextKey::DisableButton)).size(13)).padding([6, 14]);
+        let mut disable_btn =
+            button(text(tr(self.lang, TextKey::DisableButton)).size(13)).padding([6, 14]);
         if !is_busy && self.enabled {
             disable_btn = disable_btn.on_press(Message::Disable);
         }
-        let mut apply_btn = button(text(tr(self.lang, TextKey::ApplyButton)).size(13)).padding([6, 14]);
+        let mut apply_btn =
+            button(text(tr(self.lang, TextKey::ApplyButton)).size(13)).padding([6, 14]);
         if !is_busy {
             apply_btn = apply_btn.on_press(Message::Apply);
         }

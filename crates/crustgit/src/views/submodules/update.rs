@@ -1,6 +1,6 @@
 //! Submodules 画面の状態更新（update）・イベント購読（subscription）ロジック。
 
-use iced::keyboard::{self, key::Named, Key};
+use iced::keyboard::{self, Key, key::Named};
 use iced::{Subscription, Task};
 
 use crate::logger;
@@ -112,9 +112,9 @@ impl SubmodulesView {
                 // 修飾キーが押されていない場合はダブルクリック判定（400ms以内の同一行連続クリック）を行う
                 if !ctrl && !shift {
                     let now = std::time::Instant::now();
-                    let is_double = self
-                        .last_click
-                        .is_some_and(|(prev, t)| prev == idx && now.duration_since(t).as_millis() < 400);
+                    let is_double = self.last_click.is_some_and(|(prev, t)| {
+                        prev == idx && now.duration_since(t).as_millis() < 400
+                    });
                     if is_double {
                         self.last_click = None;
                         return self.update(Message::RowDoubleClicked(idx));
@@ -138,16 +138,17 @@ impl SubmodulesView {
             Message::RowDoubleClicked(idx) => {
                 self.context_menu = None;
                 if let Some(entry) = self.entries.get(idx)
-                    && entry.status != SubmoduleStatus::Uninitialized {
-                        let sub_dir = self.working_dir.join(&entry.path);
-                        return self.dispatch_subapp(
-                            vec![
-                                "changes".to_string(),
-                                sub_dir.to_string_lossy().into_owned(),
-                            ],
-                            false,
-                        );
-                    }
+                    && entry.status != SubmoduleStatus::Uninitialized
+                {
+                    let sub_dir = self.working_dir.join(&entry.path);
+                    return self.dispatch_subapp(
+                        vec![
+                            "changes".to_string(),
+                            sub_dir.to_string_lossy().into_owned(),
+                        ],
+                        false,
+                    );
+                }
             }
             // リストの空白領域クリック：コンテキストメニューと選択状態をすべて解除
             Message::ClearSelection => {
@@ -172,10 +173,7 @@ impl SubmodulesView {
                 self.context_menu = None;
                 let sub_dir = self.working_dir.join(&rel_path);
                 return self.dispatch_subapp(
-                    vec![
-                        "logs".to_string(),
-                        sub_dir.to_string_lossy().into_owned(),
-                    ],
+                    vec!["logs".to_string(), sub_dir.to_string_lossy().into_owned()],
                     false,
                 );
             }

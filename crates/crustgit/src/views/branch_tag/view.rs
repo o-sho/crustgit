@@ -3,25 +3,25 @@
 use std::borrow::Cow;
 
 use iced::widget::{
-    button, checkbox, column, container, mouse_area, row, rule, scrollable, space, stack, text,
-    text_input, Column, Space,
+    Column, Space, button, checkbox, column, container, mouse_area, row, rule, scrollable, space,
+    stack, text, text_input,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
-use crate::fonts::{icons, ICON_FONT};
+use crate::fonts::{ICON_FONT, icons};
 use crate::i18n::{
-    tr, tr_behind_warning, tr_delete_branch_confirm, tr_fetch_all_branches_confirm,
-    tr_force_delete_branch_confirm, tr_use_upstream_latest, TextKey,
+    TextKey, tr, tr_behind_warning, tr_delete_branch_confirm, tr_fetch_all_branches_confirm,
+    tr_force_delete_branch_confirm, tr_use_upstream_latest,
 };
-use crate::views::{badge_container, icon_menu_button};
 use crate::views::components::table_utils::ellipsized_text;
+use crate::views::{badge_container, icon_menu_button};
 
 use super::{
     ActiveTab, BranchTagView, ContextMenuState, CreateBranchDialogState, DeleteConfirmKind,
-    FlatRow, Message, RefItem, RefSection, RenameDialogState, HEADER_ROW_HEIGHT,
-    HEADER_TOP_MARGIN, ICON_CARET_DOWN, ICON_CARET_RIGHT, ICON_CHECK, ICON_CLOUD_DOWNLOAD,
-    ICON_GIT_BRANCH, ICON_GLOBE, ICON_INFO, ICON_REFRESH, ICON_TAG, ICON_WARNING,
-    LIST_VERTICAL_PADDING, ROW_HEIGHT,
+    FlatRow, HEADER_ROW_HEIGHT, HEADER_TOP_MARGIN, ICON_CARET_DOWN, ICON_CARET_RIGHT, ICON_CHECK,
+    ICON_CLOUD_DOWNLOAD, ICON_GIT_BRANCH, ICON_GLOBE, ICON_INFO, ICON_REFRESH, ICON_TAG,
+    ICON_WARNING, LIST_VERTICAL_PADDING, Message, ROW_HEIGHT, RefItem, RefSection,
+    RenameDialogState,
 };
 
 impl BranchTagView {
@@ -43,21 +43,23 @@ impl BranchTagView {
 
         // 3. 下部固定フッター（ローディング表示または現在の表示件数）
         let status_text = if self.loading {
-            text("Loading...")
-                .size(12)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary))
+            text("Loading...").size(12).color(crate::theme::color(
+                crate::theme::current_resolved_theme(),
+                crate::theme::ColorKey::TextSecondary,
+            ))
         } else {
             text(match self.active_tab {
                 ActiveTab::Branches => format!("Local: {local_count} / Remote: {remote_count}"),
                 ActiveTab::Tags => format!("Tags: {tag_count}"),
             })
             .size(12)
-            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted))
+            .color(crate::theme::color(
+                crate::theme::current_resolved_theme(),
+                crate::theme::ColorKey::TextMuted,
+            ))
         };
 
-        let footer = row![status_text]
-            .spacing(8)
-            .align_y(Alignment::Center);
+        let footer = row![status_text].spacing(8).align_y(Alignment::Center);
 
         // ベースパネル（背景色・パディング付き）
         let main_content = container(
@@ -70,7 +72,9 @@ impl BranchTagView {
         .width(Length::Fill)
         .height(Length::Fill)
         .style(|theme| container::Style {
-            background: Some(Background::Color(crate::theme::ColorKey::SurfacePanelBg.from_iced(theme))),
+            background: Some(Background::Color(
+                crate::theme::ColorKey::SurfacePanelBg.from_iced(theme),
+            )),
             ..Default::default()
         });
 
@@ -92,7 +96,10 @@ impl BranchTagView {
             layers.push(self.view_error_modal(err));
         }
 
-        stack(layers).width(Length::Fill).height(Length::Fill).into()
+        stack(layers)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 
     /// 画面上部のヘッダー領域を構築します。
@@ -112,12 +119,21 @@ impl BranchTagView {
             text(ICON_GIT_BRANCH)
                 .font(ICON_FONT)
                 .size(16)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderIcon)),
+                .color(crate::theme::color(
+                    crate::theme::current_resolved_theme(),
+                    crate::theme::ColorKey::HeaderIcon
+                )),
             text("Branch / Tag").size(16),
-            text("|").size(14).color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderSeparator)),
+            text("|").size(14).color(crate::theme::color(
+                crate::theme::current_resolved_theme(),
+                crate::theme::ColorKey::HeaderSeparator
+            )),
             text(&self.working_dir_display)
                 .size(14)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::HeaderPath)),
+                .color(crate::theme::color(
+                    crate::theme::current_resolved_theme(),
+                    crate::theme::ColorKey::HeaderPath
+                )),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -125,9 +141,7 @@ impl BranchTagView {
         let fetch_btn = {
             let b = button(
                 row![
-                    text(ICON_CLOUD_DOWNLOAD)
-                        .font(ICON_FONT)
-                        .size(12),
+                    text(ICON_CLOUD_DOWNLOAD).font(ICON_FONT).size(12),
                     text("Fetch").size(12),
                 ]
                 .spacing(4)
@@ -142,8 +156,7 @@ impl BranchTagView {
         };
 
         let refresh_btn = {
-            let b = button(text(ICON_REFRESH).font(ICON_FONT).size(13))
-                .padding([3, 8]);
+            let b = button(text(ICON_REFRESH).font(ICON_FONT).size(13)).padding([3, 8]);
             if self.loading {
                 b
             } else {
@@ -165,7 +178,9 @@ impl BranchTagView {
         .spacing(6)
         .align_y(Alignment::Center);
 
-        let mut col = column![title_row, search_row].spacing(8).width(Length::Fill);
+        let mut col = column![title_row, search_row]
+            .spacing(8)
+            .width(Length::Fill);
 
         if let Some(warn) = self.snapshot.repo_warning {
             let banner = row![
@@ -176,14 +191,20 @@ impl BranchTagView {
                     ]
                     .spacing(4)
                     .align_y(Alignment::Center),
-                    crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+                    crate::theme::color(
+                        crate::theme::current_resolved_theme(),
+                        crate::theme::ColorKey::BadgeWarningBg
+                    ),
                 ),
                 button(text("Open Changes").size(12))
                     .padding([3, 8])
                     .on_press(Message::OpenChanges),
                 text(tr(self.lang, TextKey::SpecialStatusLocked))
                     .size(12)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
+                    .color(crate::theme::color(
+                        crate::theme::current_resolved_theme(),
+                        crate::theme::ColorKey::TextWarning
+                    )),
             ]
             .spacing(8)
             .align_y(Alignment::Center);
@@ -197,7 +218,10 @@ impl BranchTagView {
                     ]
                     .spacing(4)
                     .align_y(Alignment::Center),
-                    crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+                    crate::theme::color(
+                        crate::theme::current_resolved_theme(),
+                        crate::theme::ColorKey::BadgeWarningBg
+                    ),
                 ),
                 button(text("Create branch here...").size(12))
                     .padding([3, 8])
@@ -273,7 +297,10 @@ impl BranchTagView {
                 container(
                     text(tr(self.lang, TextKey::NoMatchingItems))
                         .size(13)
-                        .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
+                        .color(crate::theme::color(
+                            crate::theme::current_resolved_theme(),
+                            crate::theme::ColorKey::TextMuted,
+                        )),
                 )
                 .width(Length::Fill)
                 .height(Length::Fill)
@@ -459,10 +486,9 @@ impl BranchTagView {
                 globe_icon,
                 format!("Upstream: {upstream}"),
             ));
-            if let Some(badge) = crate::views::ahead_behind_badge(
-                item.ahead as usize,
-                item.behind as usize,
-            ) {
+            if let Some(badge) =
+                crate::views::ahead_behind_badge(item.ahead as usize, item.behind as usize)
+            {
                 left = left.push(badge);
             }
         }
@@ -585,13 +611,7 @@ impl BranchTagView {
             .width(Length::Fill)
             .into();
 
-        ref_row_container(
-            row_content,
-            is_selected,
-            is_even,
-            RefSection::Tag,
-            idx,
-        )
+        ref_row_container(row_content, is_selected, is_even, RefSection::Tag, idx)
     }
 
     /// 右クリックコンテキストメニューのオーバーレイ UI を構築します。
@@ -613,7 +633,10 @@ impl BranchTagView {
                     container(
                         text(tr(self.lang, TextKey::SpecialStatusLocked))
                             .size(12)
-                            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextWarning)),
+                            .color(crate::theme::color(
+                                crate::theme::current_resolved_theme(),
+                                crate::theme::ColorKey::TextWarning,
+                            )),
                     )
                     .padding([4, 8]),
                 )
@@ -683,11 +706,7 @@ impl BranchTagView {
                     } else {
                         Some(Message::PushLocalBranch(item.name.clone()))
                     };
-                    items = items.push(menu_item(
-                        icons::CLOUD_UPLOAD,
-                        "Push...",
-                        push_msg,
-                    ));
+                    items = items.push(menu_item(icons::CLOUD_UPLOAD, "Push...", push_msg));
 
                     let merge_label = merge_into_label(current_branch);
                     let can_merge = !item.is_current && current_branch.is_some() && !busy;
@@ -795,7 +814,10 @@ impl BranchTagView {
                     items = items.push(menu_item(
                         icons::CONTENT_COPY,
                         "Copy Commit Info",
-                        Some(Message::CopyCommitInfo(format!("refs/remotes/{}", item.name))),
+                        Some(Message::CopyCommitInfo(format!(
+                            "refs/remotes/{}",
+                            item.name
+                        ))),
                     ));
 
                     items = items.push(rule::horizontal(1));
@@ -825,12 +847,7 @@ impl BranchTagView {
                 }
             }
             RefSection::Tag => {
-                if let Some(item) = self
-                    .snapshot
-                    .tags
-                    .iter()
-                    .find(|t| t.name == menu.item_name)
-                {
+                if let Some(item) = self.snapshot.tags.iter().find(|t| t.name == menu.item_name) {
                     items = items.push(menu_item(
                         icons::GIT_BRANCH,
                         "Create new branch...",
@@ -865,24 +882,25 @@ impl BranchTagView {
                     items = items.push(menu_item(
                         icons::TRASH,
                         "Delete",
-                        (!busy)
-                            .then(|| Message::RequestDeleteTag(item.name.clone(), item.is_unpushed_tag)),
+                        (!busy).then(|| {
+                            Message::RequestDeleteTag(item.name.clone(), item.is_unpushed_tag)
+                        }),
                     ));
                 }
             }
         }
 
-        let card = container(items)
-            .padding(4)
-            .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::MenuBg.from_iced(theme))),
-                border: Border {
-                    color: crate::theme::ColorKey::TooltipBorder.from_iced(theme),
-                    width: 1.0,
-                    radius: 4.0.into(),
-                },
-                ..Default::default()
-            });
+        let card = container(items).padding(4).style(|theme| container::Style {
+            background: Some(Background::Color(
+                crate::theme::ColorKey::MenuBg.from_iced(theme),
+            )),
+            border: Border {
+                color: crate::theme::ColorKey::TooltipBorder.from_iced(theme),
+                width: 1.0,
+                radius: 4.0.into(),
+            },
+            ..Default::default()
+        });
 
         let menu_height_est = match menu.section {
             RefSection::Local => 380.0,
@@ -900,10 +918,7 @@ impl BranchTagView {
             .min((self.window_size.height - menu_height_est).max(8.0))
             .max(8.0);
 
-        let positioned = column![
-            Space::new().height(y),
-            row![Space::new().width(x), card],
-        ];
+        let positioned = column![Space::new().height(y), row![Space::new().width(x), card],];
 
         mouse_area(
             container(positioned)
@@ -1035,7 +1050,10 @@ impl BranchTagView {
                 text(tr(self.lang, TextKey::RenameBranchTitle)).size(16),
                 text(format!("From: {}", d.old_name))
                     .size(12)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary)),
+                    .color(crate::theme::color(
+                        crate::theme::current_resolved_theme(),
+                        crate::theme::ColorKey::TextSecondary
+                    )),
                 row![
                     text(tr(self.lang, TextKey::NewNameLabel)).size(13),
                     text_input("New branch name", &d.new_name)
@@ -1073,9 +1091,11 @@ impl BranchTagView {
                 col = col.push(
                     row![
                         space::horizontal(),
-                        button(text(tr(self.lang, TextKey::FetchAllBranchesConfirmButton)).size(13))
-                            .padding([6, 14])
-                            .on_press(Message::ConfirmDelete),
+                        button(
+                            text(tr(self.lang, TextKey::FetchAllBranchesConfirmButton)).size(13)
+                        )
+                        .padding([6, 14])
+                        .on_press(Message::ConfirmDelete),
                         button(text(tr(self.lang, TextKey::CancelButton)).size(13))
                             .padding([6, 14])
                             .on_press(Message::CancelDelete),
@@ -1103,7 +1123,10 @@ impl BranchTagView {
                 col = col.push(
                     text(tr(self.lang, TextKey::ForceDeleteBranchTitle))
                         .size(16)
-                        .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextError)),
+                        .color(crate::theme::color(
+                            crate::theme::current_resolved_theme(),
+                            crate::theme::ColorKey::TextError,
+                        )),
                 );
                 col = col.push(text(tr_force_delete_branch_confirm(self.lang, branch)).size(13));
                 col = col.push(
@@ -1188,12 +1211,9 @@ fn tab_button<'a>(
     on_press: Message,
 ) -> Element<'a, Message> {
     button(
-        row![
-            text(icon).font(ICON_FONT).size(13),
-            text(label).size(13),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
+        row![text(icon).font(ICON_FONT).size(13), text(label).size(13),]
+            .spacing(6)
+            .align_y(Alignment::Center),
     )
     .padding([5, 14])
     .style(move |theme, status| {
@@ -1238,17 +1258,18 @@ fn menu_item<'a>(
     if let Some(msg) = on_press {
         icon_menu_button(icon, label, msg)
     } else {
-        let icon_box = container(
-            text(icon.to_string())
-                .font(ICON_FONT)
-                .size(13)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextDisabled)),
-        )
+        let icon_box = container(text(icon.to_string()).font(ICON_FONT).size(13).color(
+            crate::theme::color(
+                crate::theme::current_resolved_theme(),
+                crate::theme::ColorKey::TextDisabled,
+            ),
+        ))
         .width(22.0)
         .center_x(22.0);
-        let label_text = text(label.into())
-            .size(13)
-            .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextDisabled));
+        let label_text = text(label.into()).size(13).color(crate::theme::color(
+            crate::theme::current_resolved_theme(),
+            crate::theme::ColorKey::TextDisabled,
+        ));
 
         container(
             row![icon_box, label_text]
@@ -1431,10 +1452,7 @@ pub(super) fn middle_ellipsis(s: &str, max_chars: usize) -> Cow<'_, str> {
         return Cow::Borrowed(s);
     }
     let keep = (max_chars - 3) / 2;
-    let head_end = s
-        .char_indices()
-        .nth(keep)
-        .map_or(s.len(), |(idx, _)| idx);
+    let head_end = s.char_indices().nth(keep).map_or(s.len(), |(idx, _)| idx);
     let tail_start = s
         .char_indices()
         .nth(char_count - keep)

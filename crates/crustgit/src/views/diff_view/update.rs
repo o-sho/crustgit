@@ -118,7 +118,10 @@ impl DiffViewApp {
         self.scroll_offset_y = target_y;
         operation::scroll_to(
             self.scroll_id.clone(),
-            operation::AbsoluteOffset { x: 0.0, y: target_y },
+            operation::AbsoluteOffset {
+                x: 0.0,
+                y: target_y,
+            },
         )
     }
 }

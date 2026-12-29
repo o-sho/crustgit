@@ -53,11 +53,12 @@ pub fn log_file_path() -> PathBuf {
 pub fn init_logger() {
     let path = log_file_path();
     if let Ok(meta) = fs::metadata(&path)
-        && meta.len() > MAX_LOG_SIZE {
-            let old_path = log_dir().join("crustgit.log.old");
-            let _ = fs::remove_file(&old_path);
-            let _ = fs::rename(&path, &old_path);
-        }
+        && meta.len() > MAX_LOG_SIZE
+    {
+        let old_path = log_dir().join("crustgit.log.old");
+        let _ = fs::remove_file(&old_path);
+        let _ = fs::rename(&path, &old_path);
+    }
 
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -95,8 +96,7 @@ pub fn mask_url_credentials(input: &str) -> String {
         }
 
         let auth_start = scheme_end + 3;
-        let valid_scheme =
-            scheme_start < scheme_end && bytes[scheme_start].is_ascii_alphabetic();
+        let valid_scheme = scheme_start < scheme_end && bytes[scheme_start].is_ascii_alphabetic();
 
         if !valid_scheme {
             cursor = auth_start;
@@ -115,11 +115,13 @@ pub fn mask_url_credentials(input: &str) -> String {
 
         let authority = &input[auth_start..auth_end];
         if let Some(at_rel) = authority.rfind('@')
-            && at_rel > 0 && at_rel + 1 < authority.len() {
-                out.push_str(&input[last_copied..auth_start]);
-                out.push_str("***");
-                last_copied = auth_start + at_rel;
-            }
+            && at_rel > 0
+            && at_rel + 1 < authority.len()
+        {
+            out.push_str(&input[last_copied..auth_start]);
+            out.push_str("***");
+            last_copied = auth_start + at_rel;
+        }
 
         cursor = auth_end;
     }
@@ -207,7 +209,8 @@ mod tests {
         let plain = "error: failed to push some refs to origin (user@example.com)";
         assert_eq!(mask_url_credentials(plain), plain);
 
-        let ansi = "\x1b[31mfatal: Authentication failed for 'https://u:p@github.com/a/b.git'\x1b[0m";
+        let ansi =
+            "\x1b[31mfatal: Authentication failed for 'https://u:p@github.com/a/b.git'\x1b[0m";
         assert_eq!(
             mask_url_credentials(ansi),
             "\x1b[31mfatal: Authentication failed for 'https://***@github.com/a/b.git'\x1b[0m"

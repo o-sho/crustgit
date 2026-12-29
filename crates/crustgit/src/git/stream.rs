@@ -130,7 +130,10 @@ where
 
             let cmd_str = format!("git {}", args.join(" "));
             let masked_cmd = logger::mask_url_credentials(&cmd_str);
-            logger::log_line("EXEC", &format!("cwd={:?} cmd={masked_cmd}", working_dir_owned));
+            logger::log_line(
+                "EXEC",
+                &format!("cwd={:?} cmd={masked_cmd}", working_dir_owned),
+            );
             emit_event(&emit, GitStreamEvent::AppendLine(format!("> {masked_cmd}")));
 
             let current_stdin = stdin_opt.take();
@@ -503,10 +506,15 @@ mod tests {
     #[test]
     fn test_spawn_streaming_git_sequence_empty_commands_emits_finished() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let _handle =
-            spawn_streaming_git_sequence_with_stdin(Path::new("."), Vec::new(), None, false, move |ev| {
+        let _handle = spawn_streaming_git_sequence_with_stdin(
+            Path::new("."),
+            Vec::new(),
+            None,
+            false,
+            move |ev| {
                 let _ = tx.send(ev);
-            });
+            },
+        );
 
         let ev = rx
             .recv_timeout(std::time::Duration::from_secs(2))

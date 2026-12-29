@@ -218,9 +218,7 @@ pub fn get_git_version() -> String {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     match cmd.output() {
-        Ok(out) if out.status.success() => {
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        }
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
         Ok(out) => format!(
             "git error ({}): {}",
             out.status.code().unwrap_or(-1),
@@ -318,7 +316,10 @@ mod tests {
             normal_envs.get("GIT_TERMINAL_PROMPT"),
             Some(&Some("0".to_string()))
         );
-        assert_eq!(normal_envs.get("LC_ALL"), Some(&Some("C.UTF-8".to_string())));
+        assert_eq!(
+            normal_envs.get("LC_ALL"),
+            Some(&Some("C.UTF-8".to_string()))
+        );
         assert_eq!(normal_envs.get("GIT_EDITOR"), Some(&Some(":".to_string())));
         assert_eq!(normal_envs.get("CRUSTGIT_ASKPASS"), Some(&None));
         assert!(!normal_envs.contains_key("GIT_ASKPASS"));
@@ -350,7 +351,12 @@ mod tests {
             suppressed_envs.get("GIT_TERMINAL_PROMPT"),
             Some(&Some("0".to_string()))
         );
-        for key in ["GIT_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "CRUSTGIT_ASKPASS"] {
+        for key in [
+            "GIT_ASKPASS",
+            "SSH_ASKPASS",
+            "SSH_ASKPASS_REQUIRE",
+            "CRUSTGIT_ASKPASS",
+        ] {
             assert_eq!(
                 suppressed_envs.get(key),
                 Some(&None),
@@ -380,4 +386,3 @@ mod tests {
         );
     }
 }
-

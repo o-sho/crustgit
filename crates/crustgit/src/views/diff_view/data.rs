@@ -6,17 +6,17 @@ use std::thread;
 
 use similar::{DiffOp, TextDiff};
 
-use crate::encoding::{detect_and_decode, FileFormat, LineEnding};
+use crate::encoding::{FileFormat, LineEnding, detect_and_decode};
 use crate::git::command::strip_unc_prefix;
 use crate::git::constants::EMPTY_TREE_HASH;
 use crate::git::output::decode_git_output;
 use crate::git::repo::GitRepo;
-use crate::i18n::{tr, Lang, TextKey};
-use crate::settings::{detect_external_tools, AppSettings, DetectedTools, DiffMergeToolKind};
+use crate::i18n::{Lang, TextKey, tr};
+use crate::settings::{AppSettings, DetectedTools, DiffMergeToolKind, detect_external_tools};
 
 use super::{
-    DiffLineKind, DiffLoadResult, DiffRequest, DiffRow, HeaderCellStyle, PaneFormatBadges,
-    MAX_FILE_BYTES, MAX_LINE_CHARS, WORKING_TREE_REV,
+    DiffLineKind, DiffLoadResult, DiffRequest, DiffRow, HeaderCellStyle, MAX_FILE_BYTES,
+    MAX_LINE_CHARS, PaneFormatBadges, WORKING_TREE_REV,
 };
 
 /// 左右バイト列の取得・バイナリ/サイズ/行長ガード・差分計算を一括実行します。
@@ -75,12 +75,8 @@ pub(super) fn load_and_compute_diff(req: &DiffRequest) -> DiffLoadResult {
         }
     }
 
-    let badges = compute_pane_format_badges(
-        &left_dec.format,
-        left_empty,
-        &right_dec.format,
-        right_empty,
-    );
+    let badges =
+        compute_pane_format_badges(&left_dec.format, left_empty, &right_dec.format, right_empty);
 
     // ミニファイ済みファイル等による UI 描画フリーズを防ぐため 10,000 文字超の行をガード
     if has_oversized_line(&left_dec.text) || has_oversized_line(&right_dec.text) {
@@ -296,7 +292,8 @@ fn fetch_revision_bytes(working_dir: &Path, rev: &str, rel_path: &str) -> Result
 
     let spec = format!("{rev}:{rel_path}");
     let mut cmd = GitRepo::new(working_dir).command(false);
-    cmd.args(["cat-file", "-p", "--", &spec]).stdin(Stdio::null());
+    cmd.args(["cat-file", "-p", "--", &spec])
+        .stdin(Stdio::null());
     let out = cmd
         .output()
         .map_err(|e| format!("Failed to run git cat-file: {e}"))?;
@@ -321,7 +318,6 @@ fn fetch_revision_bytes(working_dir: &Path, rev: &str, rel_path: &str) -> Result
 pub fn has_oversized_line(text: &str) -> bool {
     text.lines().any(|l| l.chars().count() > MAX_LINE_CHARS)
 }
-
 
 /// Diff 行テキストからタブ文字を半角スペース 4 つに展開し、制御文字を除去します。
 ///
@@ -434,21 +430,28 @@ pub fn compute_pane_format_badges(
     let (left_enc, left_eol) = if left_empty {
         ("-".to_string(), "-".to_string())
     } else {
-        (format_encoding_name(left), format_line_ending_name(left.line_ending))
+        (
+            format_encoding_name(left),
+            format_line_ending_name(left.line_ending),
+        )
     };
     let (right_enc, right_eol) = if right_empty {
         ("-".to_string(), "-".to_string())
     } else {
-        (format_encoding_name(right), format_line_ending_name(right.line_ending))
+        (
+            format_encoding_name(right),
+            format_line_ending_name(right.line_ending),
+        )
     };
 
     let both_non_empty = !left_empty && !right_empty;
     // 両側とも空でない場合のみエンコード・BOM 差異を Diff として強調する
-    let enc_style = if both_non_empty && (left.encoding != right.encoding || left.has_bom != right.has_bom) {
-        HeaderCellStyle::Diff
-    } else {
-        HeaderCellStyle::Normal
-    };
+    let enc_style =
+        if both_non_empty && (left.encoding != right.encoding || left.has_bom != right.has_bom) {
+            HeaderCellStyle::Diff
+        } else {
+            HeaderCellStyle::Normal
+        };
 
     let eol_diff = both_non_empty && left.line_ending != right.line_ending;
     // 対象側が空でなく Mixed である場合は、左右に差分がなくても必ず Mixed（クリムゾン帯）を優先する
@@ -508,7 +511,6 @@ fn format_line_ending_name(eol: LineEnding) -> String {
     }
 }
 
-
 /// 任意の `DiffRequest` を受け取り、外部 Diff ツール（VS Code / WinMerge）を直接起動します。
 /// ツール未設定・未検出の場合は案内メッセージを `Some(String)` で返します。
 pub fn launch_external_diff(req: &DiffRequest, lang: Lang) -> Option<String> {
@@ -550,7 +552,10 @@ pub fn launch_external_diff_with(
         if let Err(e) = std::fs::create_dir_all(&tmp_dir) {
             crate::logger::log_line(
                 "ERROR",
-                &format!("Failed to create temp diff dir ({}): {e}", tmp_dir.display()),
+                &format!(
+                    "Failed to create temp diff dir ({}): {e}",
+                    tmp_dir.display()
+                ),
             );
             return;
         }
@@ -586,16 +591,17 @@ pub fn launch_external_diff_with(
                 let dl = format_winmerge_pane_label(left_rel, &req.left_label);
                 let dr = format_winmerge_pane_label(&req.path, &req.right_label);
                 let args = build_winmerge_diff_args(left_is_readonly, right_is_readonly, &dl, &dr);
-                cmd.args(args)
-                    .arg(&left_path)
-                    .arg(&right_path);
+                cmd.args(args).arg(&left_path).arg(&right_path);
             }
             DiffMergeToolKind::BuiltIn => return,
         }
         if let Err(e) = cmd.spawn() {
             crate::logger::log_line(
                 "ERROR",
-                &format!("Failed to launch external diff tool ({}): {e}", exe.display()),
+                &format!(
+                    "Failed to launch external diff tool ({}): {e}",
+                    exe.display()
+                ),
             );
         }
     });
@@ -626,8 +632,8 @@ pub(super) fn resolve_external_diff_panes(
             (Some(Vec::new()), p, true)
         }
     } else {
-        let bytes = fetch_revision_bytes(&req.working_dir, &req.right_rev, &req.path)
-            .unwrap_or_default();
+        let bytes =
+            fetch_revision_bytes(&req.working_dir, &req.right_rev, &req.path).unwrap_or_default();
         let p = write_temp_diff_file_with_fallback(
             tmp_dir, &req.path, "right", pid, seq, "right", &bytes,
         )?;

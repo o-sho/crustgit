@@ -9,13 +9,13 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
+use iced::advanced::Widget;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::text::{self as adv_text, Paragraph as _};
 use iced::advanced::widget::tree::{self, Tree};
-use iced::advanced::Widget;
 use iced::mouse;
-use iced::widget::{container, mouse_area, scrollable, text, Space};
+use iced::widget::{Space, container, mouse_area, scrollable, text};
 use iced::{Background, Color, Element, Font, Length, Pixels, Rectangle, Size, Task};
 
 /// 変更ファイル一覧ペインで幅調整・自動フィット対象となるカラム種別。
@@ -129,7 +129,13 @@ impl FilesTableColumns {
     ) where
         F: FnOnce(FilesColTarget) -> f32,
     {
-        self.on_handle_pressed_inner(target, cursor_x, window_width, measure_max_width, Instant::now());
+        self.on_handle_pressed_inner(
+            target,
+            cursor_x,
+            window_width,
+            measure_max_width,
+            Instant::now(),
+        );
     }
 
     /// テスト用: 時刻を明示指定して境界ハンドル押下処理を実行します。
@@ -238,18 +244,20 @@ impl FilesTableColumns {
 }
 
 /// ヘッダーのカラム境界リサイズハンドルを構築します。
-pub fn col_resize_handle<'a, Message: Clone + 'a>(
-    on_press: Message,
-) -> Element<'a, Message> {
+pub fn col_resize_handle<'a, Message: Clone + 'a>(on_press: Message) -> Element<'a, Message> {
     mouse_area(
         container(
-            container(Space::new().width(Length::Fixed(1.0)).height(Length::Fixed(14.0)))
-                .style(|theme| container::Style {
-                    background: Some(Background::Color(
-                        crate::theme::ColorKey::SplitterHandle.from_iced(theme),
-                    )),
-                    ..Default::default()
-                }),
+            container(
+                Space::new()
+                    .width(Length::Fixed(1.0))
+                    .height(Length::Fixed(14.0)),
+            )
+            .style(|theme| container::Style {
+                background: Some(Background::Color(
+                    crate::theme::ColorKey::SplitterHandle.from_iced(theme),
+                )),
+                ..Default::default()
+            }),
         )
         .width(Length::Fixed(6.0))
         .height(Length::Fixed(18.0))
@@ -306,8 +314,13 @@ pub fn measure_text_width(text_str: &str, font: Font, size: Pixels) -> f32 {
     if text_str.is_empty() {
         return 0.0;
     }
-    let paragraph =
-        make_single_line_paragraph(text_str, f32::INFINITY, font, size, select_shaping(text_str));
+    let paragraph = make_single_line_paragraph(
+        text_str,
+        f32::INFINITY,
+        font,
+        size,
+        select_shaping(text_str),
+    );
     paragraph.min_bounds().width
 }
 
@@ -336,10 +349,15 @@ fn fit_overflowing_text_with_ellipsis(
     shaping: adv_text::Shaping,
 ) -> String {
     let ellipsis = "...";
-    let ellipsis_w =
-        make_single_line_paragraph(ellipsis, f32::INFINITY, font, size, adv_text::Shaping::Basic)
-            .min_bounds()
-            .width;
+    let ellipsis_w = make_single_line_paragraph(
+        ellipsis,
+        f32::INFINITY,
+        font,
+        size,
+        adv_text::Shaping::Basic,
+    )
+    .min_bounds()
+    .width;
     if max_width <= ellipsis_w {
         return ellipsis.to_string();
     }
@@ -641,7 +659,12 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for EllipsizedText {
 
         let state = tree.state.downcast_ref::<EllipsizedTextState>();
         let color = self.color.unwrap_or(style.text_color);
-        renderer.fill_paragraph(&state.paragraph, layout.bounds().position(), color, *viewport);
+        renderer.fill_paragraph(
+            &state.paragraph,
+            layout.bounds().position(),
+            color,
+            *viewport,
+        );
     }
 }
 
@@ -767,7 +790,12 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for CachedText<'a
 
         let state = tree.state.downcast_ref::<EllipsizedTextState>();
         let color = self.color.unwrap_or(style.text_color);
-        renderer.fill_paragraph(&state.paragraph, layout.bounds().position(), color, *viewport);
+        renderer.fill_paragraph(
+            &state.paragraph,
+            layout.bounds().position(),
+            color,
+            *viewport,
+        );
     }
 }
 
@@ -870,8 +898,16 @@ mod tests {
         cache.insert("src/views/changes.rs", -1, size_bits, font, p_full);
         cache.insert("src/views/changes.rs", 400, size_bits, font, p_ellipsized);
 
-        assert!(cache.get("src/views/changes.rs", -1, size_bits, &font).is_some());
-        assert!(cache.get("src/views/changes.rs", 400, size_bits, &font).is_some());
+        assert!(
+            cache
+                .get("src/views/changes.rs", -1, size_bits, &font)
+                .is_some()
+        );
+        assert!(
+            cache
+                .get("src/views/changes.rs", 400, size_bits, &font)
+                .is_some()
+        );
         assert_eq!(cache.total_len(), 2);
     }
 }

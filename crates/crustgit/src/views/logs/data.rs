@@ -223,7 +223,8 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
     };
 
     // 現在のブランチ名 / Detached HEAD 状態
-    let branch_out = repo.command(false)
+    let branch_out = repo
+        .command(false)
         .args(["symbolic-ref", "--short", "HEAD"])
         .output();
     if let Ok(out) = branch_out {
@@ -232,7 +233,8 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
             snap.is_detached = false;
         } else {
             snap.is_detached = true;
-            if let Ok(rev_out) = repo.command(false)
+            if let Ok(rev_out) = repo
+                .command(false)
                 .args(["rev-parse", "--short", "HEAD"])
                 .output()
             {
@@ -251,35 +253,40 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
 
     // 上流追跡ブランチ名と Ahead / Behind 数（上流ブランチが存在する場合）
     if !snap.is_detached {
-        if let Ok(up_out) = repo.command(false)
+        if let Ok(up_out) = repo
+            .command(false)
             .args(["rev-parse", "--symbolic-full-name", "@{upstream}"])
             .output()
-            && up_out.status.success() {
-                let raw = String::from_utf8_lossy(&up_out.stdout);
-                let s = raw.trim();
-                let up = s
-                    .strip_prefix("refs/remotes/")
-                    .or_else(|| s.strip_prefix("refs/heads/"))
-                    .unwrap_or(s);
-                if !up.is_empty() {
-                    snap.upstream_branch = Some(up.to_string());
-                }
+            && up_out.status.success()
+        {
+            let raw = String::from_utf8_lossy(&up_out.stdout);
+            let s = raw.trim();
+            let up = s
+                .strip_prefix("refs/remotes/")
+                .or_else(|| s.strip_prefix("refs/heads/"))
+                .unwrap_or(s);
+            if !up.is_empty() {
+                snap.upstream_branch = Some(up.to_string());
             }
-        if let Ok(ab_out) = repo.command(false)
+        }
+        if let Ok(ab_out) = repo
+            .command(false)
             .args(["rev-list", "--left-right", "--count", "@{upstream}...HEAD"])
             .output()
-            && ab_out.status.success() {
-                let text = String::from_utf8_lossy(&ab_out.stdout);
-                let mut parts = text.split_whitespace();
-                if let (Some(b), Some(a)) = (parts.next(), parts.next()) {
-                    snap.behind = b.parse::<usize>().unwrap_or(0);
-                    snap.ahead = a.parse::<usize>().unwrap_or(0);
-                }
+            && ab_out.status.success()
+        {
+            let text = String::from_utf8_lossy(&ab_out.stdout);
+            let mut parts = text.split_whitespace();
+            if let (Some(b), Some(a)) = (parts.next(), parts.next()) {
+                snap.behind = b.parse::<usize>().unwrap_or(0);
+                snap.ahead = a.parse::<usize>().unwrap_or(0);
             }
+        }
     }
 
     // 選択可能なブランチ一覧（ローカル + リモート、シンボリックRef除外）
-    if let Ok(refs_out) = repo.command(false)
+    if let Ok(refs_out) = repo
+        .command(false)
         .args([
             "for-each-ref",
             "--format=%(refname)%09%(symref)",
@@ -287,28 +294,29 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
             "refs/remotes",
         ])
         .output()
-        && refs_out.status.success() {
-            let text = String::from_utf8_lossy(&refs_out.stdout);
-            for line in text.lines() {
-                let mut cols = line.splitn(2, '\t');
-                let full_ref = cols.next().unwrap_or("").trim();
-                let symref = cols.next().unwrap_or("").trim();
-                // シンボリックRef（例: origin/HEAD）は除外する
-                if !symref.is_empty() {
-                    continue;
-                }
-                let is_remote = full_ref.starts_with("refs/remotes/");
-                let Some(name) = full_ref
-                    .strip_prefix("refs/heads/")
-                    .or_else(|| full_ref.strip_prefix("refs/remotes/"))
-                else {
-                    continue;
-                };
-                if !name.is_empty() && !(is_remote && name.ends_with("/HEAD")) {
-                    snap.branches.push(name.to_string());
-                }
+        && refs_out.status.success()
+    {
+        let text = String::from_utf8_lossy(&refs_out.stdout);
+        for line in text.lines() {
+            let mut cols = line.splitn(2, '\t');
+            let full_ref = cols.next().unwrap_or("").trim();
+            let symref = cols.next().unwrap_or("").trim();
+            // シンボリックRef（例: origin/HEAD）は除外する
+            if !symref.is_empty() {
+                continue;
+            }
+            let is_remote = full_ref.starts_with("refs/remotes/");
+            let Some(name) = full_ref
+                .strip_prefix("refs/heads/")
+                .or_else(|| full_ref.strip_prefix("refs/remotes/"))
+            else {
+                continue;
+            };
+            if !name.is_empty() && !(is_remote && name.ends_with("/HEAD")) {
+                snap.branches.push(name.to_string());
             }
         }
+    }
     snap
 }
 
@@ -328,7 +336,8 @@ pub(crate) fn resolve_branch_full_ref(working_dir: &Path, target_ref: &str) -> S
         return target.to_string();
     }
     let head_ref = format!("refs/heads/{target}");
-    if GitRepo::new(working_dir).command(false)
+    if GitRepo::new(working_dir)
+        .command(false)
         .args(["rev-parse", "--verify", "--quiet", &head_ref])
         .output()
         .is_ok_and(|o| o.status.success())
@@ -336,7 +345,8 @@ pub(crate) fn resolve_branch_full_ref(working_dir: &Path, target_ref: &str) -> S
         return head_ref;
     }
     let remote_ref = format!("refs/remotes/{target}");
-    if GitRepo::new(working_dir).command(false)
+    if GitRepo::new(working_dir)
+        .command(false)
         .args(["rev-parse", "--verify", "--quiet", &remote_ref])
         .output()
         .is_ok_and(|o| o.status.success())
@@ -352,7 +362,8 @@ pub fn resolve_ref_full_hash(working_dir: &Path, target_ref: &str) -> Option<Str
     if crate::git::validate::validate_revision_arg(&r).is_err() {
         return None;
     }
-    GitRepo::new(working_dir).command(false)
+    GitRepo::new(working_dir)
+        .command(false)
         .args(["rev-parse", "--verify", &r])
         .output()
         .ok()
@@ -376,7 +387,8 @@ pub fn is_remote_ref(working_dir: &Path, target_ref: &str) -> bool {
     } else {
         format!("refs/remotes/{target}")
     };
-    GitRepo::new(working_dir).command(false)
+    GitRepo::new(working_dir)
+        .command(false)
         .args(["rev-parse", "--verify", "--quiet", &ref_path])
         .output()
         .map(|o| o.status.success())
@@ -411,7 +423,8 @@ pub fn resolve_upstream_branch(working_dir: &Path, target_ref: &str) -> Option<S
     } else {
         format!("{resolved}@{{upstream}}")
     };
-    GitRepo::new(working_dir).command(false)
+    GitRepo::new(working_dir)
+        .command(false)
         .args(["rev-parse", "--symbolic-full-name", &query])
         .output()
         .ok()
@@ -446,7 +459,8 @@ pub fn fetch_branch_divergence_sets(
     let up_ref = resolve_branch_full_ref(working_dir, up);
 
     let collect_rev_list = |range: &str| -> HashSet<String> {
-        GitRepo::new(working_dir).command(false)
+        GitRepo::new(working_dir)
+            .command(false)
             .args(["rev-list", range])
             .output()
             .ok()
@@ -504,7 +518,8 @@ fn resolve_commit_hash_prefix(working_dir: &Path, needle_lower: &str) -> Option<
         return None;
     }
     let spec = format!("{needle_lower}^{{commit}}");
-    GitRepo::new(working_dir).command(false)
+    GitRepo::new(working_dir)
+        .command(false)
         .args(["rev-parse", "--verify", "--quiet", &spec])
         .output()
         .ok()
@@ -515,7 +530,8 @@ fn resolve_commit_hash_prefix(working_dir: &Path, needle_lower: &str) -> Option<
 
 /// `commit_hash` が `branch_ref` の履歴（祖先）に含まれているかを判定します。
 fn is_commit_ancestor_of(working_dir: &Path, commit_hash: &str, branch_ref: &str) -> bool {
-    GitRepo::new(working_dir).command(false)
+    GitRepo::new(working_dir)
+        .command(false)
         .args(["merge-base", "--is-ancestor", commit_hash, branch_ref])
         .output()
         .map(|o| o.status.success())
@@ -553,7 +569,9 @@ fn fetch_single_commit_log_with_filters(
     cmd.arg(resolved_full_hash);
 
     if !show_out_of_scope
-        && let Some(rel) = rel_anchor_path.map(str::trim).filter(|s| !s.is_empty() && *s != ".")
+        && let Some(rel) = rel_anchor_path
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != ".")
     {
         cmd.arg("--");
         cmd.arg(rel);
@@ -605,7 +623,10 @@ fn normalize_windows_path_query(query: &str) -> Option<String> {
 }
 
 /// Windows 準拠のファイルパス検索クエリから Git pathspec（`:(top,icase)...`）を組み立てます。
-pub(super) fn build_path_search_pathspec(query: &str, scope_anchor: Option<&str>) -> Option<String> {
+pub(super) fn build_path_search_pathspec(
+    query: &str,
+    scope_anchor: Option<&str>,
+) -> Option<String> {
     let normalized = normalize_windows_path_query(query)?;
     let has_wildcard = normalized.contains('*') || normalized.contains('?');
     let escaped = normalized.replace('[', r"\[").replace(']', r"\]");
@@ -841,7 +862,9 @@ pub fn fetch_commit_logs(
         cmd.arg(rel);
     }
 
-    let out = cmd.output().map_err(|e| format!("Failed to run git log: {e}"))?;
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Failed to run git log: {e}"))?;
     if !out.status.success() {
         let stderr = decode_git_output(&out.stderr);
         // Unborn HEAD（初回コミット前）はエラーにせず空リストを返す
@@ -877,7 +900,8 @@ pub fn fetch_surrounding_commits(
     // 新しい側（最大 50 件）。center_full_hash が target_ref の祖先にない等で失敗した場合は空として扱う。
     let range = format!("{center_full_hash}..{target}");
     let mut newer_entries = Vec::new();
-    if let Ok(out) = GitRepo::new(working_dir).command(false)
+    if let Ok(out) = GitRepo::new(working_dir)
+        .command(false)
         .args([
             "log",
             "-z",
@@ -890,14 +914,16 @@ pub fn fetch_surrounding_commits(
             "--date=format-local:%Y/%m/%d %H:%M:%S",
         ])
         .output()
-        && out.status.success() {
-            newer_entries = parse_commit_log_output(&out.stdout);
-            // --reverse で古い→新しい順に返るため、一覧表示順（新しい→古い）に反転する
-            newer_entries.reverse();
-        }
+        && out.status.success()
+    {
+        newer_entries = parse_commit_log_output(&out.stdout);
+        // --reverse で古い→新しい順に返るため、一覧表示順（新しい→古い）に反転する
+        newer_entries.reverse();
+    }
 
     // 該当コミット＋古い側（最大 51 件）
-    let older_out = GitRepo::new(working_dir).command(false)
+    let older_out = GitRepo::new(working_dir)
+        .command(false)
         .args([
             "log",
             "-z",
@@ -944,7 +970,8 @@ pub fn fetch_merged_subcommits(
 ) -> Result<Vec<MergedSubCommit>, String> {
     // <hash>^1..<hash> により、第1親側になく第2親以降で取り込まれたコミットのみを抽出する
     let range = format!("{merge_full_hash}^1..{merge_full_hash}");
-    let out = GitRepo::new(working_dir).command(false)
+    let out = GitRepo::new(working_dir)
+        .command(false)
         .args([
             "log",
             "-z",
@@ -995,7 +1022,8 @@ pub fn fetch_merged_commit_entries(
 ) -> Result<Vec<CommitEntry>, String> {
     // <hash>^1..<hash> により、マージで取り込まれたコミット群のみを抽出する
     let range = format!("{merge_full_hash}^1..{merge_full_hash}");
-    let out = GitRepo::new(working_dir).command(false)
+    let out = GitRepo::new(working_dir)
+        .command(false)
         .args([
             "log",
             "-z",
@@ -1038,7 +1066,8 @@ pub fn fetch_commit_file_changes(
 
     let base = if selected_oldest_to_newest.len() == 1 || include_oldest_parent {
         // oldest に第1親があるか確認し、初回コミット（親なし）の場合は EMPTY_TREE_HASH へフォールバックする
-        let has_parent = GitRepo::new(working_dir).command(false)
+        let has_parent = GitRepo::new(working_dir)
+            .command(false)
             .args(["rev-parse", "--verify", &format!("{oldest}^1")])
             .output()
             .map(|o| o.status.success())
@@ -1091,14 +1120,20 @@ pub fn fetch_commit_file_changes(
         .map_err(|_| "Worker thread panicked for git diff-tree --name-status".to_string())?
         .map_err(|e| format!("Failed to run git diff-tree --name-status: {e}"))?;
     if !ns_out.status.success() {
-        return Err(format_git_command_error(&ns_out, "git diff-tree --name-status"));
+        return Err(format_git_command_error(
+            &ns_out,
+            "git diff-tree --name-status",
+        ));
     }
 
     let num_out = num_res
         .map_err(|_| "Worker thread panicked for git diff-tree --numstat".to_string())?
         .map_err(|e| format!("Failed to run git diff-tree --numstat: {e}"))?;
     if !num_out.status.success() {
-        return Err(format_git_command_error(&num_out, "git diff-tree --numstat"));
+        return Err(format_git_command_error(
+            &num_out,
+            "git diff-tree --numstat",
+        ));
     }
 
     let submodule_paths = raw_res
@@ -1108,11 +1143,7 @@ pub fn fetch_commit_file_changes(
         .map(|o| parse_submodule_paths_from_raw_z(&o.stdout))
         .unwrap_or_default();
 
-    let mut files = parse_diff_tree_outputs(
-        &ns_out.stdout,
-        &num_out.stdout,
-        &submodule_paths,
-    );
+    let mut files = parse_diff_tree_outputs(&ns_out.stdout, &num_out.stdout, &submodule_paths);
     sort_file_changes_by_path(&mut files);
     Ok(files)
 }
@@ -1180,8 +1211,9 @@ pub fn fetch_commit_file_changes_batch(
         (h_ns.join(), h_num.join())
     });
 
-    let ns_out = ns_res
-        .map_err(|_| "Worker thread panicked for git diff-tree --stdin --name-status".to_string())??;
+    let ns_out = ns_res.map_err(|_| {
+        "Worker thread panicked for git diff-tree --stdin --name-status".to_string()
+    })??;
     let num_out = num_res
         .map_err(|_| "Worker thread panicked for git diff-tree --stdin --numstat".to_string())??;
 
@@ -1244,7 +1276,8 @@ pub fn fetch_merge_resolution_file_changes(
 ) -> Result<Vec<LogFileChange>, String> {
     let (ns_res, num_res, raw_res) = std::thread::scope(|s| {
         let h_ns = s.spawn(|| {
-            GitRepo::new(working_dir).command(false)
+            GitRepo::new(working_dir)
+                .command(false)
                 .args([
                     "show",
                     "--remerge-diff",
@@ -1257,7 +1290,8 @@ pub fn fetch_merge_resolution_file_changes(
                 .output()
         });
         let h_num = s.spawn(|| {
-            GitRepo::new(working_dir).command(false)
+            GitRepo::new(working_dir)
+                .command(false)
                 .args([
                     "show",
                     "--remerge-diff",
@@ -1270,7 +1304,8 @@ pub fn fetch_merge_resolution_file_changes(
                 .output()
         });
         let h_raw = s.spawn(|| {
-            GitRepo::new(working_dir).command(false)
+            GitRepo::new(working_dir)
+                .command(false)
                 .args([
                     "show",
                     "--remerge-diff",
@@ -1286,7 +1321,9 @@ pub fn fetch_merge_resolution_file_changes(
     });
 
     let ns_out = ns_res
-        .map_err(|_| "Worker thread panicked for git show --remerge-diff --name-status".to_string())?
+        .map_err(|_| {
+            "Worker thread panicked for git show --remerge-diff --name-status".to_string()
+        })?
         .map_err(|e| format!("Failed to run git show --remerge-diff --name-status: {e}"))?;
     if !ns_out.status.success() {
         return Err(format_git_command_error(
@@ -1312,11 +1349,7 @@ pub fn fetch_merge_resolution_file_changes(
         .map(|o| parse_submodule_paths_from_raw_z(&o.stdout))
         .unwrap_or_default();
 
-    let mut files = parse_diff_tree_outputs(
-        &ns_out.stdout,
-        &num_out.stdout,
-        &submodule_paths,
-    );
+    let mut files = parse_diff_tree_outputs(&ns_out.stdout, &num_out.stdout, &submodule_paths);
     files = normalize_remerge_file_changes(files);
     sort_file_changes_by_path(&mut files);
     Ok(files)
@@ -1506,8 +1539,10 @@ pub fn parse_diff_tree_outputs(
             if i + 2 < tokens.len() {
                 let old_path = String::from_utf8_lossy(tokens[i + 1]).to_string();
                 let new_path = String::from_utf8_lossy(tokens[i + 2]).to_string();
-                let (added, deleted, is_binary) =
-                    stats_map.get(&new_path).copied().unwrap_or((None, None, false));
+                let (added, deleted, is_binary) = stats_map
+                    .get(&new_path)
+                    .copied()
+                    .unwrap_or((None, None, false));
                 let is_submodule = submodule_paths.contains(&new_path);
                 changes.push(LogFileChange {
                     status: status_head.to_string(),

@@ -8,14 +8,14 @@ use std::process::Stdio;
 
 use iced::keyboard::{self, Key};
 use iced::widget::{
-    button, column, container, operation, row, rule, space, text, text_input, tooltip, Id,
+    Id, button, column, container, operation, row, rule, space, text, text_input, tooltip,
 };
 use iced::{Alignment, Element, Length, Subscription, Task};
 
-use crate::fonts::{icons, ICON_FONT};
+use crate::fonts::{ICON_FONT, icons};
 use crate::git::command::strip_unc_prefix;
 use crate::git::repo::GitRepo;
-use crate::i18n::{tr, TextKey};
+use crate::i18n::{TextKey, tr};
 use crate::views::badge_container;
 
 /// Rename ダイアログのデフォルトウィンドウ幅。
@@ -150,7 +150,10 @@ impl RenameView {
     /// - 変更不要（空または同一パス）なら `Ok(None)`
     /// - 実行可能なら `Ok(Some((target, is_case_rename)))`
     /// - エラーまたは上書き確認待ちなら `Err(())`
-    fn validate_rename_target(&mut self, confirmed_overwrite: bool) -> Result<Option<(String, bool)>, ()> {
+    fn validate_rename_target(
+        &mut self,
+        confirmed_overwrite: bool,
+    ) -> Result<Option<(String, bool)>, ()> {
         let target = self.new_path.trim().replace('\\', "/");
         if target.is_empty() || target == self.old_rel_path {
             return Ok(None);
@@ -212,7 +215,12 @@ impl RenameView {
             Ok(None) => true,
             Err(()) => false,
             Ok(Some((target, is_case_rename))) => {
-                match perform_rename_sync(&self.working_dir, &self.old_rel_path, &target, is_case_rename) {
+                match perform_rename_sync(
+                    &self.working_dir,
+                    &self.old_rel_path,
+                    &target,
+                    is_case_rename,
+                ) {
                     Ok(()) => true,
                     Err(e) => {
                         self.error_msg = Some(e);
@@ -232,7 +240,10 @@ impl RenameView {
                     text(icons::HELP.to_string())
                         .font(ICON_FONT)
                         .size(14)
-                        .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
+                        .color(crate::theme::color(
+                            crate::theme::current_resolved_theme(),
+                            crate::theme::ColorKey::TextMuted
+                        )),
                     container(text(tr(self.lang, TextKey::RenamePathTooltip)).size(12))
                         .padding([6, 8])
                         .style(container::rounded_box),
@@ -253,7 +264,9 @@ impl RenameView {
             let t = crate::theme::current_resolved_theme();
             content = content.push(
                 badge_container(
-                    text(err).size(12).color(crate::theme::color(t, crate::theme::ColorKey::TextOnBadge)),
+                    text(err)
+                        .size(12)
+                        .color(crate::theme::color(t, crate::theme::ColorKey::TextOnBadge)),
                     crate::theme::color(t, crate::theme::ColorKey::BadgeErrorBg),
                 )
                 .width(Length::Fill),
@@ -262,11 +275,13 @@ impl RenameView {
 
         if let Some(target_path) = &self.confirm_overwrite_target {
             let t = crate::theme::current_resolved_theme();
-            let prompt = tr(self.lang, TextKey::ConfirmOverwritePrompt)
-                .replace("{path}", target_path);
+            let prompt =
+                tr(self.lang, TextKey::ConfirmOverwritePrompt).replace("{path}", target_path);
             content = content.push(
                 badge_container(
-                    text(prompt).size(12).color(crate::theme::color(t, crate::theme::ColorKey::TextOnBadge)),
+                    text(prompt)
+                        .size(12)
+                        .color(crate::theme::color(t, crate::theme::ColorKey::TextOnBadge)),
                     crate::theme::color(t, crate::theme::ColorKey::BadgeWarningBg),
                 )
                 .width(Length::Fill),
@@ -300,15 +315,10 @@ impl RenameView {
         };
 
         container(
-            column![
-                content,
-                space::vertical(),
-                rule::horizontal(1),
-                footer,
-            ]
-            .spacing(10)
-            .width(Length::Fill)
-            .height(Length::Fill),
+            column![content, space::vertical(), rule::horizontal(1), footer,]
+                .spacing(10)
+                .width(Length::Fill)
+                .height(Length::Fill),
         )
         .padding(12)
         .width(Length::Fill)

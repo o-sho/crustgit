@@ -39,7 +39,9 @@ impl AppSettings {
     /// 設定ファイル `settings.json` の格納パスを取得します。
     pub fn config_path() -> PathBuf {
         if let Some(appdata) = std::env::var_os("APPDATA") {
-            return PathBuf::from(appdata).join("CrustGit").join("settings.json");
+            return PathBuf::from(appdata)
+                .join("CrustGit")
+                .join("settings.json");
         }
         std::env::current_exe()
             .ok()
@@ -67,10 +69,10 @@ impl AppSettings {
         static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
         if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed to create config dir: {e}"))?;
-            }
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed to create config dir: {e}"))?;
+        }
         let json =
             serde_json::to_string_pretty(self).map_err(|e| format!("Failed to serialize: {e}"))?;
 
@@ -157,15 +159,19 @@ fn detect_vscode() -> Option<PathBuf> {
     if let Some(found) = first_existing(&candidates) {
         return Some(found);
     }
-    if let Some(found) = find_in_path(&["Code.exe", "code"]) {
-        if found.file_name().and_then(|n| n.to_str()) == Some("code.cmd")
+    if let Some(found) = find_in_path(&["Code.exe", "code.cmd", "code"]) {
+        if found
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("code.cmd"))
             && let Some(exe) = found
                 .parent()
                 .and_then(|p| p.parent())
                 .map(|d| d.join("Code.exe"))
-                && exe.is_file() {
-                    return Some(exe);
-                }
+            && exe.is_file()
+        {
+            return Some(exe);
+        }
         return Some(found);
     }
     query_app_paths_reg("Code.exe")
@@ -198,9 +204,20 @@ fn first_existing(paths: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// PATH 環境変数のディレクトリ群から該当する実行ファイルを検索します。
+///
+/// Binary Planting / Untrusted Search Path 対策として、空要素および相対パスは除外します。
 fn find_in_path(names: &[&str]) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
+    find_in_path_from(Some(path_var.as_os_str()), names)
+}
+
+/// 指定した `PATH` 文字列から該当する実行ファイルを検索します（空要素・相対パスは除外）。
+fn find_in_path_from(path_var: Option<&std::ffi::OsStr>, names: &[&str]) -> Option<PathBuf> {
+    let path_var = path_var?;
+    for dir in std::env::split_paths(path_var) {
+        if dir.as_os_str().is_empty() || !dir.is_absolute() {
+            continue;
+        }
         for name in names {
             let candidate = dir.join(name);
             if candidate.is_file() {
@@ -218,11 +235,14 @@ fn query_app_paths_reg(exe_name: &str) -> Option<PathBuf> {
         use std::os::windows::process::CommandExt;
         use std::process::{Command, Stdio};
 
+        let reg_path = std::env::var_os("SystemRoot")
+            .map(|root| Path::new(&root).join("System32").join("reg.exe"))
+            .unwrap_or_else(|| PathBuf::from("reg.exe"));
+
         for root in ["HKLM", "HKCU"] {
-            let key = format!(
-                r"{root}\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe_name}"
-            );
-            let mut cmd = Command::new("reg.exe");
+            let key =
+                format!(r"{root}\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe_name}");
+            let mut cmd = Command::new(&reg_path);
             cmd.args(["query", &key, "/ve"])
                 .stdin(Stdio::null())
                 .creation_flags(0x08000000);
@@ -320,5 +340,29 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn test_find_in_path_ignores_relative_paths() {
+        let dir = crate::test_support::TestTempDir::new("crustgit_find_in_path_test");
+        let abs_dir = dir.join("bin");
+        fs::create_dir_all(&abs_dir).unwrap();
+        let exe = abs_dir.join("code.cmd");
+        fs::write(&exe, b"@echo off\n").unwrap();
+
+        let path_var =
+            std::env::join_paths([PathBuf::from("."), PathBuf::from("relative/bin"), abs_dir])
+                .unwrap();
+        assert_eq!(
+            find_in_path_from(Some(path_var.as_os_str()), &["Code.exe", "code.cmd"]),
+            Some(exe)
+        );
+
+        let only_relative =
+            std::env::join_paths([PathBuf::from("."), PathBuf::from("relative/bin")]).unwrap();
+        assert_eq!(
+            find_in_path_from(Some(only_relative.as_os_str()), &["code.cmd"]),
+            None
+        );
     }
 }

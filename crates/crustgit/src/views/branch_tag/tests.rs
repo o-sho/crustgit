@@ -10,17 +10,17 @@ use crate::git::repo::GitRepo;
 use crate::i18n::Lang;
 
 use super::data::{
-    cmp_ref_name, detect_single_branch_remote, format_commit_info, format_commit_tooltip,
-    format_git_failure_message, is_not_fully_merged_error, is_single_branch_fetch_spec,
-    parse_for_each_ref, parse_track_counts, sort_snapshot_refs, BASE_TOOLTIP_MSG_MAX_CHARS,
+    BASE_TOOLTIP_MSG_MAX_CHARS, cmp_ref_name, detect_single_branch_remote, format_commit_info,
+    format_commit_tooltip, format_git_failure_message, is_not_fully_merged_error,
+    is_single_branch_fetch_spec, parse_for_each_ref, parse_track_counts, sort_snapshot_refs,
 };
 use super::view::middle_ellipsis;
 use super::{
-    contains_ignore_case, ActiveTab, BranchTagSnapshot, BranchTagView, CreateBranchDialogState,
-    DeleteConfirmKind, Message, RefItem, RefSection, RenameDialogState, DEFAULT_WINDOW_HEIGHT,
-    DEFAULT_WINDOW_WIDTH, HEADER_ROW_HEIGHT, HEADER_TOP_MARGIN, ICON_CARET_DOWN, ICON_CARET_RIGHT,
-    ICON_CHECK, ICON_CLOUD_DOWNLOAD, ICON_GIT_BRANCH, ICON_GLOBE, ICON_INFO, ICON_REFRESH,
-    ICON_TAG, ICON_WARNING, ROW_HEIGHT,
+    ActiveTab, BranchTagSnapshot, BranchTagView, CreateBranchDialogState, DEFAULT_WINDOW_HEIGHT,
+    DEFAULT_WINDOW_WIDTH, DeleteConfirmKind, HEADER_ROW_HEIGHT, HEADER_TOP_MARGIN, ICON_CARET_DOWN,
+    ICON_CARET_RIGHT, ICON_CHECK, ICON_CLOUD_DOWNLOAD, ICON_GIT_BRANCH, ICON_GLOBE, ICON_INFO,
+    ICON_REFRESH, ICON_TAG, ICON_WARNING, Message, ROW_HEIGHT, RefItem, RefSection,
+    RenameDialogState, contains_ignore_case,
 };
 
 fn make_test_view() -> BranchTagView {
@@ -184,11 +184,21 @@ fn test_detect_single_branch_remote_with_git_repo() {
 #[test]
 fn test_format_git_failure_message() {
     assert_eq!(
-        format_git_failure_message("git push origin --delete refs/tags/v1.0", b"out", b"  err msg \n", Some(1)),
+        format_git_failure_message(
+            "git push origin --delete refs/tags/v1.0",
+            b"out",
+            b"  err msg \n",
+            Some(1)
+        ),
         "err msg"
     );
     assert_eq!(
-        format_git_failure_message("git push origin --delete refs/tags/v1.0", b"  stdout fallback \n", b"   ", Some(1)),
+        format_git_failure_message(
+            "git push origin --delete refs/tags/v1.0",
+            b"  stdout fallback \n",
+            b"   ",
+            Some(1)
+        ),
         "stdout fallback"
     );
     assert_eq!(
@@ -289,7 +299,10 @@ fn test_parse_for_each_ref_sorts_default_branch_first_then_by_name() {
     );
     let snap = parse_for_each_ref(sample);
     let local_names: Vec<&str> = snap.local.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(local_names, vec!["develop", "Alpha", "beta", "topic", "zeta"]);
+    assert_eq!(
+        local_names,
+        vec!["develop", "Alpha", "beta", "topic", "zeta"]
+    );
 
     let remote_names: Vec<&str> = snap.remote.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(remote_names, vec!["origin/Alpha", "origin/z-branch"]);
@@ -339,10 +352,14 @@ fn test_tab_scroll_offsets_and_clamp() {
     let mut view = make_test_view();
     view.list_viewport_height = 220.0; // 10 rows visible
     for i in 0..40 {
-        view.snapshot.local.push(make_dummy_item(&format!("feat/{i}")));
+        view.snapshot
+            .local
+            .push(make_dummy_item(&format!("feat/{i}")));
     }
     for i in 0..40 {
-        view.snapshot.tags.push(make_dummy_item(&format!("v1.0.{i}")));
+        view.snapshot
+            .tags
+            .push(make_dummy_item(&format!("v1.0.{i}")));
     }
     view.rebuild_filtered_indices();
 
@@ -405,7 +422,10 @@ fn test_row_right_click_and_context_menu_lifecycle() {
 #[test]
 fn test_icon_str_constants_match_icons_mod() {
     assert_eq!(ICON_GIT_BRANCH.chars().next(), Some(icons::GIT_BRANCH));
-    assert_eq!(ICON_CLOUD_DOWNLOAD.chars().next(), Some(icons::CLOUD_DOWNLOAD));
+    assert_eq!(
+        ICON_CLOUD_DOWNLOAD.chars().next(),
+        Some(icons::CLOUD_DOWNLOAD)
+    );
     assert_eq!(ICON_REFRESH.chars().next(), Some(icons::REFRESH));
     assert_eq!(ICON_WARNING.chars().next(), Some(icons::WARNING));
     assert_eq!(ICON_TAG.chars().next(), Some(icons::TAG));
@@ -432,11 +452,23 @@ fn test_contains_ignore_case() {
 #[test]
 fn test_middle_ellipsis() {
     assert_eq!(middle_ellipsis("main", 10), Cow::Borrowed("main"));
-    assert_eq!(middle_ellipsis("feature/abc", 4), Cow::Borrowed("feature/abc"));
+    assert_eq!(
+        middle_ellipsis("feature/abc", 4),
+        Cow::Borrowed("feature/abc")
+    );
     // マルチバイト文字でも文字数ベースで高速パス・省略が動作すること
-    assert_eq!(middle_ellipsis("日本語ブランチ", 7), Cow::Borrowed("日本語ブランチ"));
-    assert_eq!(middle_ellipsis("abcdefghijklmnop", 11), Cow::Owned::<str>("abcd...mnop".to_string()));
-    assert_eq!(middle_ellipsis("日本語ブランチテスト長い名前", 9), Cow::Owned::<str>("日本語...い名前".to_string()));
+    assert_eq!(
+        middle_ellipsis("日本語ブランチ", 7),
+        Cow::Borrowed("日本語ブランチ")
+    );
+    assert_eq!(
+        middle_ellipsis("abcdefghijklmnop", 11),
+        Cow::Owned::<str>("abcd...mnop".to_string())
+    );
+    assert_eq!(
+        middle_ellipsis("日本語ブランチテスト長い名前", 9),
+        Cow::Owned::<str>("日本語...い名前".to_string())
+    );
 }
 
 /// ref 名の自然順ソート（数値部分を数値として比較）を検証する。
@@ -492,8 +524,7 @@ fn test_cmp_ref_name_natural_sort() {
         for &y in &samples {
             assert_eq!(cmp_ref_name(x, y), cmp_ref_name(y, x).reverse());
             for &z in &samples {
-                if cmp_ref_name(x, y) == Ordering::Less && cmp_ref_name(y, z) == Ordering::Less
-                {
+                if cmp_ref_name(x, y) == Ordering::Less && cmp_ref_name(y, z) == Ordering::Less {
                     assert_eq!(cmp_ref_name(x, z), Ordering::Less, "{x} < {y} < {z}");
                 }
             }
@@ -518,7 +549,10 @@ fn test_sort_snapshot_refs_natural_and_tag_descending() {
     sort_snapshot_refs(&mut snap);
 
     let local_names: Vec<&str> = snap.local.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(local_names, vec!["main", "alpha", "feature-2", "feature-10"]);
+    assert_eq!(
+        local_names,
+        vec!["main", "alpha", "feature-2", "feature-10"]
+    );
 
     let remote_names: Vec<&str> = snap.remote.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(
@@ -573,13 +607,16 @@ fn test_error_dialog_overlays_create_and_rename_modals() {
     );
     let _ = view.update(Message::CreateBranchBaseTooltipLoaded {
         base_ref: "refs/heads/main".to_string(),
-        tooltip: Some("Author: Alice\nHash: abc\nDate: 2026/12/22 10:00:00\nMessage: init".to_string()),
+        tooltip: Some(
+            "Author: Alice\nHash: abc\nDate: 2026/12/22 10:00:00\nMessage: init".to_string(),
+        ),
     });
-    assert!(view
-        .create_dialog
-        .as_ref()
-        .and_then(|d| d.base_tooltip.as_deref())
-        .is_some());
+    assert!(
+        view.create_dialog
+            .as_ref()
+            .and_then(|d| d.base_tooltip.as_deref())
+            .is_some()
+    );
     let _ = view.view();
 
     // rename_dialog でも同様に維持・復帰・描画できること
@@ -655,7 +692,7 @@ fn test_format_commit_info() {
 fn test_copy_commit_info_loaded_error_sets_dialog() {
     let mut view = make_test_view();
     let _ = view.update(Message::CopyCommitInfoLoaded(Err(
-        "failed to read commit".to_string(),
+        "failed to read commit".to_string()
     )));
     assert_eq!(view.error_dialog.as_deref(), Some("failed to read commit"));
 }
@@ -673,7 +710,10 @@ fn test_format_commit_tooltip() {
     let long_msg = "a".repeat(100);
     let raw_long = format!("Bob\x1fabcdef\x1f2026/12/22 10:20:30\x1f{long_msg}\n");
     let tip_long = format_commit_tooltip(&raw_long).expect("should truncate long subject");
-    assert!(tip_long.ends_with(&format!("Message: {}...", "a".repeat(BASE_TOOLTIP_MSG_MAX_CHARS))));
+    assert!(tip_long.ends_with(&format!(
+        "Message: {}...",
+        "a".repeat(BASE_TOOLTIP_MSG_MAX_CHARS)
+    )));
 
     assert!(format_commit_tooltip("").is_none());
     assert!(format_commit_tooltip("Alice\x1f\x1f2026/12/22 10:20:30\x1fmsg\n").is_none());

@@ -3,7 +3,7 @@
 //! UTF-8 (BOMあり/なし), UTF-16LE, UTF-16BE, Shift-JIS (CP932) の自動判定パイプライン、
 //! バイナリ検出 (`\0` バイト)、改行コード (CRLF/LF) および末尾改行の保持を行います。
 
-use encoding_rs::{Encoding, SHIFT_JIS, UTF_16BE, UTF_16LE, UTF_8};
+use encoding_rs::{Encoding, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE};
 
 /// 改行コード種別。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,23 +74,23 @@ pub fn detect_and_decode(bytes: &[u8]) -> DecodedFile {
     }
 
     if !bytes.contains(&0)
-        && let Ok(s) = std::str::from_utf8(bytes) {
-            let text = s.to_string();
-            let (line_ending, dominant_line_ending, has_trailing_newline) =
-                detect_line_ending(&text);
-            return DecodedFile {
-                text,
-                format: FileFormat {
-                    encoding: UTF_8,
-                    has_bom: false,
-                    line_ending,
-                    dominant_line_ending,
-                    has_trailing_newline,
-                    is_binary: false,
-                    is_lossy: false,
-                },
-            };
-        }
+        && let Ok(s) = std::str::from_utf8(bytes)
+    {
+        let text = s.to_string();
+        let (line_ending, dominant_line_ending, has_trailing_newline) = detect_line_ending(&text);
+        return DecodedFile {
+            text,
+            format: FileFormat {
+                encoding: UTF_8,
+                has_bom: false,
+                line_ending,
+                dominant_line_ending,
+                has_trailing_newline,
+                is_binary: false,
+                is_lossy: false,
+            },
+        };
+    }
 
     if bytes.len() >= 2 && bytes.len().is_multiple_of(2) {
         let (cow, had_errors) = UTF_16LE.decode_without_bom_handling(bytes);
@@ -226,10 +226,7 @@ mod tests {
 
         let mixed_crlf_dom = detect_and_decode(b"a\r\nb\r\nc\n");
         assert_eq!(mixed_crlf_dom.format.line_ending, LineEnding::Mixed);
-        assert_eq!(
-            mixed_crlf_dom.format.dominant_line_ending,
-            LineEnding::CrLf
-        );
+        assert_eq!(mixed_crlf_dom.format.dominant_line_ending, LineEnding::CrLf);
 
         let mixed_tie = detect_and_decode(b"a\r\nb\n");
         assert_eq!(mixed_tie.format.line_ending, LineEnding::Mixed);

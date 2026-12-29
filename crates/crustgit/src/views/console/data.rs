@@ -1,10 +1,10 @@
 //! コンソール画面のストリーミング補助データおよび汎用ヘルパー。
 
-use std::sync::{Arc, Mutex};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use iced::futures::channel::mpsc::UnboundedReceiver;
-use iced::futures::{stream, StreamExt};
+use iced::futures::{StreamExt, stream};
 
 use crate::git::output::strip_ansi;
 use crate::git::stream::GitStreamEvent;

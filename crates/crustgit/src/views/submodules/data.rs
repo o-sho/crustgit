@@ -11,7 +11,8 @@ use super::{SubmoduleEntry, SubmoduleStatus, TOOLTIP_MSG_MAX_CHARS};
 /// `git submodule status` および `.gitmodules` からサブモジュール一覧を取得します。
 pub(super) fn load_submodules(working_dir: &Path) -> Result<Vec<SubmoduleEntry>, String> {
     // `git submodule status` を実行して全サブモジュールの状態・ハッシュ・パスを取得
-    let out = GitRepo::new(working_dir).command(false)
+    let out = GitRepo::new(working_dir)
+        .command(false)
         .args(["submodule", "status"])
         .stdin(Stdio::null())
         .output()
@@ -99,7 +100,8 @@ fn load_gitmodules_branches(working_dir: &Path) -> HashMap<String, String> {
         return HashMap::new();
     }
     // `git config --file .gitmodules --get-regexp` で path と branch を一括取得
-    let Ok(out) = GitRepo::new(working_dir).command(false)
+    let Ok(out) = GitRepo::new(working_dir)
+        .command(false)
         .args([
             "config",
             "--file",
@@ -155,7 +157,8 @@ pub(super) fn parse_gitmodules_branches(stdout: &str) -> HashMap<String, String>
 /// 初期化済みサブモジュールの指定コミットからホバー用ツールチップ文字列を生成します。
 fn load_submodule_commit_tooltip(sub_dir: &Path, hash: &str) -> Option<String> {
     // ユニットセパレータ（`\x1f`）区切りで Author / Full Hash / Date / Subject を取得
-    let out = GitRepo::new(sub_dir).command(false)
+    let out = GitRepo::new(sub_dir)
+        .command(false)
         .args([
             "log",
             "-1",

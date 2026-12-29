@@ -13,9 +13,9 @@ mod view;
 use std::path::PathBuf;
 use std::thread;
 
-use iced::futures::channel::oneshot;
-use iced::widget::{scrollable, Id};
 use iced::Task;
+use iced::futures::channel::oneshot;
+use iced::widget::{Id, scrollable};
 
 use crate::git::command::strip_unc_prefix;
 use crate::i18n::Lang;
@@ -127,15 +127,12 @@ pub enum DiffLoadResult {
         right_empty: bool,
     },
     /// 5MB または 10,000 文字制限超過によるスキップ。
-    SkippedLargeFile {
-        badges: Option<PaneFormatBadges>,
-    },
+    SkippedLargeFile { badges: Option<PaneFormatBadges> },
     /// バイナリファイル検知によるスキップ。
     BinarySkipped,
     /// 読み込みエラー。
     Error(String),
 }
-
 
 /// ビューアの現在の表示状態。
 pub(in crate::views::diff_view) enum ViewState {
@@ -151,9 +148,7 @@ pub(in crate::views::diff_view) enum ViewState {
         right_empty: bool,
     },
     /// ファイルサイズまたは1行文字数上限超過のためスキップ。
-    SkippedLargeFile {
-        badges: Option<PaneFormatBadges>,
-    },
+    SkippedLargeFile { badges: Option<PaneFormatBadges> },
     /// バイナリファイル検知のためスキップ。
     BinarySkipped,
     /// エラー発生。

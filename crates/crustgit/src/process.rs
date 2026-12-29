@@ -169,7 +169,10 @@ mod tests {
                 .any(|(k, v)| *k == OsStr::new("CRUSTGIT_ASKPASS") && v.is_none()),
             "CRUSTGIT_ASKPASS should be explicitly removed"
         );
-        assert_eq!(cmd.get_current_dir(), Some(strip_unc_prefix(&tmp).as_path()));
+        assert_eq!(
+            cmd.get_current_dir(),
+            Some(strip_unc_prefix(&tmp).as_path())
+        );
         let args: Vec<&OsStr> = cmd.get_args().collect();
         assert_eq!(args, vec![OsStr::new("--version")]);
     }

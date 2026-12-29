@@ -13,7 +13,6 @@ use super::update::*;
 use super::view::*;
 use super::*;
 
-
 /// クリップボードコピー用の相対パス整形を検証する。
 #[test]
 fn test_format_relative_paths_for_clipboard() {
@@ -30,10 +29,7 @@ fn test_format_relative_paths_for_clipboard() {
 /// クリップボードコピー用のフルパス整形を検証する。
 #[test]
 fn test_format_full_paths_for_clipboard() {
-    let paths = vec![
-        "src/main.rs".to_string(),
-        "untracked_dir/".to_string(),
-    ];
+    let paths = vec!["src/main.rs".to_string(), "untracked_dir/".to_string()];
     #[cfg(not(target_os = "windows"))]
     {
         let working_dir = Path::new("/home/user/repo");
@@ -192,10 +188,7 @@ fn test_matches_filter_checks_path_and_orig_path() {
 /// サブモジュールコミットハッシュの短縮表示ヘルパーを検証する。
 #[test]
 fn test_short_submodule_commit() {
-    assert_eq!(
-        short_submodule_commit(Some("a1b2c3d4e5f67890")),
-        "a1b2c3d"
-    );
+    assert_eq!(short_submodule_commit(Some("a1b2c3d4e5f67890")), "a1b2c3d");
     assert_eq!(short_submodule_commit(Some("abc")), "abc");
     assert_eq!(short_submodule_commit(None), "none");
 }
@@ -563,7 +556,10 @@ fn test_format_continuous_path_parts_prioritizes_filename() {
     // 収まるパスは省略なし（ゼロアロケーション）
     assert_eq!(
         format_continuous_path_parts("src/views/changes.rs", 40),
-        (Some(Cow::Borrowed("src/views/")), Cow::Borrowed("changes.rs"))
+        (
+            Some(Cow::Borrowed("src/views/")),
+            Cow::Borrowed("changes.rs")
+        )
     );
     // 収まらない場合はファイル名を残して親ディレクトリのみ中央省略
     let (dir_opt, name) = format_continuous_path_parts(
@@ -1185,7 +1181,11 @@ fn test_file_has_conflict_markers_and_resolve_current_confirm_modal() {
     let binary = dir.join("bin.dat");
     let utf16 = dir.join("utf16.txt");
 
-    fs::write(&marked, "a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feat\nb\n").unwrap();
+    fs::write(
+        &marked,
+        "a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feat\nb\n",
+    )
+    .unwrap();
     fs::write(&clean, "a\nresolved\nb\n").unwrap();
     fs::write(&binary, b"\x00\x01<<<<<<< HEAD\n").unwrap();
     let mut utf16_bytes = vec![0xFFu8, 0xFEu8];
@@ -1278,8 +1278,14 @@ fn test_file_has_conflict_markers_and_resolve_current_confirm_modal() {
     });
     assert!(!app.busy);
     match &app.active_modal {
-        Some(ActiveModal::ResolveCurrentMarkersConfirm { paths, marked_paths }) => {
-            assert_eq!(paths, &vec!["marked.txt".to_string(), "clean.txt".to_string()]);
+        Some(ActiveModal::ResolveCurrentMarkersConfirm {
+            paths,
+            marked_paths,
+        }) => {
+            assert_eq!(
+                paths,
+                &vec!["marked.txt".to_string(), "clean.txt".to_string()]
+            );
             assert_eq!(marked_paths, &vec!["marked.txt".to_string()]);
         }
         other => panic!("Expected ResolveCurrentMarkersConfirm, got {other:?}"),
@@ -1753,6 +1759,17 @@ fn test_parse_porcelain_z_rename_and_duplicate() {
     assert_eq!(ignored[0].path, "target/debug.log");
 }
 
+/// マルチバイト文字が先頭に来た不正な `git status --porcelain -z` トークンでもパニックしないことを検証する。
+#[test]
+fn test_parse_porcelain_z_multibyte_prefix_does_not_panic() {
+    let raw = "あいう\0?? valid.txt\0".as_bytes();
+    let (unmerged, _staged, unstaged, ignored) = parse_porcelain_z(raw);
+
+    assert!(unmerged.is_empty());
+    assert!(ignored.is_empty());
+    assert!(unstaged.iter().any(|f| f.path == "valid.txt"));
+}
+
 /// MERGE_MSG の整形で Conflicts コメント除去とブランチ名抽出が行われることを検証する。
 #[test]
 fn test_clean_merge_msg_with_conflicts_and_into_branch() {
@@ -1822,7 +1839,9 @@ fn test_read_squash_msg_when_no_special_status() {
     let msg = read_special_commit_message(&dir, None, Some("main"));
     assert_eq!(
         msg.as_deref(),
-        Some("Squashed commit of the following:\n\ncommit 1234567\nAuthor: Test <test@example.com>\n\n    feat: add squash support")
+        Some(
+            "Squashed commit of the following:\n\ncommit 1234567\nAuthor: Test <test@example.com>\n\n    feat: add squash support"
+        )
     );
 }
 
@@ -1975,9 +1994,18 @@ fn test_build_resolve_plan_chunks_large_path_lists() {
         .iter()
         .filter(|c| c.first().map(String::as_str) == Some("add"))
         .count();
-    assert!(rm_count >= 2, "expected rm commands to be chunked, got {rm_count}");
-    assert!(co_count >= 2, "expected checkout commands to be chunked, got {co_count}");
-    assert!(add_count >= 2, "expected add commands to be chunked, got {add_count}");
+    assert!(
+        rm_count >= 2,
+        "expected rm commands to be chunked, got {rm_count}"
+    );
+    assert!(
+        co_count >= 2,
+        "expected checkout commands to be chunked, got {co_count}"
+    );
+    assert!(
+        add_count >= 2,
+        "expected add commands to be chunked, got {add_count}"
+    );
 
     // Theirs: co_paths が複数チャンクへ分割される
     let theirs_plan = build_resolve_plan(
@@ -2090,5 +2118,8 @@ fn test_create_stash_loading_guards_cancel_and_window_close() {
     // loading 中の WindowCloseRequested でも閉じられない（is_busy_for_close が true）
     let _ = app.update(Message::WindowCloseRequested(iced::window::Id::unique()));
     assert!(app.is_busy_for_close());
-    assert!(matches!(app.active_modal, Some(ActiveModal::CreateStash(_))));
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::CreateStash(_))
+    ));
 }

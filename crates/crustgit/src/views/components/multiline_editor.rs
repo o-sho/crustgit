@@ -36,7 +36,6 @@ pub fn scrollable_text_editor<'a, Message: Clone + 'a>(
 
 type EditorStyleFn<'a> = Rc<dyn Fn(&Theme, text_editor::Status) -> text_editor::Style + 'a>;
 
-
 /// 横スクロール・キャレット追従対応マルチラインテキストエディタ。
 pub struct ScrollableTextEditor<'a, Message> {
     content: &'a text_editor::Content,
@@ -89,10 +88,7 @@ impl<'a, Message: Clone + 'a> ScrollableTextEditor<'a, Message> {
         self
     }
 
-    pub fn on_action(
-        mut self,
-        on_edit: impl Fn(text_editor::Action) -> Message + 'a,
-    ) -> Self {
+    pub fn on_action(mut self, on_edit: impl Fn(text_editor::Action) -> Message + 'a) -> Self {
         self.on_edit = Some(Rc::new(on_edit));
         self.inner = self.build_inner(120.0, 40.0);
         self
@@ -218,8 +214,8 @@ fn measure_text_width(
     if text_str.is_empty() {
         return 0.0;
     }
-    let paragraph = <iced::Renderer as iced::advanced::text::Renderer>::Paragraph::with_text(
-        text::Text {
+    let paragraph =
+        <iced::Renderer as iced::advanced::text::Renderer>::Paragraph::with_text(text::Text {
             content: text_str,
             bounds: Size::INFINITE,
             size,
@@ -229,8 +225,7 @@ fn measure_text_width(
             align_y: iced::alignment::Vertical::Top,
             shaping: text::Shaping::Advanced,
             wrapping: text_widget::Wrapping::None,
-        },
-    );
+        });
     paragraph.min_bounds().width
 }
 
@@ -319,8 +314,9 @@ impl<T> Operation<T> for ScrollCaretIntoView {
     }
 }
 
-
-impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for ScrollableTextEditor<'a, Message> {
+impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer>
+    for ScrollableTextEditor<'a, Message>
+{
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<EditorScrollState>()
     }
@@ -377,10 +373,10 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Scrolla
 
         self.inner = self.build_inner(editor_width, editor_min_height);
 
-        let node = self
-            .inner
-            .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, &resolved_limits);
+        let node =
+            self.inner
+                .as_widget_mut()
+                .layout(&mut tree.children[0], renderer, &resolved_limits);
 
         let cursor = self.content.cursor();
         let viewport_size = Size::new(viewport_w, viewport_h);
@@ -391,8 +387,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Scrolla
             state.last_cursor = Some(cursor);
             state.last_viewport = Some(viewport_size);
             let line_height_px = self.line_height.to_absolute(text_size).0;
-            let caret_x =
-                measure_caret_x(self.content, cursor, font, text_size, self.line_height);
+            let caret_x = measure_caret_x(self.content, cursor, font, text_size, self.line_height);
             let caret_y = cursor.position.line as f32 * line_height_px;
 
             let mut op = ScrollCaretIntoView {

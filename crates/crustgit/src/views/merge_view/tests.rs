@@ -50,16 +50,14 @@ fn test_parse_standard_conflict_markers() {
 /// zdiff3 形式（`|||||||` base セクション付き）のコンフリクトマーカーが正しくパースされることを検証する。
 #[test]
 fn test_parse_zdiff3_conflict_markers() {
-    let input = "<<<<<<< HEAD\nours_1\n||||||| base_commit\nbase_1\n=======\ntheirs_1\n>>>>>>> branch\n";
+    let input =
+        "<<<<<<< HEAD\nours_1\n||||||| base_commit\nbase_1\n=======\ntheirs_1\n>>>>>>> branch\n";
     let (chunks, malformed) = parse_conflict_chunks(input);
     assert!(!malformed);
     assert_eq!(chunks.len(), 1);
     match &chunks[0] {
         MergeChunk::Conflict {
-            ours,
-            base,
-            theirs,
-            ..
+            ours, base, theirs, ..
         } => {
             assert_eq!(ours, &vec!["ours_1".to_string()]);
             assert_eq!(base.as_ref(), Some(&vec!["base_1".to_string()]));
@@ -245,11 +243,18 @@ fn test_sanitize_display_line_and_preserve_tabs_on_assemble() {
     assert!(matches!(plain, std::borrow::Cow::Borrowed("plain text")));
 
     // 表示用サニタイズはタブを4スペースへ展開し制御文字を除去する
-    assert_eq!(sanitize_display_line("\tlet x = 1;\r\x07"), "    let x = 1;");
-    assert_eq!(sanitize_display_line("\t日本語\t確認"), "    日本語    確認");
+    assert_eq!(
+        sanitize_display_line("\tlet x = 1;\r\x07"),
+        "    let x = 1;"
+    );
+    assert_eq!(
+        sanitize_display_line("\t日本語\t確認"),
+        "    日本語    確認"
+    );
 
     // パース → 解決 → 結合では元のタブ文字がそのまま保持される
-    let input = "\tbefore\n<<<<<<< HEAD\n\tours_tab\n=======\n\ttheirs_tab\n>>>>>>> feature\n\tafter\n";
+    let input =
+        "\tbefore\n<<<<<<< HEAD\n\tours_tab\n=======\n\ttheirs_tab\n>>>>>>> feature\n\tafter\n";
     let (mut chunks, malformed, format) = parse_conflict_bytes(input.as_bytes());
     assert!(!malformed);
 
@@ -296,13 +301,22 @@ fn test_compute_visible_line_range() {
     // 完全に上方で範囲外
     assert_eq!(compute_visible_line_range(100, 100.0, 0.0, 100.0), (0, 0));
     // 完全に下方で範囲外
-    assert_eq!(compute_visible_line_range(100, 100.0, 1900.0, 2400.0), (0, 0));
+    assert_eq!(
+        compute_visible_line_range(100, 100.0, 1900.0, 2400.0),
+        (0, 0)
+    );
     // 先頭 5 行だけ重複 (100.0..190.0)
     assert_eq!(compute_visible_line_range(100, 100.0, 0.0, 190.0), (0, 5));
     // 中間 (100 + 10*18 = 280.0 〜 100 + 20*18 = 460.0)
-    assert_eq!(compute_visible_line_range(100, 100.0, 280.0, 460.0), (10, 20));
+    assert_eq!(
+        compute_visible_line_range(100, 100.0, 280.0, 460.0),
+        (10, 20)
+    );
     // 末尾を超過してクランプ
-    assert_eq!(compute_visible_line_range(100, 100.0, 1810.0, 2500.0), (95, 100));
+    assert_eq!(
+        compute_visible_line_range(100, 100.0, 1810.0, 2500.0),
+        (95, 100)
+    );
 }
 
 /// `rebuild_conflict_display_cache` がタイトル文字列とサニタイズ済み行キャッシュを正しく生成することを検証する。
@@ -340,7 +354,10 @@ fn test_rebuild_conflict_display_cache() {
     };
     app.rebuild_conflict_display_cache();
 
-    let cached = app.conflict_display_cache.get(&1).expect("cache for conflict #1");
+    let cached = app
+        .conflict_display_cache
+        .get(&1)
+        .expect("cache for conflict #1");
     assert_eq!(cached.title, "Conflict #1");
     assert_eq!(cached.ours_title, "Ours (HEAD)");
     assert_eq!(cached.theirs_title, "Theirs (feat)");

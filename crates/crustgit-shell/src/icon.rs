@@ -6,32 +6,32 @@
 //! トップダウン DIBSection を生成します。
 
 use std::ffi::c_void;
-use std::mem::{size_of, ManuallyDrop};
+use std::mem::{ManuallyDrop, size_of};
 
 use crustgit_common::CODICON_FONT_BYTES;
-use windows::core::{w, Interface};
 use windows::Win32::Foundation::{BOOL, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F,
+    D2D_POINT_2F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RenderTarget,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
     D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
-    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory,
+    ID2D1RenderTarget,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory5, IDWriteFontFace, IDWriteFontFile,
-    IDWriteInMemoryFontFileLoader, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FACE_TYPE_TRUETYPE,
-    DWRITE_FONT_METRICS, DWRITE_FONT_SIMULATIONS_NONE, DWRITE_GLYPH_METRICS, DWRITE_GLYPH_RUN,
-    DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FACE_TYPE_TRUETYPE, DWRITE_FONT_METRICS,
+    DWRITE_FONT_SIMULATIONS_NONE, DWRITE_GLYPH_METRICS, DWRITE_GLYPH_RUN,
+    DWRITE_MEASURING_MODE_NATURAL, DWriteCreateFactory, IDWriteFactory5, IDWriteFontFace,
+    IDWriteFontFile, IDWriteInMemoryFontFileLoader,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+    DeleteDC, DeleteObject, HBITMAP, SelectObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON, SM_CYSMICON};
+use windows::core::{Interface, w};
 
 /// `IDWriteInMemoryFontFileLoader` の登録解除を `Drop` 時に保証するガード。
 struct FontLoaderGuard {
@@ -201,9 +201,7 @@ impl IconRenderer {
 
 /// Windows のテーマ設定（`AppsUseLightTheme`）に応じてデフォルトのアイコン RGB 色を返します。
 fn default_icon_rgb() -> (f32, f32, f32) {
-    use windows::Win32::System::Registry::{
-        RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD,
-    };
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
     let mut value: u32 = 1;
     let mut size = std::mem::size_of::<u32>() as u32;
     let status = unsafe {
@@ -290,9 +288,7 @@ impl IconRenderer {
         // ID2D1RenderTarget へキャストし、透過背景向けグレースケール AA ＋単色ブラシでグリフを描画
         let rt: ID2D1RenderTarget = self.render_target.cast()?;
         let (r, g, b) = custom_rgb.unwrap_or(self.default_rgb);
-        let brush = unsafe {
-            rt.CreateSolidColorBrush(&D2D1_COLOR_F { r, g, b, a: 1.0 }, None)?
-        };
+        let brush = unsafe { rt.CreateSolidColorBrush(&D2D1_COLOR_F { r, g, b, a: 1.0 }, None)? };
 
         let glyph_advance = 0.0f32;
         let glyph_run = DWRITE_GLYPH_RUN {

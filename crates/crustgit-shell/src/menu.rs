@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::repo::{inspect_path, RepoState};
+use crate::repo::{RepoState, inspect_path};
 
 /// CrustGit が提供するコンテキストメニューアクション。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,10 +142,25 @@ pub fn build_menu(
                 return None;
             }
             // 3.2: 非gitフォルダの場合
-            push_cmd(&mut entries, &mut next_id, "Clone here...", CrustAction::Clone);
-            push_cmd(&mut entries, &mut next_id, "Init repository...", CrustAction::Init);
+            push_cmd(
+                &mut entries,
+                &mut next_id,
+                "Clone here...",
+                CrustAction::Clone,
+            );
+            push_cmd(
+                &mut entries,
+                &mut next_id,
+                "Init repository...",
+                CrustAction::Init,
+            );
             entries.push(MenuEntry::Separator);
-            push_cmd(&mut entries, &mut next_id, "Settings", CrustAction::Settings);
+            push_cmd(
+                &mut entries,
+                &mut next_id,
+                "Settings",
+                CrustAction::Settings,
+            );
             push_cmd(&mut entries, &mut next_id, "About", CrustAction::About);
 
             Some(BuiltMenu {
@@ -185,8 +200,18 @@ pub fn build_menu(
                 push_cmd(&mut entries, &mut next_id, "Cleanup", CrustAction::Cleanup);
                 entries.push(MenuEntry::Separator);
                 push_cmd(&mut entries, &mut next_id, "Changes", CrustAction::Changes);
-                push_cmd(&mut entries, &mut next_id, "Submodules", CrustAction::Submodules);
-                push_cmd(&mut entries, &mut next_id, "Sparse Checkout", CrustAction::SparseCheckout);
+                push_cmd(
+                    &mut entries,
+                    &mut next_id,
+                    "Submodules",
+                    CrustAction::Submodules,
+                );
+                push_cmd(
+                    &mut entries,
+                    &mut next_id,
+                    "Sparse Checkout",
+                    CrustAction::SparseCheckout,
+                );
                 push_cmd(&mut entries, &mut next_id, "Logs", CrustAction::Logs);
                 // サブフォルダ単一選択時のみ Rename... を表示（背景右クリックやリポジトリルートは除外）
                 if is_single_select && !is_background && anchor_path != repo_root {
@@ -194,7 +219,12 @@ pub fn build_menu(
                     push_cmd(&mut entries, &mut next_id, "Rename...", CrustAction::Rename);
                 }
                 entries.push(MenuEntry::Separator);
-                push_cmd(&mut entries, &mut next_id, "Settings", CrustAction::Settings);
+                push_cmd(
+                    &mut entries,
+                    &mut next_id,
+                    "Settings",
+                    CrustAction::Settings,
+                );
                 push_cmd(&mut entries, &mut next_id, "About", CrustAction::About);
             } else {
                 // 3.4: gitフォルダ内（ファイル単一選択）の場合
@@ -366,7 +396,10 @@ mod tests {
 
     #[test]
     fn test_quote_windows_arg() {
-        assert_eq!(quote_windows_arg(r"C:\Projects\repo"), r#""C:\Projects\repo""#);
+        assert_eq!(
+            quote_windows_arg(r"C:\Projects\repo"),
+            r#""C:\Projects\repo""#
+        );
         assert_eq!(quote_windows_arg(r"C:\"), r#""C:\\""#);
         assert_eq!(
             quote_windows_arg(r"C:\My Projects\repo\"),

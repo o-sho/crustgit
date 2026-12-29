@@ -235,8 +235,8 @@ where
         return parse_internal_diff_args(args_vec.iter());
     }
     if args_vec.iter().any(|a| a == "--internal-merge") {
-        let parsed = InternalMergeCliArgs::try_parse_from(args_vec.iter())
-            .map_err(|e| e.to_string())?;
+        let parsed =
+            InternalMergeCliArgs::try_parse_from(args_vec.iter()).map_err(|e| e.to_string())?;
         return Ok(LaunchMode::InternalMerge {
             working_dir: parsed.working_dir,
             path: parsed.path,
@@ -257,9 +257,10 @@ where
             });
         }
         if let Some(action) = cli.action {
-            let working_dir = cli.working_dir.clone().unwrap_or_else(|| {
-                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-            });
+            let working_dir = cli
+                .working_dir
+                .clone()
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             let anchor_path = cli
                 .anchor_path
                 .clone()

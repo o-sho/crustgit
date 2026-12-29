@@ -8,7 +8,7 @@ use iced::{Alignment, Background, Border, Element, Task};
 
 use crate::git::output::{decode_git_output, format_git_command_error};
 use crate::git::repo::GitRepo;
-use crate::i18n::{tr, Lang, TextKey};
+use crate::i18n::{Lang, TextKey, tr};
 use crate::logger;
 
 /// `Create Stash` モーダル用のメッセージ。
@@ -128,10 +128,10 @@ impl CreateStashState {
 
                 // バックグラウンドスレッドで `git stash push` を非同期実行
                 let dir = self.working_dir.clone();
-                let task = Task::perform(
-                    async move { run_git_stash_push(&dir, &args) },
-                    move |res| CreateStashMsg::PushFinished(req_id, res),
-                );
+                let task =
+                    Task::perform(async move { run_git_stash_push(&dir, &args) }, move |res| {
+                        CreateStashMsg::PushFinished(req_id, res)
+                    });
                 (task, CreateStashOutcome::Open)
             }
             CreateStashMsg::PushFinished(req_id, res) => {
@@ -175,9 +175,11 @@ impl CreateStashState {
         }
 
         // 3. フッターアクションボタン（Stash 実行 / Cancel）
-        let mut cancel_btn = button(text(tr(lang, TextKey::CancelButton)).size(13)).padding([6, 14]);
-        let mut stash_btn = button(text(if self.loading { "Stashing..." } else { "Stash" }).size(13))
-            .padding([6, 14]);
+        let mut cancel_btn =
+            button(text(tr(lang, TextKey::CancelButton)).size(13)).padding([6, 14]);
+        let mut stash_btn =
+            button(text(if self.loading { "Stashing..." } else { "Stash" }).size(13))
+                .padding([6, 14]);
         if !self.loading {
             cancel_btn = cancel_btn.on_press(CreateStashMsg::Cancel);
             stash_btn = stash_btn.on_press(CreateStashMsg::Submit);
@@ -200,7 +202,9 @@ impl CreateStashState {
         .width(440)
         .padding(16)
         .style(|theme| container::Style {
-            background: Some(Background::Color(crate::theme::ColorKey::SurfaceCardBg.from_iced(theme))),
+            background: Some(Background::Color(
+                crate::theme::ColorKey::SurfaceCardBg.from_iced(theme),
+            )),
             border: Border {
                 color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
                 width: 1.0,

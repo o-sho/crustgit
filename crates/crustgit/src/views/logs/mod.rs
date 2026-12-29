@@ -3,7 +3,6 @@
 //! `docs/ui.md` 3節準拠の 3 ペイン構成（コミット一覧 / 詳細プレビュー / 変更ファイル一覧）と
 //! 上部固定ヘッダー・検索・日付フィルタ・各種履歴改変アクションを提供します。
 
-
 mod actions;
 mod data;
 #[cfg(test)]
@@ -19,11 +18,11 @@ use iced::keyboard::{self, Modifiers};
 use iced::widget::scrollable;
 use iced::{Pixels, Point, Subscription, Task};
 
-use crate::i18n::{tr, Lang, TextKey};
+use crate::i18n::{Lang, TextKey, tr};
 use crate::selection::SelectionState;
 use crate::settings::AppSettings;
 use crate::views::components::table_utils::{
-    app_default_font, fit_text_with_ellipsis, FilesColTarget, FilesTableColumns,
+    FilesColTarget, FilesTableColumns, app_default_font, fit_text_with_ellipsis,
 };
 
 use actions::{ActionResultSummary, LogsActionController, LogsActionMessage};
@@ -423,7 +422,6 @@ impl std::fmt::Display for TargetOption {
     }
 }
 
-
 /// Logs 画面のアプリケーション状態全体を保持する構造体。
 pub struct LogsViewApp {
     /// Git リポジトリのルート作業ディレクトリ。
@@ -542,7 +540,11 @@ pub struct LogsViewApp {
 
 impl LogsViewApp {
     /// `LogsViewApp` を初期化し、初回のヘッダー・ログ取得タスクを返します。
-    fn new(working_dir: PathBuf, anchor_path: PathBuf, initial_target: Option<String>) -> (Self, Task<Message>) {
+    fn new(
+        working_dir: PathBuf,
+        anchor_path: PathBuf,
+        initial_target: Option<String>,
+    ) -> (Self, Task<Message>) {
         let settings = AppSettings::load();
         let lang = settings.language;
         // 作業ディレクトリからの相対パスを算出し、パス区切りを '/' に統一する

@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use iced::keyboard::Modifiers;
-use iced::widget::{scrollable, text_editor, Id};
+use iced::widget::{Id, scrollable, text_editor};
 use iced::{Point, Task};
 
 use crate::git::repo::GitRepo;
@@ -21,7 +21,7 @@ use crate::git::status::SpecialStatus;
 use crate::i18n::Lang;
 use crate::settings::AppSettings;
 
-use data::{load_changes_snapshot, ChangesSnapshot, FileChange};
+use data::{ChangesSnapshot, FileChange, load_changes_snapshot};
 use update::is_unstaged_revertable;
 
 /// 仮想スクロール用のデータ行高さ（px）。
@@ -41,7 +41,6 @@ pub const DEFAULT_WINDOW_HEIGHT: f32 = 650.0;
 pub const MIN_WINDOW_WIDTH: f32 = 640.0;
 /// Changes 画面の最小ウィンドウ高さ。
 pub const MIN_WINDOW_HEIGHT: f32 = 450.0;
-
 
 /// 削除確認ダイアログの削除種別。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,7 +204,9 @@ pub enum Message {
     /// New Branch 名入力変更。
     NewBranchNameChanged(String),
     /// Commit 実行。
-    Commit { push_after: bool },
+    Commit {
+        push_after: bool,
+    },
     /// `index.lock` 解除確認モーダル表示要求。
     RequestRemoveIndexLock,
     /// `index.lock` 解除。
@@ -381,7 +382,6 @@ pub struct ChangesApp {
     pub(super) active_modal: Option<ActiveModal>,
     pub(super) settings: AppSettings,
 }
-
 
 impl ChangesApp {
     /// 新規 `ChangesApp` を生成し、初回スナップショット読み込みタスクを返します。
@@ -614,7 +614,6 @@ impl ChangesApp {
     }
 }
 
-
 /// フィルタ文字列がファイルパスまたはリネーム元パスに（ASCII 大文字・小文字非区別で）一致するか判定します。
 fn matches_filter(fc: &FileChange, filter: &str) -> bool {
     contains_ascii_case_insensitive(&fc.path, filter)
@@ -636,7 +635,6 @@ pub(super) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> b
     }
     h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
-
 
 /// コミットメッセージ全文を「1行目（タイトル）」と「ボディ」に分割します。
 ///

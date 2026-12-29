@@ -12,8 +12,8 @@ mod view;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use iced::widget::{operation, scrollable, Id};
 use iced::Task;
+use iced::widget::{Id, operation, scrollable};
 
 use crate::i18n::Lang;
 use crate::settings::AppSettings;
@@ -185,7 +185,11 @@ impl SparseCheckoutView {
     }
 
     /// 指定されたパスのノード（およびディレクトリなら配下すべて）のチェック状態を切り替える。
-    pub(super) fn toggle_check_node(nodes: &mut [SparseTreeNode], target_path: &str, checked: bool) -> bool {
+    pub(super) fn toggle_check_node(
+        nodes: &mut [SparseTreeNode],
+        target_path: &str,
+        checked: bool,
+    ) -> bool {
         for node in nodes {
             if node.full_path == target_path {
                 if node.is_dir {
@@ -262,7 +266,11 @@ impl SparseCheckoutView {
     /// ツリーからチェック済みのパスを再帰的に収集する。
     /// ディレクトリが全選択 (`Checked`) の場合はそのディレクトリのみを収集し、配下は省略する。
     /// 一部選択 (`Indeterminate`) の場合は子を再帰的に収集する。
-    pub(super) fn collect_checked_paths(nodes: &[SparseTreeNode], is_cone: bool, out: &mut Vec<String>) {
+    pub(super) fn collect_checked_paths(
+        nodes: &[SparseTreeNode],
+        is_cone: bool,
+        out: &mut Vec<String>,
+    ) {
         for node in nodes {
             if is_cone && !node.is_dir {
                 continue;
@@ -460,7 +468,10 @@ impl SparseCheckoutView {
 
     /// Non-cone モード時、リポジトリルートおよび選択パスの各親ディレクトリ直下にある
     /// `.gitignore` / `.gitattributes` / `.gitmodules` を自動的にチェックアウト対象へ追加する。
-    pub(super) fn append_ancestor_git_config_files(nodes: &[SparseTreeNode], paths: &mut Vec<String>) {
+    pub(super) fn append_ancestor_git_config_files(
+        nodes: &[SparseTreeNode],
+        paths: &mut Vec<String>,
+    ) {
         let mut relevant_dirs = HashSet::new();
         relevant_dirs.insert(String::new()); // リポジトリルート
 

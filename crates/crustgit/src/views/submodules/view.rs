@@ -1,16 +1,16 @@
 //! Submodules 画面の UI 描画（view）ロジック。
 
 use iced::widget::{
-    button, checkbox, column, container, mouse_area, row, rule, scrollable, space, stack, text,
-    tooltip, Space,
+    Space, button, checkbox, column, container, mouse_area, row, rule, scrollable, space, stack,
+    text, tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
-use crate::fonts::{icons, ICON_FONT};
-use crate::i18n::{tr, tr_selected_count, Lang, TextKey};
+use crate::fonts::{ICON_FONT, icons};
+use crate::i18n::{Lang, TextKey, tr, tr_selected_count};
 use crate::views::{badge_container, icon_menu_button};
 
-use super::{Message, SubmoduleStatus, SubmodulesView, ROW_HEIGHT};
+use super::{Message, ROW_HEIGHT, SubmoduleStatus, SubmodulesView};
 
 impl SubmoduleStatus {
     /// 現在の表示言語に応じた状態バッジのラベル文字列を返します。
@@ -26,10 +26,18 @@ impl SubmoduleStatus {
     /// 状態種別に応じたバッジの背景色を返します。
     fn badge_color(self, theme: crate::theme::ResolvedTheme) -> Color {
         match self {
-            SubmoduleStatus::Synced => crate::theme::color(theme, crate::theme::ColorKey::BadgeSuccessBg),
-            SubmoduleStatus::Uninitialized => crate::theme::color(theme, crate::theme::ColorKey::BadgeNeutralBg),
-            SubmoduleStatus::Modified => crate::theme::color(theme, crate::theme::ColorKey::BadgeWarningBg),
-            SubmoduleStatus::Conflict => crate::theme::color(theme, crate::theme::ColorKey::BadgeErrorBg),
+            SubmoduleStatus::Synced => {
+                crate::theme::color(theme, crate::theme::ColorKey::BadgeSuccessBg)
+            }
+            SubmoduleStatus::Uninitialized => {
+                crate::theme::color(theme, crate::theme::ColorKey::BadgeNeutralBg)
+            }
+            SubmoduleStatus::Modified => {
+                crate::theme::color(theme, crate::theme::ColorKey::BadgeWarningBg)
+            }
+            SubmoduleStatus::Conflict => {
+                crate::theme::color(theme, crate::theme::ColorKey::BadgeErrorBg)
+            }
         }
     }
 }
@@ -50,20 +58,29 @@ impl SubmodulesView {
             text(icons::SUBMODULES.to_string())
                 .font(ICON_FONT)
                 .size(16)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderIcon)),
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::HeaderIcon
+                )),
             text("Submodules").size(16),
-            text("|").size(14).color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderSeparator)),
+            text("|").size(14).color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::HeaderSeparator
+            )),
             text(self.working_dir.display().to_string())
                 .size(14)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderPath))
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::HeaderPath
+                ))
                 .wrapping(text::Wrapping::None),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
 
         // 1-b. Refresh ボタン（読み込み中は押下不可にする）
-        let mut refresh_btn = button(text(icons::REFRESH.to_string()).font(ICON_FONT).size(13))
-            .padding([4, 8]);
+        let mut refresh_btn =
+            button(text(icons::REFRESH.to_string()).font(ICON_FONT).size(13)).padding([4, 8]);
         if !self.loading {
             refresh_btn = refresh_btn.on_press(Message::Refresh);
         }
@@ -79,11 +96,9 @@ impl SubmodulesView {
                     .text_size(13),
                 space::horizontal(),
                 if self.loading {
-                    Element::from(
-                        text(tr(self.lang, TextKey::LoadingLabel))
-                            .size(12)
-                            .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)),
-                    )
+                    Element::from(text(tr(self.lang, TextKey::LoadingLabel)).size(12).color(
+                        crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted),
+                    ))
                 } else {
                     Element::from(Space::new().width(0))
                 },
@@ -101,11 +116,9 @@ impl SubmodulesView {
         // 2. 中央エリア：サブモジュール一覧テーブル（空かつ読み込み完了時は案内テキストを表示）
         let center: Element<'_, Message> = if self.entries.is_empty() && !self.loading {
             mouse_area(
-                container(
-                    text(tr(self.lang, TextKey::NoSubmodules))
-                        .size(13)
-                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)),
-                )
+                container(text(tr(self.lang, TextKey::NoSubmodules)).size(13).color(
+                    crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted),
+                ))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .center_x(Length::Fill)
@@ -118,17 +131,28 @@ impl SubmodulesView {
             // 2-a. テーブルヘッダー行（Status / Path / Commit / Branch）
             let header = container(
                 row![
-                    text("Status").size(13).font(bold_font).width(Length::Fixed(120.0)),
+                    text("Status")
+                        .size(13)
+                        .font(bold_font)
+                        .width(Length::Fixed(120.0)),
                     text("Path").size(13).font(bold_font).width(Length::Fill),
-                    text("Commit").size(13).font(bold_font).width(Length::Fixed(90.0)),
-                    text("Branch").size(13).font(bold_font).width(Length::Fixed(140.0)),
+                    text("Commit")
+                        .size(13)
+                        .font(bold_font)
+                        .width(Length::Fixed(90.0)),
+                    text("Branch")
+                        .size(13)
+                        .font(bold_font)
+                        .width(Length::Fixed(140.0)),
                 ]
                 .spacing(8)
                 .padding([4, 10])
                 .align_y(Alignment::Center),
             )
             .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::SurfaceTableHeaderBg.from_iced(theme))),
+                background: Some(Background::Color(
+                    crate::theme::ColorKey::SurfaceTableHeaderBg.from_iced(theme),
+                )),
                 ..Default::default()
             });
 
@@ -149,7 +173,10 @@ impl SubmodulesView {
                 let status_badge = container(badge_container(
                     text(entry.status.label(self.lang))
                         .size(12)
-                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
+                        .color(crate::theme::color(
+                            resolved_theme,
+                            crate::theme::ColorKey::TextOnBadge,
+                        )),
                     entry.status.badge_color(resolved_theme),
                 ))
                 .width(Length::Fixed(120.0));
@@ -173,9 +200,7 @@ impl SubmodulesView {
                     .width(Length::Fixed(90.0))
                     .into()
                 } else {
-                    container(commit_label)
-                        .width(Length::Fixed(90.0))
-                        .into()
+                    container(commit_label).width(Length::Fixed(90.0)).into()
                 };
 
                 // Branch 列：追従ブランチ名（未設定時は "-"）
@@ -208,9 +233,13 @@ impl SubmodulesView {
 
             // スクロール可能なリスト本体（行以外の空白クリックで選択解除）
             let list_body = mouse_area(
-                container(scrollable(rows_col).width(Length::Fill).height(Length::Fill))
-                    .width(Length::Fill)
-                    .height(Length::Fill),
+                container(
+                    scrollable(rows_col)
+                        .width(Length::Fill)
+                        .height(Length::Fill),
+                )
+                .width(Length::Fill)
+                .height(Length::Fill),
             )
             .on_press(Message::ClearSelection);
 
@@ -223,8 +252,10 @@ impl SubmodulesView {
         let selected_count = self.sel.selected.len();
         let can_run = selected_count > 0 && !self.loading;
 
-        let mut init_btn = button(text(tr(self.lang, TextKey::InitButton)).size(13)).padding([6, 14]);
-        let mut update_btn = button(text(tr(self.lang, TextKey::UpdateButton)).size(13)).padding([6, 14]);
+        let mut init_btn =
+            button(text(tr(self.lang, TextKey::InitButton)).size(13)).padding([6, 14]);
+        let mut update_btn =
+            button(text(tr(self.lang, TextKey::UpdateButton)).size(13)).padding([6, 14]);
         // 1件以上選択されており、かつ読み込み中でない場合のみ Init / Update を活性化
         if can_run {
             init_btn = init_btn.on_press(Message::RunInit);
@@ -234,7 +265,10 @@ impl SubmodulesView {
         let bottom_bar = row![
             text(tr_selected_count(self.lang, selected_count))
                 .size(12)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)),
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::TextMuted
+                )),
             space::horizontal(),
             tooltip(
                 init_btn,
@@ -270,57 +304,60 @@ impl SubmodulesView {
 
         // 4-a. コンテキストメニューオーバーレイ（右クリック時）
         if let Some(cm) = &self.context_menu
-            && let Some(entry) = self.entries.get(cm.entry_index) {
-                // 単一選択かつ初期化済みの場合のみ「Open Changes」「Open Logs」を活性化
-                let single_initialized =
-                    self.sel.selected.len() == 1 && entry.status != SubmoduleStatus::Uninitialized;
-                let changes_item = menu_item(
-                    icons::GIT_BRANCH_STAGED_CHANGES,
-                    tr(self.lang, TextKey::OpenChangesButton),
-                    single_initialized.then(|| Message::OpenSubmoduleChanges(entry.path.clone())),
-                );
-                let logs_item = menu_item(
-                    icons::LOG,
-                    tr(self.lang, TextKey::OpenLogsButton),
-                    single_initialized.then(|| Message::OpenSubmoduleLogs(entry.path.clone())),
-                );
+            && let Some(entry) = self.entries.get(cm.entry_index)
+        {
+            // 単一選択かつ初期化済みの場合のみ「Open Changes」「Open Logs」を活性化
+            let single_initialized =
+                self.sel.selected.len() == 1 && entry.status != SubmoduleStatus::Uninitialized;
+            let changes_item = menu_item(
+                icons::GIT_BRANCH_STAGED_CHANGES,
+                tr(self.lang, TextKey::OpenChangesButton),
+                single_initialized.then(|| Message::OpenSubmoduleChanges(entry.path.clone())),
+            );
+            let logs_item = menu_item(
+                icons::LOG,
+                tr(self.lang, TextKey::OpenLogsButton),
+                single_initialized.then(|| Message::OpenSubmoduleLogs(entry.path.clone())),
+            );
 
-                let menu_box = container(column![changes_item, logs_item].spacing(2).width(180.0))
-                    .padding(4)
-                    .style(|theme| container::Style {
-                        background: Some(Background::Color(crate::theme::ColorKey::MenuBg.from_iced(theme))),
-                        border: Border {
-                            color: crate::theme::ColorKey::MenuBorder.from_iced(theme),
-                            width: 1.0,
-                            radius: 4.0.into(),
-                        },
-                        ..Default::default()
-                    });
+            let menu_box = container(column![changes_item, logs_item].spacing(2).width(180.0))
+                .padding(4)
+                .style(|theme| container::Style {
+                    background: Some(Background::Color(
+                        crate::theme::ColorKey::MenuBg.from_iced(theme),
+                    )),
+                    border: Border {
+                        color: crate::theme::ColorKey::MenuBorder.from_iced(theme),
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                    ..Default::default()
+                });
 
-                // ウィンドウ端からはみ出さないようにメニュー表示座標をクランプ
-                let menu_w = 188.0_f32;
-                let menu_h = 68.0_f32;
-                let max_x = (self.window_size.width - menu_w - 8.0).max(0.0);
-                let max_y = (self.window_size.height - menu_h - 8.0).max(0.0);
-                let pos_x = cm.position.x.clamp(0.0, max_x);
-                let pos_y = cm.position.y.clamp(0.0, max_y);
+            // ウィンドウ端からはみ出さないようにメニュー表示座標をクランプ
+            let menu_w = 188.0_f32;
+            let menu_h = 68.0_f32;
+            let max_x = (self.window_size.width - menu_w - 8.0).max(0.0);
+            let max_y = (self.window_size.height - menu_h - 8.0).max(0.0);
+            let pos_x = cm.position.x.clamp(0.0, max_x);
+            let pos_y = cm.position.y.clamp(0.0, max_y);
 
-                let positioned = column![
-                    Space::new().height(pos_y),
-                    row![Space::new().width(pos_x), menu_box],
-                ];
+            let positioned = column![
+                Space::new().height(pos_y),
+                row![Space::new().width(pos_x), menu_box],
+            ];
 
-                // メニュー外の左・右クリックでメニューを閉じる透明オーバーレイ
-                let overlay = mouse_area(
-                    container(positioned)
-                        .width(Length::Fill)
-                        .height(Length::Fill),
-                )
-                .on_press(Message::DismissContextMenu)
-                .on_right_press(Message::DismissContextMenu);
+            // メニュー外の左・右クリックでメニューを閉じる透明オーバーレイ
+            let overlay = mouse_area(
+                container(positioned)
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            )
+            .on_press(Message::DismissContextMenu)
+            .on_right_press(Message::DismissContextMenu);
 
-                layers.push(overlay.into());
-            }
+            layers.push(overlay.into());
+        }
 
         // 4-b. エラーダイアログオーバーレイ（読み込み失敗時等）
         if let Some(err_msg) = &self.error_dialog {
@@ -352,7 +389,9 @@ fn tooltip_box<'a>(label: impl Into<String>) -> Element<'a, Message> {
     container(text(label.into()).size(12))
         .padding([4, 8])
         .style(|theme| container::Style {
-            background: Some(Background::Color(crate::theme::ColorKey::TooltipBg.from_iced(theme))),
+            background: Some(Background::Color(
+                crate::theme::ColorKey::TooltipBg.from_iced(theme),
+            )),
             border: Border {
                 color: crate::theme::ColorKey::TooltipBorder.from_iced(theme),
                 width: 1.0,
@@ -373,17 +412,15 @@ fn menu_item<'a>(
         icon_menu_button(icon, label, msg)
     } else {
         let resolved_theme = crate::theme::current_resolved_theme();
-        let icon_box = container(
-            text(icon.to_string())
-                .font(ICON_FONT)
-                .size(13)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextDisabled)),
-        )
+        let icon_box = container(text(icon.to_string()).font(ICON_FONT).size(13).color(
+            crate::theme::color(resolved_theme, crate::theme::ColorKey::TextDisabled),
+        ))
         .width(22.0)
         .center_x(22.0);
-        let label_text = text(label.into())
-            .size(13)
-            .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextDisabled));
+        let label_text = text(label.into()).size(13).color(crate::theme::color(
+            resolved_theme,
+            crate::theme::ColorKey::TextDisabled,
+        ));
 
         container(
             row![icon_box, label_text]

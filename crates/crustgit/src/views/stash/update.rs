@@ -6,8 +6,8 @@ use iced::{Point, Task};
 
 use crate::git::refs::RefTargetKind;
 use crate::git::repo::GitRepo;
-use crate::i18n::{tr, tr_ref_conflict, Lang, TextKey};
-use crate::settings::{detect_external_tools, AppSettings};
+use crate::i18n::{Lang, TextKey, tr, tr_ref_conflict};
+use crate::settings::{AppSettings, detect_external_tools};
 
 use super::data::launch_stash_file_diff;
 use super::{

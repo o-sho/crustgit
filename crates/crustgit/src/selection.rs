@@ -25,21 +25,20 @@ impl SelectionState {
 
     /// 左クリックイベント（Ctrl / Shift 修飾キー対応）を処理します。
     pub fn handle_left_click(&mut self, idx: usize, ctrl: bool, shift: bool) {
-        if shift
-            && let Some(anchor) = self.last_clicked {
-                if !ctrl {
-                    self.selected.clear();
-                }
-                let (start, end) = if anchor <= idx {
-                    (anchor, idx)
-                } else {
-                    (idx, anchor)
-                };
-                for i in start..=end {
-                    self.selected.insert(i);
-                }
-                return;
+        if shift && let Some(anchor) = self.last_clicked {
+            if !ctrl {
+                self.selected.clear();
             }
+            let (start, end) = if anchor <= idx {
+                (anchor, idx)
+            } else {
+                (idx, anchor)
+            };
+            for i in start..=end {
+                self.selected.insert(i);
+            }
+            return;
+        }
 
         if ctrl {
             if self.selected.contains(&idx) {

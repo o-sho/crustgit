@@ -3,15 +3,15 @@
 use std::fs;
 use std::process::Stdio;
 
-use encoding_rs::{SHIFT_JIS, UTF_16BE, UTF_16LE, UTF_8};
+use encoding_rs::{SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE};
 
-use crate::encoding::{detect_and_decode, FileFormat, LineEnding};
+use crate::encoding::{FileFormat, LineEnding, detect_and_decode};
 use crate::git::command::strip_unc_prefix;
 use crate::git::output::format_git_command_error;
 use crate::git::repo::GitRepo;
 use crate::logger;
 
-use super::{ConflictResolution, MergeChunk, MergeViewApp, MAX_FILE_BYTES};
+use super::{ConflictResolution, MAX_FILE_BYTES, MergeChunk, MergeViewApp};
 
 impl MergeViewApp {
     /// ディスク上の対象ファイルを再読込し、エンコード判定とコンフリクトパースを行います。
@@ -137,7 +137,8 @@ fn decode_section_lines(lines: &[&[u8]]) -> (Vec<String>, Option<FileFormat>, bo
     if lines.is_empty() {
         return (Vec::new(), None, false);
     }
-    let total_len: usize = lines.iter().map(|l| l.len()).sum::<usize>() + lines.len().saturating_sub(1);
+    let total_len: usize =
+        lines.iter().map(|l| l.len()).sum::<usize>() + lines.len().saturating_sub(1);
     let mut joined = Vec::with_capacity(total_len);
     for (idx, line) in lines.iter().enumerate() {
         if idx > 0 {
@@ -343,7 +344,6 @@ pub fn assemble_merged_text(chunks: &[MergeChunk], format: &FileFormat) -> Strin
     joined
 }
 
-
 /// 文字列を元のエンコード・BOM 情報に従ってバイト列へ変換します。
 pub fn encode_with_format(text: &str, format: &FileFormat) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
@@ -377,8 +377,7 @@ pub fn encode_with_format(text: &str, format: &FileFormat) -> Result<Vec<u8>, St
         let (cow, _, had_unmappable) = SHIFT_JIS.encode(text);
         if had_unmappable {
             return Err(
-                "Text contains characters that cannot be encoded in Shift_JIS (CP932)."
-                    .to_string(),
+                "Text contains characters that cannot be encoded in Shift_JIS (CP932).".to_string(),
             );
         }
         out.extend_from_slice(&cow);

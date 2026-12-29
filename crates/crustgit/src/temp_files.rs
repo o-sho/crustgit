@@ -59,7 +59,10 @@ pub fn validate_safe_rel_path(rel_path: &str) -> Result<PathBuf, String> {
     for comp in clean.components() {
         match comp {
             Component::Normal(_) => {}
-            Component::Prefix(_) | Component::RootDir | Component::ParentDir | Component::CurDir => {
+            Component::Prefix(_)
+            | Component::RootDir
+            | Component::ParentDir
+            | Component::CurDir => {
                 return Err(format!("Unsafe path component in: {rel_path}"));
             }
         }
@@ -73,10 +76,7 @@ pub fn validate_safe_rel_path(rel_path: &str) -> Result<PathBuf, String> {
 
 /// 一時ファイル名向けにファイル名部分を抽出し、危険文字やパストラバーサル要素を無害化します。
 pub fn sanitize_temp_file_name(raw_path: &str, fallback: &str) -> String {
-    let base = raw_path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(fallback);
+    let base = raw_path.rsplit(['/', '\\']).next().unwrap_or(fallback);
     let sanitized: String = base
         .chars()
         .map(|c| {
@@ -267,9 +267,12 @@ fn clear_all_temp_files_in(base_temp_dir: &Path) -> Result<usize, String> {
                 continue;
             }
             if let Some(name) = path.file_name().and_then(|n| n.to_str())
-                && name.starts_with("edit_msg_") && name.ends_with(".txt") && fs::remove_file(&path).is_ok() {
-                    removed_count += 1;
-                }
+                && name.starts_with("edit_msg_")
+                && name.ends_with(".txt")
+                && fs::remove_file(&path).is_ok()
+            {
+                removed_count += 1;
+            }
         }
     }
 
@@ -285,11 +288,11 @@ fn clear_all_temp_files_in(base_temp_dir: &Path) -> Result<usize, String> {
             }
             if let Some(name) = path.file_name().and_then(|n| n.to_str())
                 && name.starts_with("crustgit_sparse_paths_")
-                    && name.ends_with(".txt")
-                    && fs::remove_file(&path).is_ok()
-                {
-                    removed_count += 1;
-                }
+                && name.ends_with(".txt")
+                && fs::remove_file(&path).is_ok()
+            {
+                removed_count += 1;
+            }
         }
     }
 
@@ -368,12 +371,18 @@ mod tests {
 
     #[test]
     fn test_sanitize_temp_file_name() {
-        assert_eq!(sanitize_temp_file_name("src/views/logs.rs", "fallback.txt"), "logs.rs");
+        assert_eq!(
+            sanitize_temp_file_name("src/views/logs.rs", "fallback.txt"),
+            "logs.rs"
+        );
         assert_eq!(
             sanitize_temp_file_name("..\\..\\evil:name?.txt", "fallback.txt"),
             "evil_name_.txt"
         );
-        assert_eq!(sanitize_temp_file_name("..", "fallback.txt"), "fallback.txt");
+        assert_eq!(
+            sanitize_temp_file_name("..", "fallback.txt"),
+            "fallback.txt"
+        );
         assert_eq!(sanitize_temp_file_name("", "fallback.txt"), "fallback.txt");
     }
 
@@ -526,7 +535,12 @@ mod tests {
         remove_file_force(&direct_link).unwrap();
         assert!(!fs::symlink_metadata(&direct_link).is_ok());
         assert!(outside_file.exists());
-        assert!(fs::metadata(&outside_file).unwrap().permissions().readonly());
+        assert!(
+            fs::metadata(&outside_file)
+                .unwrap()
+                .permissions()
+                .readonly()
+        );
 
         // 2. cleanup_old_files_in_dir: シンボリックリンクはスキップし、リンク先も保持
         let old_dir = root.join("old_dir");
@@ -536,7 +550,12 @@ mod tests {
         cleanup_old_files_in_dir(&old_dir, Duration::ZERO);
         assert!(fs::symlink_metadata(&old_link).is_ok());
         assert!(outside_file.exists());
-        assert!(fs::metadata(&outside_file).unwrap().permissions().readonly());
+        assert!(
+            fs::metadata(&outside_file)
+                .unwrap()
+                .permissions()
+                .readonly()
+        );
 
         // 3. clear_all_temp_files_in: ファイル/ディレクトリ symlink を追跡しない
         let crustgit_dir = root.join("crustgit");
@@ -562,9 +581,13 @@ mod tests {
 
         // 外部ファイル・ディレクトリおよび readonly 属性がすべて保持されていること
         assert!(outside_file.exists());
-        assert!(fs::metadata(&outside_file).unwrap().permissions().readonly());
+        assert!(
+            fs::metadata(&outside_file)
+                .unwrap()
+                .permissions()
+                .readonly()
+        );
         assert!(outside_dir.exists());
         assert!(outside_dir_file.exists());
     }
 }
-

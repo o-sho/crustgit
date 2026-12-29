@@ -14,7 +14,9 @@ fn test_is_git_url() {
     assert!(!is_git_url("hello world"));
     assert!(!is_git_url("--upload-pack=evil"));
     assert!(!is_git_url("ext::sh -c evil"));
-    assert!(!is_git_url("https://github.com/user/repo.git\n--upload-pack=evil"));
+    assert!(!is_git_url(
+        "https://github.com/user/repo.git\n--upload-pack=evil"
+    ));
 }
 
 /// URL からリポジトリ名を抽出し、空文字・ハイフン始まり・`..` を拒否することを検証する。
@@ -288,8 +290,22 @@ fn test_console_push_switch_merge_delete_remote_branch_double_dash() {
     assert_eq!(
         view.build_git_commands().unwrap(),
         vec![
-            vec!["remote", "add", "--", "origin", "https://github.com/user/repo.git"],
-            vec!["push", "--progress", "-u", "--force-with-lease", "--", "origin", "HEAD"],
+            vec![
+                "remote",
+                "add",
+                "--",
+                "origin",
+                "https://github.com/user/repo.git"
+            ],
+            vec![
+                "push",
+                "--progress",
+                "-u",
+                "--force-with-lease",
+                "--",
+                "origin",
+                "HEAD"
+            ],
         ]
     );
 }
@@ -313,167 +329,209 @@ fn test_detect_push_rejected() {
     assert!(detect_push_rejected(&[
         " ! [rejected] main -> main (non-fast-forward)".to_string()
     ]));
-    assert!(!detect_push_rejected(&["Everything up-to-date".to_string()]));
+    assert!(!detect_push_rejected(
+        &["Everything up-to-date".to_string()]
+    ));
 }
 
 /// 各 `ConsoleMode` について、認証情報（askpass）を必要とするかどうかが正しく判定されることを検証する。
 #[test]
 fn test_console_mode_requires_askpass() {
-    assert!(ConsoleMode::Clone {
-        url: String::new(),
-        use_dir_name: false,
-        dir_name: String::new(),
-        dir_name_edited: false,
-        use_depth: false,
-        depth: String::new(),
-        use_branch: false,
-        branch: String::new(),
-        clone_submodules: false,
-        sparse_checkout: false,
-    }
-    .requires_askpass());
-    assert!(ConsoleMode::Fetch {
-        all: false,
-        prune: false,
-        tags: false,
-        prune_tags: false,
-        recurse_submodules: false,
-    }
-    .requires_askpass());
-    assert!(ConsoleMode::Pull {
-        ff_only: true,
-        rebase: false,
-        autostash: false,
-        recurse_submodules: false,
-        has_uncommitted: false,
-        ahead_count: 0,
-        has_unpushed_merges: false,
-    }
-    .requires_askpass());
-    assert!(ConsoleMode::Push {
-        force_with_lease: false,
-        include_tags: false,
-        needs_remote_setup: false,
-        set_upstream: false,
-        remote_name: String::new(),
-        remote_url: String::new(),
-        target_ref: None,
-    }
-    .requires_askpass());
-    assert!(ConsoleMode::DeleteRemoteBranch {
-        remote: "origin".to_string(),
-        branch: "feat".to_string(),
-    }
-    .requires_askpass());
-    assert!(ConsoleMode::SubmoduleUpdate {
-        remote: false,
-        recursive: false,
-        paths: vec![],
-    }
-    .requires_askpass());
-    assert!(ConsoleMode::SparseCheckout {
-        disable: false,
-        no_cone: false,
-        paths: vec![],
-    }
-    .requires_askpass());
+    assert!(
+        ConsoleMode::Clone {
+            url: String::new(),
+            use_dir_name: false,
+            dir_name: String::new(),
+            dir_name_edited: false,
+            use_depth: false,
+            depth: String::new(),
+            use_branch: false,
+            branch: String::new(),
+            clone_submodules: false,
+            sparse_checkout: false,
+        }
+        .requires_askpass()
+    );
+    assert!(
+        ConsoleMode::Fetch {
+            all: false,
+            prune: false,
+            tags: false,
+            prune_tags: false,
+            recurse_submodules: false,
+        }
+        .requires_askpass()
+    );
+    assert!(
+        ConsoleMode::Pull {
+            ff_only: true,
+            rebase: false,
+            autostash: false,
+            recurse_submodules: false,
+            has_uncommitted: false,
+            ahead_count: 0,
+            has_unpushed_merges: false,
+        }
+        .requires_askpass()
+    );
+    assert!(
+        ConsoleMode::Push {
+            force_with_lease: false,
+            include_tags: false,
+            needs_remote_setup: false,
+            set_upstream: false,
+            remote_name: String::new(),
+            remote_url: String::new(),
+            target_ref: None,
+        }
+        .requires_askpass()
+    );
+    assert!(
+        ConsoleMode::DeleteRemoteBranch {
+            remote: "origin".to_string(),
+            branch: "feat".to_string(),
+        }
+        .requires_askpass()
+    );
+    assert!(
+        ConsoleMode::SubmoduleUpdate {
+            remote: false,
+            recursive: false,
+            paths: vec![],
+        }
+        .requires_askpass()
+    );
+    assert!(
+        ConsoleMode::SparseCheckout {
+            disable: false,
+            no_cone: false,
+            paths: vec![],
+        }
+        .requires_askpass()
+    );
 
     assert!(!ConsoleMode::Init.requires_askpass());
-    assert!(!ConsoleMode::Cleanup {
-        mode: CleanupMode::IgnoredOnly,
-    }
-    .requires_askpass());
-    assert!(!ConsoleMode::Switch {
-        target: "main".to_string(),
-    }
-    .requires_askpass());
-    assert!(!ConsoleMode::Merge {
-        target: "main".to_string(),
-        ff_only: true,
-        no_commit: false,
-        squash: false,
-    }
-    .requires_askpass());
+    assert!(
+        !ConsoleMode::Cleanup {
+            mode: CleanupMode::IgnoredOnly,
+        }
+        .requires_askpass()
+    );
+    assert!(
+        !ConsoleMode::Switch {
+            target: "main".to_string(),
+        }
+        .requires_askpass()
+    );
+    assert!(
+        !ConsoleMode::Merge {
+            target: "main".to_string(),
+            ff_only: true,
+            no_commit: false,
+            squash: false,
+        }
+        .requires_askpass()
+    );
 }
 
 /// 各 `ConsoleMode` について、インデックスロックを必要とするかどうかが正しく判定されることを検証する。
 #[test]
 fn test_console_mode_requires_index_lock() {
-    assert!(!ConsoleMode::Push {
-        force_with_lease: false,
-        include_tags: false,
-        needs_remote_setup: false,
-        set_upstream: false,
-        remote_name: String::new(),
-        remote_url: String::new(),
-        target_ref: None,
-    }
-    .requires_index_lock());
-    assert!(!ConsoleMode::Fetch {
-        all: false,
-        prune: false,
-        tags: false,
-        prune_tags: false,
-        recurse_submodules: false,
-    }
-    .requires_index_lock());
+    assert!(
+        !ConsoleMode::Push {
+            force_with_lease: false,
+            include_tags: false,
+            needs_remote_setup: false,
+            set_upstream: false,
+            remote_name: String::new(),
+            remote_url: String::new(),
+            target_ref: None,
+        }
+        .requires_index_lock()
+    );
+    assert!(
+        !ConsoleMode::Fetch {
+            all: false,
+            prune: false,
+            tags: false,
+            prune_tags: false,
+            recurse_submodules: false,
+        }
+        .requires_index_lock()
+    );
     assert!(!ConsoleMode::Init.requires_index_lock());
-    assert!(!ConsoleMode::DeleteRemoteBranch {
-        remote: "origin".to_string(),
-        branch: "feat".to_string(),
-    }
-    .requires_index_lock());
-    assert!(!ConsoleMode::Clone {
-        url: String::new(),
-        use_dir_name: false,
-        dir_name: String::new(),
-        dir_name_edited: false,
-        use_depth: false,
-        depth: String::new(),
-        use_branch: false,
-        branch: String::new(),
-        clone_submodules: false,
-        sparse_checkout: false,
-    }
-    .requires_index_lock());
+    assert!(
+        !ConsoleMode::DeleteRemoteBranch {
+            remote: "origin".to_string(),
+            branch: "feat".to_string(),
+        }
+        .requires_index_lock()
+    );
+    assert!(
+        !ConsoleMode::Clone {
+            url: String::new(),
+            use_dir_name: false,
+            dir_name: String::new(),
+            dir_name_edited: false,
+            use_depth: false,
+            depth: String::new(),
+            use_branch: false,
+            branch: String::new(),
+            clone_submodules: false,
+            sparse_checkout: false,
+        }
+        .requires_index_lock()
+    );
 
-    assert!(ConsoleMode::Pull {
-        ff_only: true,
-        rebase: false,
-        autostash: false,
-        recurse_submodules: false,
-        has_uncommitted: false,
-        ahead_count: 0,
-        has_unpushed_merges: false,
-    }
-    .requires_index_lock());
-    assert!(ConsoleMode::Merge {
-        target: "main".to_string(),
-        ff_only: true,
-        no_commit: false,
-        squash: false,
-    }
-    .requires_index_lock());
-    assert!(ConsoleMode::Switch {
-        target: "main".to_string(),
-    }
-    .requires_index_lock());
-    assert!(ConsoleMode::Cleanup {
-        mode: CleanupMode::IgnoredOnly,
-    }
-    .requires_index_lock());
-    assert!(ConsoleMode::SubmoduleUpdate {
-        remote: false,
-        recursive: false,
-        paths: vec![],
-    }
-    .requires_index_lock());
-    assert!(ConsoleMode::SparseCheckout {
-        disable: false,
-        no_cone: false,
-        paths: vec![],
-    }
-    .requires_index_lock());
+    assert!(
+        ConsoleMode::Pull {
+            ff_only: true,
+            rebase: false,
+            autostash: false,
+            recurse_submodules: false,
+            has_uncommitted: false,
+            ahead_count: 0,
+            has_unpushed_merges: false,
+        }
+        .requires_index_lock()
+    );
+    assert!(
+        ConsoleMode::Merge {
+            target: "main".to_string(),
+            ff_only: true,
+            no_commit: false,
+            squash: false,
+        }
+        .requires_index_lock()
+    );
+    assert!(
+        ConsoleMode::Switch {
+            target: "main".to_string(),
+        }
+        .requires_index_lock()
+    );
+    assert!(
+        ConsoleMode::Cleanup {
+            mode: CleanupMode::IgnoredOnly,
+        }
+        .requires_index_lock()
+    );
+    assert!(
+        ConsoleMode::SubmoduleUpdate {
+            remote: false,
+            recursive: false,
+            paths: vec![],
+        }
+        .requires_index_lock()
+    );
+    assert!(
+        ConsoleMode::SparseCheckout {
+            disable: false,
+            no_cone: false,
+            paths: vec![],
+        }
+        .requires_index_lock()
+    );
 }
 
 /// `git fetch` コマンド生成時の各オプション組み合わせと、`--prune-tags` の `--prune` 依存制御を検証する。
@@ -687,9 +745,7 @@ fn test_detect_pull_conflict() {
     assert!(detect_pull_conflict(&[
         "\x1b[31mApplying autostash resulted in conflicts.\x1b[0m".to_string(),
     ]));
-    assert!(!detect_pull_conflict(&[
-        "Already up to date.".to_string(),
-    ]));
+    assert!(!detect_pull_conflict(&["Already up to date.".to_string(),]));
 }
 
 /// `git pull --autostash` が exit_code 0 でもコンフリクト文言があれば `pull_conflict_detected` が立つことを検証する。
@@ -827,7 +883,13 @@ fn test_push_target_branch_and_tag_build_commands() {
     }
     assert_eq!(
         tag_view.build_git_commands().unwrap(),
-        vec![vec!["push", "--progress", "--", "origin", "refs/tags/v1.0.0"]]
+        vec![vec![
+            "push",
+            "--progress",
+            "--",
+            "origin",
+            "refs/tags/v1.0.0"
+        ]]
     );
 }
 

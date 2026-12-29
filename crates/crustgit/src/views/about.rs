@@ -3,10 +3,10 @@
 //! アプリケーション情報、バージョン表記、システム Git のバージョン、
 //! および `crustgit.log` フォルダを開く機能を提供します。
 
-use iced::widget::{button, column, container, image, row, rule, space, text, Space};
+use iced::widget::{Space, button, column, container, image, row, rule, space, text};
 use iced::{Alignment, Element, Length, Task};
 
-use crate::i18n::{tr, Lang, TextKey};
+use crate::i18n::{Lang, TextKey, tr};
 use crate::logger;
 
 /// About 画面のデフォルトウィンドウ幅。
@@ -75,7 +75,10 @@ impl AboutView {
                 text(format!("CrustGit v{}", env!("CARGO_PKG_VERSION"))).size(20),
                 text("Lightweight Windows Shell Extension Git Wrapper")
                     .size(13)
-                    .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary)),
+                    .color(crate::theme::color(
+                        crate::theme::current_resolved_theme(),
+                        crate::theme::ColorKey::TextSecondary
+                    )),
             ]
             .spacing(4),
         ]
@@ -86,10 +89,16 @@ impl AboutView {
             text(format!("System Git: {}", self.git_version)).size(13),
             text(format!("Log File: {}", logger::log_file_path().display()))
                 .size(12)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
+                .color(crate::theme::color(
+                    crate::theme::current_resolved_theme(),
+                    crate::theme::ColorKey::TextMuted
+                )),
             text("Icons: Microsoft Codicons (CC-BY-4.0 License)")
                 .size(12)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextMuted)),
+                .color(crate::theme::color(
+                    crate::theme::current_resolved_theme(),
+                    crate::theme::ColorKey::TextMuted
+                )),
         ]
         .spacing(6);
 

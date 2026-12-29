@@ -104,10 +104,7 @@ pub fn load_stash_files(
     verify_cmd
         .args(["rev-parse", "--verify", "-q", &third_parent])
         .stdin(Stdio::null());
-    if verify_cmd
-        .output()
-        .is_ok_and(|v| v.status.success())
-    {
+    if verify_cmd.output().is_ok_and(|v| v.status.success()) {
         let mut ls_cmd = GitRepo::new(working_dir).command(false);
         ls_cmd
             .args(["ls-tree", "-r", "--name-only", "-z", &third_parent])
@@ -193,7 +190,11 @@ pub fn parse_gitlink_paths_from_diff_tree_raw_z(raw: &[u8]) -> HashSet<String> {
                 break;
             };
             if is_gitlink {
-                set.insert(decode_git_output(path_tok).trim_end_matches('/').to_string());
+                set.insert(
+                    decode_git_output(path_tok)
+                        .trim_end_matches('/')
+                        .to_string(),
+                );
             }
         }
     }

@@ -1,9 +1,9 @@
 //! 共通ボタンスタイル・コンテナスタイル・バッジ・メニュー項目ヘルパー群。
 
-use iced::widget::{button, container, row, text, tooltip, Container};
+use iced::widget::{Container, button, container, row, text, tooltip};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
-use crate::fonts::{icons, ICON_FONT};
+use crate::fonts::{ICON_FONT, icons};
 use crate::theme::ColorKey;
 
 /// コンテキストメニュー用のアイコン付きメニュー項目ボタンを生成します（`docs/ui.md` 0.5節準拠）。
@@ -90,7 +90,10 @@ pub fn ahead_behind_badge<'a, Message: 'a>(
     Some(
         badge_container(
             text(s).size(11),
-            crate::theme::color(crate::theme::current_resolved_theme(), ColorKey::BadgeInfoBg),
+            crate::theme::color(
+                crate::theme::current_resolved_theme(),
+                ColorKey::BadgeInfoBg,
+            ),
         )
         .into(),
     )
@@ -151,7 +154,9 @@ pub fn tooltip_container_style(theme: &iced::Theme) -> container::Style {
 /// モーダル背面オーバーレイの半透明スタイルを返します。
 pub fn overlay_backdrop_style(theme: &iced::Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(ColorKey::OverlayBackdrop.from_iced(theme))),
+        background: Some(Background::Color(
+            ColorKey::OverlayBackdrop.from_iced(theme),
+        )),
         ..Default::default()
     }
 }

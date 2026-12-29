@@ -146,12 +146,18 @@ mod tests {
         ));
 
         // エラー系（大文字小文字・先頭空白を許容）
-        assert_eq!(infer_line_fallback_color("fatal: not a git repository"), err);
+        assert_eq!(
+            infer_line_fallback_color("fatal: not a git repository"),
+            err
+        );
         assert_eq!(infer_line_fallback_color("  FATAL: uppercase"), err);
         assert_eq!(infer_line_fallback_color("error: something failed"), err);
         assert_eq!(infer_line_fallback_color("\tError: mixed case"), err);
         // 警告系
-        assert_eq!(infer_line_fallback_color("warning: LF will be replaced"), warn);
+        assert_eq!(
+            infer_line_fallback_color("warning: LF will be replaced"),
+            warn
+        );
         assert_eq!(infer_line_fallback_color("  WaRnInG: mixed"), warn);
         // ヒント（情報）系
         assert_eq!(infer_line_fallback_color("hint: use git add"), info);

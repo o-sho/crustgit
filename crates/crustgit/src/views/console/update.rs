@@ -1,16 +1,14 @@
 //! コンソール画面の Elm `update` 処理。
 
-use iced::widget::scrollable;
 use iced::Task;
+use iced::widget::scrollable;
 
 use crate::git::output::strip_ansi;
 use crate::git::repo::GitRepo;
 use crate::git::validate::{sanitize_dir_name_input, sanitize_url_input};
 
 use super::data::{extract_repo_name, is_git_url};
-use super::{
-    ConfirmDialog, ConsoleMode, ConsoleView, ExecPhase, Message, PullRejectSuggestion,
-};
+use super::{ConfirmDialog, ConsoleMode, ConsoleView, ExecPhase, Message, PullRejectSuggestion};
 
 impl ConsoleView {
     /// `iced` メッセージ処理。
@@ -26,12 +24,13 @@ impl ConsoleView {
                             dir_name_edited,
                             ..
                         } = &mut self.mode
-                            && url.is_empty() {
-                                *url = trimmed.to_string();
-                                if !*dir_name_edited {
-                                    *dir_name = extract_repo_name(url).unwrap_or_default();
-                                }
-                            }
+                        && url.is_empty()
+                    {
+                        *url = trimmed.to_string();
+                        if !*dir_name_edited {
+                            *dir_name = extract_repo_name(url).unwrap_or_default();
+                        }
+                    }
                 }
             }
             Message::CloneUrlChanged(v) => {
@@ -215,9 +214,10 @@ impl ConsoleView {
             }
             Message::CleanupModeSelected(m) => {
                 if self.phase == ExecPhase::Configuring
-                    && let ConsoleMode::Cleanup { mode } = &mut self.mode {
-                        *mode = m;
-                    }
+                    && let ConsoleMode::Cleanup { mode } = &mut self.mode
+                {
+                    *mode = m;
+                }
             }
             Message::SwitchTargetChanged(v) => {
                 if let ConsoleMode::Switch { target } = &mut self.mode {
@@ -229,9 +229,6 @@ impl ConsoleView {
                     *target = crate::views::filter_ascii_ref(&v);
                 }
             }
-
-
-
 
             Message::MergeFfOnlyToggled(v) => {
                 if let ConsoleMode::Merge {
@@ -250,9 +247,7 @@ impl ConsoleView {
             }
             Message::MergeNoCommitToggled(v) => {
                 if let ConsoleMode::Merge {
-                    ff_only,
-                    no_commit,
-                    ..
+                    ff_only, no_commit, ..
                 } = &mut self.mode
                 {
                     *no_commit = v;

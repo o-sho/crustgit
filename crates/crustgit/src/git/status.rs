@@ -51,11 +51,7 @@ pub fn detect_special_status(git_dir: &Path) -> Option<SpecialStatus> {
 /// 指定した `.git` ディレクトリ直下に `index.lock` が存在する場合、そのパスを返します。
 pub fn index_lock_path_in_git_dir(git_dir: &Path) -> Option<PathBuf> {
     let lock = git_dir.join("index.lock");
-    if lock.exists() {
-        Some(lock)
-    } else {
-        None
-    }
+    if lock.exists() { Some(lock) } else { None }
 }
 
 /// `index.lock` ファイルが存在する場合、そのパスを返します。
@@ -126,7 +122,9 @@ mod tests {
     #[test]
     fn test_porcelain_z_has_unmerged() {
         assert!(porcelain_z_has_unmerged(b"MM a.rs\0UU conflict.rs\0"));
-        assert!(porcelain_z_has_unmerged(b"R  new.rs\0old.rs\0DU deleted.rs\0"));
+        assert!(porcelain_z_has_unmerged(
+            b"R  new.rs\0old.rs\0DU deleted.rs\0"
+        ));
         assert!(!porcelain_z_has_unmerged(
             b"MM a.rs\0R  new.rs\0UU_fake_old.rs\0?? untracked.txt\0"
         ));
@@ -140,7 +138,10 @@ mod tests {
             SpecialStatus::CherryPicking.abort_args(),
             &["cherry-pick", "--abort"]
         );
-        assert_eq!(SpecialStatus::Reverting.abort_args(), &["revert", "--abort"]);
+        assert_eq!(
+            SpecialStatus::Reverting.abort_args(),
+            &["revert", "--abort"]
+        );
         assert_eq!(SpecialStatus::Rebasing.abort_args(), &["rebase", "--abort"]);
     }
 }

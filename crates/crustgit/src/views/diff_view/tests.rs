@@ -11,7 +11,7 @@ use super::data::{
     has_oversized_line, load_and_compute_diff, resolve_external_diff_panes, sanitize_diff_line,
     write_temp_diff_file_with_fallback,
 };
-use super::view::{format_line_no, LineNumberCache};
+use super::view::{LineNumberCache, format_line_no};
 use super::{
     DiffLineKind, DiffLoadResult, DiffRequest, DiffRow, HeaderCellStyle, MAX_LINE_CHARS,
     WORKING_TREE_REV,
@@ -21,7 +21,8 @@ use super::{
 #[test]
 fn test_apply_reverse_unified_patch_restores_left_bytes() {
     let right = b"line1\nnew2\nline3\nadded4\n";
-    let patch = b"--- a/file.txt\n+++ b/file.txt\n@@ -2 +2 @@\n-old2\n+new2\n@@ -3,0 +4 @@\n+added4\n";
+    let patch =
+        b"--- a/file.txt\n+++ b/file.txt\n@@ -2 +2 @@\n-old2\n+new2\n@@ -3,0 +4 @@\n+added4\n";
     let left = apply_reverse_unified_patch(right, patch);
     assert_eq!(left, b"line1\nold2\nline3\n");
 }
@@ -229,7 +230,10 @@ fn test_line_number_cache_borrows_and_falls_back() {
 #[test]
 fn test_sanitize_diff_line_and_build_diff_rows_tab_expansion() {
     assert_eq!(sanitize_diff_line("\tfoo\tbar\r\x07"), "    foo    bar");
-    assert_eq!(sanitize_diff_line("\t日本語\tテスト"), "    日本語    テスト");
+    assert_eq!(
+        sanitize_diff_line("\t日本語\tテスト"),
+        "    日本語    テスト"
+    );
 
     // タブとスペース4つの差異は差分として検出しつつ、表示テキストのタブは4スペースへ展開される
     let left = "\tindent\n\tsame\n";
@@ -253,7 +257,8 @@ fn test_load_and_compute_diff_remerge_with_rename() {
     let base = crate::test_support::TestTempDir::new("crustgit_test_diff_remerge_rename");
 
     let git = |args: &[&str]| {
-        let out = GitRepo::new(&base).command(false)
+        let out = GitRepo::new(&base)
+            .command(false)
             .args(args)
             .stdin(Stdio::null())
             .output()
@@ -280,7 +285,11 @@ fn test_load_and_compute_diff_remerge_with_rename() {
     git(&["commit", "-m", "side"]);
 
     git(&["checkout", "main"]);
-    std::fs::write(base.join("old.txt"), "line1\nline2-main\nline3\nline4\nline5\n").unwrap();
+    std::fs::write(
+        base.join("old.txt"),
+        "line1\nline2-main\nline3\nline4\nline5\n",
+    )
+    .unwrap();
     git(&["commit", "-am", "main"]);
 
     git(&["merge", "--no-commit", "--no-ff", "side"]);
@@ -343,11 +352,28 @@ fn test_format_winmerge_pane_label() {
 fn test_build_winmerge_diff_args() {
     assert_eq!(
         build_winmerge_diff_args(true, true, "a (HEAD)", "a (Index (:0))"),
-        vec!["/e", "/u", "/wl", "/wr", "/dl", "a (HEAD)", "/dr", "a (Index (:0))"]
+        vec![
+            "/e",
+            "/u",
+            "/wl",
+            "/wr",
+            "/dl",
+            "a (HEAD)",
+            "/dr",
+            "a (Index (:0))"
+        ]
     );
     assert_eq!(
         build_winmerge_diff_args(true, false, "a (Index (:0))", "a (Working Tree)"),
-        vec!["/e", "/u", "/wl", "/dl", "a (Index (:0))", "/dr", "a (Working Tree)"]
+        vec![
+            "/e",
+            "/u",
+            "/wl",
+            "/dl",
+            "a (Index (:0))",
+            "/dr",
+            "a (Working Tree)"
+        ]
     );
     assert_eq!(
         build_winmerge_diff_args(false, false, "a (L)", "a (R)"),

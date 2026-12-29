@@ -1,13 +1,12 @@
 //! コンソール画面の Elm `view` 描画および各パネル・ダイアログ描画ヘルパー。
 
 use iced::widget::{
-    button, checkbox, column, container, radio, rich_text, row, scrollable, span, text,
-    text_input,
+    button, checkbox, column, container, radio, rich_text, row, scrollable, span, text, text_input,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
-use crate::fonts::{icons, ICON_FONT};
-use crate::i18n::{tr, tr_pull_unpushed_banner, tr_push_no_upstream, TextKey};
+use crate::fonts::{ICON_FONT, icons};
+use crate::i18n::{TextKey, tr, tr_pull_unpushed_banner, tr_push_no_upstream};
 
 use super::{
     CleanupMode, ConfirmDialog, ConsoleMode, ConsoleView, ExecPhase, Message, PullRejectSuggestion,
@@ -35,11 +34,7 @@ impl ConsoleView {
 
         if let Some(dialog) = &self.confirm_dialog {
             let modal = self.view_confirm_dialog(dialog);
-            iced::widget::stack![
-                base,
-                crate::views::modal_backdrop(modal),
-            ]
-            .into()
+            iced::widget::stack![base, crate::views::modal_backdrop(modal),].into()
         } else {
             base.into()
         }
@@ -68,12 +63,21 @@ impl ConsoleView {
             text(mode_icon.to_string())
                 .font(ICON_FONT)
                 .size(16)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderIcon)),
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::HeaderIcon
+                )),
             text(mode_title).size(16),
-            text("|").size(14).color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderSeparator)),
+            text("|").size(14).color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::HeaderSeparator
+            )),
             text(format!("{}", self.working_dir.display()))
                 .size(14)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderPath)),
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::HeaderPath
+                )),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -287,13 +291,19 @@ impl ConsoleView {
                 if *has_uncommitted {
                     let (bg, icon, banner_text) = if *autostash {
                         (
-                            crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeInfoBg),
+                            crate::theme::color(
+                                resolved_theme,
+                                crate::theme::ColorKey::BadgeInfoBg,
+                            ),
                             icons::INFO,
                             tr(lang, TextKey::PullAutostashBanner),
                         )
                     } else {
                         (
-                            crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg),
+                            crate::theme::color(
+                                resolved_theme,
+                                crate::theme::ColorKey::BadgeWarningBg,
+                            ),
                             icons::WARNING,
                             tr(lang, TextKey::PullUncommittedBanner),
                         )
@@ -354,14 +364,9 @@ impl ConsoleView {
                         ru = ru.on_input(Message::PushRemoteUrlChanged);
                     }
                     col = col.push(
-                        row![
-                            text("Remote:").size(13),
-                            rn,
-                            text("URL:").size(13),
-                            ru,
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
+                        row![text("Remote:").size(13), rn, text("URL:").size(13), ru,]
+                            .spacing(8)
+                            .align_y(Alignment::Center),
                     );
                 } else if *set_upstream && !is_tag {
                     let refspec = target_branch
@@ -406,7 +411,10 @@ impl ConsoleView {
                 col = col.push(
                     text(format!("Path: {}", self.anchor_path.display()))
                         .size(13)
-                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextSecondary)),
+                        .color(crate::theme::color(
+                            resolved_theme,
+                            crate::theme::ColorKey::TextSecondary,
+                        )),
                 );
                 col = col.push(view_banner(
                     crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeErrorBg),
@@ -505,14 +513,9 @@ impl ConsoleView {
                     bi = bi.on_input(Message::DeleteBranchChanged);
                 }
                 col = col.push(
-                    row![
-                        text("Remote:").size(13),
-                        ri,
-                        text("Branch:").size(13),
-                        bi,
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
+                    row![text("Remote:").size(13), ri, text("Branch:").size(13), bi,]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
                 );
                 col = col.push(view_banner(
                     crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeErrorBg),
@@ -525,7 +528,6 @@ impl ConsoleView {
 
         col.into()
     }
-
 
     fn view_central_panel(&self) -> Element<'_, Message> {
         let mut log_col = column![].spacing(2).width(Length::Fill);
@@ -541,7 +543,9 @@ impl ConsoleView {
             } else {
                 for s in &line.spans {
                     let color = s.color.or(line.fallback_color).unwrap_or(default_color);
-                    let sp = span::<(), iced::Font>(s.text.as_str()).color(color).size(13);
+                    let sp = span::<(), iced::Font>(s.text.as_str())
+                        .color(color)
+                        .size(13);
                     spans.push(sp);
                 }
             }
@@ -557,7 +561,9 @@ impl ConsoleView {
         .width(Length::Fill)
         .height(Length::Fill)
         .style(|theme| container::Style {
-            background: Some(Background::Color(crate::theme::ColorKey::ConsoleBg.from_iced(theme))),
+            background: Some(Background::Color(
+                crate::theme::ColorKey::ConsoleBg.from_iced(theme),
+            )),
             border: Border {
                 color: crate::theme::ColorKey::ConsoleBorder.from_iced(theme),
                 width: 1.0,
@@ -579,7 +585,10 @@ impl ConsoleView {
                 left = left.push(crate::views::badge_container(
                     text(tr(lang, TextKey::RunningLabel))
                         .size(12)
-                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
+                        .color(crate::theme::color(
+                            resolved_theme,
+                            crate::theme::ColorKey::TextOnBadge,
+                        )),
                     crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeInfoBg),
                 ));
             }
@@ -604,9 +613,10 @@ impl ConsoleView {
                     )
                 };
                 left = left.push(crate::views::badge_container(
-                    text(label)
-                        .size(12)
-                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
+                    text(label).size(12).color(crate::theme::color(
+                        resolved_theme,
+                        crate::theme::ColorKey::TextOnBadge,
+                    )),
                     bg,
                 ));
                 match self.pull_reject_suggestion {
@@ -642,13 +652,13 @@ impl ConsoleView {
                 sparse_checkout: true,
                 ..
             } = &self.mode
-            {
-                right = right.push(
-                    button(text("Configure Sparse").size(13))
-                        .padding([5, 12])
-                        .on_press(Message::ConfigureSparse),
-                );
-            }
+        {
+            right = right.push(
+                button(text("Configure Sparse").size(13))
+                    .padding([5, 12])
+                    .on_press(Message::ConfigureSparse),
+            );
+        }
         if !self.logs.is_empty() {
             right = right.push(
                 button(text(tr(lang, TextKey::CopyLogButton)).size(13))
@@ -664,7 +674,8 @@ impl ConsoleView {
             );
         }
         if self.phase == ExecPhase::Running {
-            let mut cancel_btn = button(text(tr(lang, TextKey::CancelButton)).size(13)).padding([5, 12]);
+            let mut cancel_btn =
+                button(text(tr(lang, TextKey::CancelButton)).size(13)).padding([5, 12]);
             if !self.cancelling {
                 cancel_btn = cancel_btn.on_press(Message::CancelPressed);
             }
@@ -705,12 +716,14 @@ impl ConsoleView {
         let resolved_theme = crate::theme::current_resolved_theme();
         container(
             column![
-                text(title)
-                    .size(15)
-                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextPrimary)),
-                text(body)
-                    .size(13)
-                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextSecondary)),
+                text(title).size(15).color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::TextPrimary
+                )),
+                text(body).size(13).color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::TextSecondary
+                )),
                 row![
                     iced::widget::space::horizontal(),
                     button(text(yes_label).size(13))
@@ -727,7 +740,9 @@ impl ConsoleView {
         )
         .padding(16)
         .style(|theme| container::Style {
-            background: Some(Background::Color(crate::theme::ColorKey::SurfaceCardBg.from_iced(theme))),
+            background: Some(Background::Color(
+                crate::theme::ColorKey::SurfaceCardBg.from_iced(theme),
+            )),
             border: Border {
                 color: crate::theme::ColorKey::SurfaceCardBorder.from_iced(theme),
                 width: 1.0,
@@ -746,10 +761,7 @@ fn view_banner<'a>(bg: Color, icon: char, label: &str) -> Element<'a, Message> {
     );
     container(
         row![
-            text(icon.to_string())
-                .font(ICON_FONT)
-                .size(12)
-                .color(fg),
+            text(icon.to_string()).font(ICON_FONT).size(12).color(fg),
             text(label.to_string()).size(12).color(fg),
         ]
         .spacing(6)

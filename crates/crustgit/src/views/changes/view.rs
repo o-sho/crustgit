@@ -3,24 +3,22 @@
 use std::borrow::Cow;
 
 use iced::widget::{
-    button, checkbox, column, container, mouse_area, row, rule, scrollable, space, stack, text,
-    text_editor, text_input, Column, Space,
+    Column, Space, button, checkbox, column, container, mouse_area, row, rule, scrollable, space,
+    stack, text, text_editor, text_input,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
-use crate::fonts::{icons, ICON_FONT};
+use crate::fonts::{ICON_FONT, icons};
 use crate::git::status::SpecialStatus;
-use crate::i18n::{tr, TextKey};
+use crate::i18n::{TextKey, tr};
 use crate::views::{badge_container, icon_menu_button, store_last_cursor};
 
 use super::data::FileChange;
-use super::update::{
-    is_dirty_only_submodule, is_unstaged_revertable, short_submodule_commit,
-};
+use super::update::{is_dirty_only_submodule, is_unstaged_revertable, short_submodule_commit};
 use super::{
-    matches_filter, ActiveModal, ActiveTab, CachedRow, ChangesApp, ContextMenuState,
-    ContextSection, Message, ResolveMode, HEADER_ROW_HEIGHT, HEADER_TOP_MARGIN,
-    LIST_VERTICAL_PADDING, ROW_HEIGHT,
+    ActiveModal, ActiveTab, CachedRow, ChangesApp, ContextMenuState, ContextSection,
+    HEADER_ROW_HEIGHT, HEADER_TOP_MARGIN, LIST_VERTICAL_PADDING, Message, ROW_HEIGHT, ResolveMode,
+    matches_filter,
 };
 
 impl ChangesApp {
@@ -67,9 +65,10 @@ impl ChangesApp {
             layers.push(self.view_modal(modal));
         }
         if self.busy {
-            layers.push(crate::views::busy_overlay(
-                tr(self.lang(), TextKey::RunningLabel),
-            ));
+            layers.push(crate::views::busy_overlay(tr(
+                self.lang(),
+                TextKey::RunningLabel,
+            )));
         }
 
         stack(layers)
@@ -88,12 +87,21 @@ impl ChangesApp {
             text(icons::GIT_BRANCH_STAGED_CHANGES.to_string())
                 .font(ICON_FONT)
                 .size(16)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderIcon)),
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::HeaderIcon
+                )),
             text("Changes").size(16),
-            text("|").size(14).color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderSeparator)),
+            text("|").size(14).color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::HeaderSeparator
+            )),
             text(self.working_dir_display.as_str())
                 .size(14)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderPath)),
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::HeaderPath
+                )),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -102,7 +110,10 @@ impl ChangesApp {
             row1 = row1.push(space::horizontal()).push(
                 text(crate::i18n::tr(lang, crate::i18n::TextKey::LoadingLabel))
                     .size(12)
-                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextSecondary)),
+                    .color(crate::theme::color(
+                        resolved_theme,
+                        crate::theme::ColorKey::TextSecondary,
+                    )),
             );
         }
 
@@ -115,9 +126,10 @@ impl ChangesApp {
 
         let mut row2 = row![
             text("Branch:").size(13),
-            text(branch_label)
-                .size(13)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::BranchCurrent)),
+            text(branch_label).size(13).color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::BranchCurrent
+            )),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -134,7 +146,10 @@ impl ChangesApp {
             )
             .center_x(22.0)
             .center_y(20.0);
-            row2 = row2.push(crate::views::info_tooltip(icon, format!("Upstream: {upstream}")));
+            row2 = row2.push(crate::views::info_tooltip(
+                icon,
+                format!("Upstream: {upstream}"),
+            ));
         }
 
         if let Some(badge) = crate::views::ahead_behind_badge(
@@ -169,11 +184,9 @@ impl ChangesApp {
             .push(space::horizontal())
             .push(stash_btn)
             .push(
-                button(
-                    text(format!("Stashes ({})", self.snapshot.stashes.len())).size(12),
-                )
-                .padding([3, 8])
-                .on_press(Message::OpenStashManagerTodo),
+                button(text(format!("Stashes ({})", self.snapshot.stashes.len())).size(12))
+                    .padding([3, 8])
+                    .on_press(Message::OpenStashManagerTodo),
             )
             .push(
                 button(
@@ -188,11 +201,9 @@ impl ChangesApp {
                 .on_press(Message::OpenLog),
             )
             .push(
-                button(
-                    text(icons::REFRESH.to_string()).font(ICON_FONT).size(13),
-                )
-                .padding([3, 8])
-                .on_press(Message::Refresh),
+                button(text(icons::REFRESH.to_string()).font(ICON_FONT).size(13))
+                    .padding([3, 8])
+                    .on_press(Message::Refresh),
             );
 
         let mut header_col = column![row1, row2].spacing(8);
@@ -249,7 +260,8 @@ impl ChangesApp {
                     ))
                     .push({
                         let mut unlock_btn = button(
-                            text(crate::i18n::tr(lang, crate::i18n::TextKey::UnlockButton)).size(12),
+                            text(crate::i18n::tr(lang, crate::i18n::TextKey::UnlockButton))
+                                .size(12),
                         )
                         .padding([2, 6]);
                         if !self.busy {
@@ -266,12 +278,9 @@ impl ChangesApp {
         let tab_bar = self.view_tab_bar();
         header_col = header_col.push(row3).push(tab_bar);
 
-        container(header_col)
-            .width(Length::Fill)
-            .into()
+        container(header_col).width(Length::Fill).into()
     }
 }
-
 
 impl ChangesApp {
     /// ヘッダーのファイルフィルタ入力欄を描画します。
@@ -340,20 +349,21 @@ impl ChangesApp {
         let count_matching = |files: &[FileChange]| -> usize {
             files.iter().filter(|f| matches_filter(f, filter)).count()
         };
-        let push_flat = |out: &mut Vec<CachedRow>, section: ContextSection, files: &[FileChange]| {
-            let mut count = 0usize;
-            for (index, f) in files.iter().enumerate() {
-                if matches_filter(f, filter) {
-                    out.push(CachedRow::File {
-                        section,
-                        index,
-                        is_even: count.is_multiple_of(2),
-                    });
-                    count += 1;
+        let push_flat =
+            |out: &mut Vec<CachedRow>, section: ContextSection, files: &[FileChange]| {
+                let mut count = 0usize;
+                for (index, f) in files.iter().enumerate() {
+                    if matches_filter(f, filter) {
+                        out.push(CachedRow::File {
+                            section,
+                            index,
+                            is_even: count.is_multiple_of(2),
+                        });
+                        count += 1;
+                    }
                 }
-            }
-            count
-        };
+                count
+            };
         let push_section = |out: &mut Vec<CachedRow>,
                             section: ContextSection,
                             title: &'static str,
@@ -396,8 +406,11 @@ impl ChangesApp {
 
         match self.active_tab {
             ActiveTab::Unmerged => {
-                self.filtered_unmerged_count =
-                    push_flat(&mut self.cached_rows, ContextSection::Unmerged, &self.snapshot.unmerged);
+                self.filtered_unmerged_count = push_flat(
+                    &mut self.cached_rows,
+                    ContextSection::Unmerged,
+                    &self.snapshot.unmerged,
+                );
                 self.filtered_staged_count = count_matching(&self.snapshot.staged);
                 self.filtered_unstaged_count = count_matching(&self.snapshot.unstaged);
                 self.filtered_ignored_count = count_matching(&self.snapshot.ignored);
@@ -432,8 +445,11 @@ impl ChangesApp {
                 self.filtered_unmerged_count = count_matching(&self.snapshot.unmerged);
                 self.filtered_staged_count = count_matching(&self.snapshot.staged);
                 self.filtered_unstaged_count = count_matching(&self.snapshot.unstaged);
-                self.filtered_ignored_count =
-                    push_flat(&mut self.cached_rows, ContextSection::Ignored, &self.snapshot.ignored);
+                self.filtered_ignored_count = push_flat(
+                    &mut self.cached_rows,
+                    ContextSection::Ignored,
+                    &self.snapshot.ignored,
+                );
                 self.has_stageable_unstaged = self
                     .snapshot
                     .unstaged
@@ -481,38 +497,31 @@ impl ChangesApp {
             } else {
                 TextKey::NoChanges
             };
-            return container(
-                text(tr(lang, key))
-                    .size(13)
-                    .color(colors.text_muted),
-            )
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .style(crate::views::panel_container_style)
-            .into();
+            return container(text(tr(lang, key)).size(13).color(colors.text_muted))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+                .style(crate::views::panel_container_style)
+                .into();
         }
 
         // 仮想スクロール:
         // - Unmerged / Ignored タブは全行固定高さ（ROW_HEIGHT）のため O(1) 算出を使用
         // - StagedUnstaged タブはヘッダー行を含むため累積 Y 座標配列から O(log N) で算出
         let overscan = 2usize;
-        let max_effective =
-            (self.total_cached_height() - self.viewport_height.max(100.0)).max(0.0);
+        let max_effective = (self.total_cached_height() - self.viewport_height.max(100.0)).max(0.0);
         let effective_scroll = (self.scroll_offset_y - LIST_VERTICAL_PADDING)
             .max(0.0)
             .min(max_effective);
         let (start, end, top_spacer, bottom_spacer) = match self.active_tab {
-            ActiveTab::Unmerged | ActiveTab::Ignored => {
-                crate::views::compute_fixed_virtual_window(
-                    self.cached_rows.len(),
-                    ROW_HEIGHT,
-                    effective_scroll,
-                    self.viewport_height,
-                    overscan,
-                )
-            }
+            ActiveTab::Unmerged | ActiveTab::Ignored => crate::views::compute_fixed_virtual_window(
+                self.cached_rows.len(),
+                ROW_HEIGHT,
+                effective_scroll,
+                self.viewport_height,
+                overscan,
+            ),
             ActiveTab::StagedUnstaged => crate::views::compute_virtual_window_from_offsets(
                 &self.row_offsets,
                 effective_scroll,
@@ -583,21 +592,19 @@ impl ChangesApp {
                         .align_y(Alignment::Center);
 
                     if *section == ContextSection::Staged {
-                        let mut btn = button(
-                            text(icons::MINUS.to_string()).font(ICON_FONT).size(13),
-                        )
-                        .padding([0, 6])
-                        .style(section_action_button_style);
+                        let mut btn =
+                            button(text(icons::MINUS.to_string()).font(ICON_FONT).size(13))
+                                .padding([0, 6])
+                                .style(section_action_button_style);
                         if !self.busy && !is_filtering && !self.snapshot.staged.is_empty() {
                             btn = btn.on_press(Message::MenuUnstageAll);
                         }
                         header_row = header_row.push(btn);
                     } else if *section == ContextSection::Unstaged {
-                        let mut btn = button(
-                            text(icons::PLUS.to_string()).font(ICON_FONT).size(13),
-                        )
-                        .padding([0, 6])
-                        .style(section_action_button_style);
+                        let mut btn =
+                            button(text(icons::PLUS.to_string()).font(ICON_FONT).size(13))
+                                .padding([0, 6])
+                                .style(section_action_button_style);
                         if !self.busy && !is_filtering && self.has_stageable_unstaged {
                             btn = btn.on_press(Message::MenuStageAll);
                         }
@@ -678,7 +685,6 @@ impl ChangesApp {
             .into()
     }
 }
-
 
 /// タブバー用の切り替えボタンを構築します（アクティブ状態に応じて背景色・枠線を変更）。
 fn tab_button<'a>(
@@ -829,7 +835,6 @@ pub(super) fn format_continuous_path_parts(
     }
 }
 
-
 impl ChangesApp {
     /// ファイル一覧の 1 行分（ステータスコード・連続相対パス・リネーム元・Submodule 情報）を描画します。
     fn view_file_row<'a>(
@@ -957,7 +962,6 @@ impl ChangesApp {
     }
 }
 
-
 impl ChangesApp {
     /// 画面下部のフッター領域（リサイズ用スプリッター・コミットメッセージ入力・Amend/New Branch/Commit ボタン）を描画します。
     fn view_footer(&self) -> Element<'_, Message> {
@@ -965,24 +969,22 @@ impl ChangesApp {
         let mut col = Column::new().spacing(6).width(Length::Fill);
 
         // コミットメッセージ履歴モーダルを開くボタン
-        let history_btn = button(
-            text(icons::HISTORY.to_string()).font(ICON_FONT).size(14),
-        )
-        .padding([4, 8])
-        .on_press(Message::OpenCommitHistory);
+        let history_btn = button(text(icons::HISTORY.to_string()).font(ICON_FONT).size(14))
+            .padding([4, 8])
+            .on_press(Message::OpenCommitHistory);
 
         // エディタ高さ調整用の水平スプリッターハンドル
         let splitter = mouse_area(
             container(
-                container(Space::new().width(36.0).height(2.0)).style(|theme| {
-                    container::Style {
-                        background: Some(Background::Color(crate::theme::ColorKey::SplitterHandle.from_iced(theme))),
-                        border: Border {
-                            radius: 1.0.into(),
-                            ..Default::default()
-                        },
+                container(Space::new().width(36.0).height(2.0)).style(|theme| container::Style {
+                    background: Some(Background::Color(
+                        crate::theme::ColorKey::SplitterHandle.from_iced(theme),
+                    )),
+                    border: Border {
+                        radius: 1.0.into(),
                         ..Default::default()
-                    }
+                    },
+                    ..Default::default()
                 }),
             )
             .width(Length::Fill)
@@ -1009,15 +1011,17 @@ impl ChangesApp {
         // 複数行対応のコミットボディ入力欄（フッター内の残余高さを埋める Fill 要素）
         col = col.push(
             container(
-                crate::views::components::multiline_editor::scrollable_text_editor(&self.commit_body)
-                    .placeholder(tr(lang, TextKey::CommitMessagePlaceholder))
-                    .on_action(Message::CommitBodyAction)
-                    .size(13)
-                    .style(|theme: &iced::Theme, status| {
-                        let mut s = text_editor::default(theme, status);
-                        s.border.width = 0.0;
-                        s
-                    }),
+                crate::views::components::multiline_editor::scrollable_text_editor(
+                    &self.commit_body,
+                )
+                .placeholder(tr(lang, TextKey::CommitMessagePlaceholder))
+                .on_action(Message::CommitBodyAction)
+                .size(13)
+                .style(|theme: &iced::Theme, status| {
+                    let mut s = text_editor::default(theme, status);
+                    s.border.width = 0.0;
+                    s
+                }),
             )
             .width(Length::Fill)
             .height(Length::Fill)
@@ -1058,23 +1062,16 @@ impl ChangesApp {
         }
 
         // フッター最下段: 履歴ボタン / Amend / New Branch / Commit / Commit & Push ボタン行
-        let mut action_row = row![
-            history_btn,
-            amend_cb,
-            new_branch_cb,
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
+        let mut action_row = row![history_btn, amend_cb, new_branch_cb,]
+            .spacing(10)
+            .align_y(Alignment::Center);
 
         if new_branch_checked {
             action_row = action_row.push(
-                text_input(
-                    "Branch name",
-                    &self.new_branch_name,
-                )
-                .on_input(Message::NewBranchNameChanged)
-                .width(160.0)
-                .size(13),
+                text_input("Branch name", &self.new_branch_name)
+                    .on_input(Message::NewBranchNameChanged)
+                    .width(160.0)
+                    .size(13),
             );
         }
 
@@ -1107,7 +1104,6 @@ impl ChangesApp {
     }
 }
 
-
 impl ChangesApp {
     /// 右クリックコンテキストメニューのオーバーレイを描画します（セクション種別・選択数に応じて項目を出し分け）。
     fn view_context_menu<'a>(&'a self, menu: &'a ContextMenuState) -> Element<'a, Message> {
@@ -1116,7 +1112,11 @@ impl ChangesApp {
         let mut sep_count = 0usize;
 
         let is_single = menu.paths.len() == 1;
-        let single_path = if is_single { Some(menu.paths[0].clone()) } else { None };
+        let single_path = if is_single {
+            Some(menu.paths[0].clone())
+        } else {
+            None
+        };
 
         // 共通メニュー項目（Diff / Log / Open in Explorer / パスコピー）を追加するクロージャ
         let push_common_refs = |mut items: Column<'a, Message>, count: &mut usize| {
@@ -1171,18 +1171,18 @@ impl ChangesApp {
             ContextSection::Unmerged => {
                 let mut has_top_items = false;
                 if let Some(p) = single_path.clone()
-                    && menu.can_merge {
-                        items = items.push(icon_menu_button(
-                            icons::MERGE,
-                            "Merge",
-                            Message::MenuMerge(p),
-                        ));
-                        item_count += 1;
-                        has_top_items = true;
-                    }
+                    && menu.can_merge
+                {
+                    items = items.push(icon_menu_button(
+                        icons::MERGE,
+                        "Merge",
+                        Message::MenuMerge(p),
+                    ));
+                    item_count += 1;
+                    has_top_items = true;
+                }
                 if !self.busy {
-                    let is_rebasing =
-                        self.snapshot.special_status == Some(SpecialStatus::Rebasing);
+                    let is_rebasing = self.snapshot.special_status == Some(SpecialStatus::Rebasing);
                     let ours_label = if is_rebasing {
                         "Resolve Ours (Upstream)"
                     } else {
@@ -1342,17 +1342,17 @@ impl ChangesApp {
         }
 
         // クリック位置にメニューカードを配置（画面端で見切れないようクランプ）し、背景クリックでメニューを閉じる
-        let card = container(items)
-            .padding(4)
-            .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::MenuBg.from_iced(theme))),
-                border: Border {
-                    color: crate::theme::ColorKey::MenuBorder.from_iced(theme),
-                    width: 1.0,
-                    radius: 4.0.into(),
-                },
-                ..Default::default()
-            });
+        let card = container(items).padding(4).style(|theme| container::Style {
+            background: Some(Background::Color(
+                crate::theme::ColorKey::MenuBg.from_iced(theme),
+            )),
+            border: Border {
+                color: crate::theme::ColorKey::MenuBorder.from_iced(theme),
+                width: 1.0,
+                radius: 4.0.into(),
+            },
+            ..Default::default()
+        });
 
         let menu_w = 218.0_f32;
         let menu_h = (item_count as f32) * 28.0 + (sep_count as f32) * 9.0 + 12.0;
@@ -1361,10 +1361,7 @@ impl ChangesApp {
         let x = menu.position.x.clamp(4.0, max_x);
         let y = menu.position.y.clamp(4.0, max_y);
 
-        let positioned = column![
-            Space::new().height(y),
-            row![Space::new().width(x), card],
-        ];
+        let positioned = column![Space::new().height(y), row![Space::new().width(x), card],];
 
         mouse_area(
             container(positioned)
@@ -1377,7 +1374,6 @@ impl ChangesApp {
     }
 }
 
-
 impl ChangesApp {
     /// 画面内モーダル（削除確認・Revert 確認・コミット履歴・エラー表示・Stash 作成）を描画します。
     fn view_modal<'a>(&'a self, modal: &'a ActiveModal) -> Element<'a, Message> {
@@ -1387,11 +1383,7 @@ impl ChangesApp {
                 return crate::views::message_modal(
                     crate::views::ModalSeverity::Warning,
                     "Confirm Delete",
-                    text(format!(
-                        "Delete selected {} file(s)?",
-                        state.paths.len()
-                    ))
-                    .size(13),
+                    text(format!("Delete selected {} file(s)?", state.paths.len())).size(13),
                     420.0,
                     None,
                     vec![
@@ -1546,7 +1538,8 @@ impl ChangesApp {
                     container(scrollable(list).height(Length::Shrink)).max_height(240.0),
                     row![
                         space::horizontal(),
-                        button(text(tr(self.lang(), TextKey::CloseButton))).on_press(Message::CloseModal),
+                        button(text(tr(self.lang(), TextKey::CloseButton)))
+                            .on_press(Message::CloseModal),
                     ],
                 ]
                 .spacing(12)
@@ -1581,12 +1574,8 @@ impl ChangesApp {
                 let body = column![
                     text(tr(self.lang(), TextKey::SubmoduleConflictResolvedHint)).size(13),
                     container(
-                        scrollable(
-                            text(path_list)
-                                .font(crate::fonts::mono_font())
-                                .size(12),
-                        )
-                        .height(Length::Shrink),
+                        scrollable(text(path_list).font(crate::fonts::mono_font()).size(12),)
+                            .height(Length::Shrink),
                     )
                     .max_height(160.0),
                 ]
@@ -1610,14 +1599,14 @@ impl ChangesApp {
             ActiveModal::ResolveCurrentMarkersConfirm { marked_paths, .. } => {
                 let path_list = marked_paths.join("\n");
                 let body = column![
-                    text(tr(self.lang(), TextKey::ConfirmResolveCurrentMarkersMessage)).size(13),
+                    text(tr(
+                        self.lang(),
+                        TextKey::ConfirmResolveCurrentMarkersMessage
+                    ))
+                    .size(13),
                     container(
-                        scrollable(
-                            text(path_list)
-                                .font(crate::fonts::mono_font())
-                                .size(12),
-                        )
-                        .height(Length::Shrink),
+                        scrollable(text(path_list).font(crate::fonts::mono_font()).size(12),)
+                            .height(Length::Shrink),
                     )
                     .max_height(200.0),
                 ]
@@ -1647,7 +1636,6 @@ impl ChangesApp {
         crate::views::modal_backdrop(card)
     }
 }
-
 
 /// ファイル一覧描画で共通利用する解決済みテーマカラー群（`view_file_list()` ごとに1回だけ算出）。
 struct FileRowColors {
@@ -1703,7 +1691,6 @@ pub(super) fn status_code_color(code: &str) -> Color {
     let colors = FileRowColors::from_theme(crate::theme::current_resolved_theme());
     status_code_color_with_colors(code, &colors)
 }
-
 
 /// 通常時（スプリッター非ドラッグ中）のイベントフィルタ。
 /// `CursorMoved` は座標保存のみに留めて `None` を返し、画面全体の再構築を抑止します。

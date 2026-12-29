@@ -131,10 +131,11 @@ pub(super) fn fetch_remote_tags(working_dir: &Path, remote: &str) -> Option<Hash
     let mut set = HashSet::new();
     for line in text.lines() {
         if let Some((_, r)) = line.split_once('\t')
-            && let Some(tag) = r.strip_prefix("refs/tags/") {
-                let tag_name = tag.strip_suffix("^{}").unwrap_or(tag);
-                set.insert(tag_name.to_string());
-            }
+            && let Some(tag) = r.strip_prefix("refs/tags/")
+        {
+            let tag_name = tag.strip_suffix("^{}").unwrap_or(tag);
+            set.insert(tag_name.to_string());
+        }
     }
     Some(set)
 }
@@ -200,17 +201,16 @@ fn detect_detached_head(working_dir: &Path, snap: &BranchTagSnapshot) -> Option<
         return None;
     }
     let hash = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if hash.is_empty() {
-        None
-    } else {
-        Some(hash)
-    }
+    if hash.is_empty() { None } else { Some(hash) }
 }
 
 /// 指定リモートの `remote.<remote>.fetch` が single-branch 設定かどうかを判定します。
 /// `remote.<remote>.fetch` が未設定（空・終了コード 1 等）でも、`remote.<remote>.url` が
 /// 非空で存在する場合はタグ指定の `--single-branch` クローン等とみなして `Some(remote)` を返します。
-pub(super) fn detect_single_branch_remote(working_dir: &Path, remote: Option<&str>) -> Option<String> {
+pub(super) fn detect_single_branch_remote(
+    working_dir: &Path,
+    remote: Option<&str>,
+) -> Option<String> {
     let remote = remote?;
     if validate_remote_name(remote).is_err() {
         return None;
@@ -272,11 +272,7 @@ fn read_init_default_branch(working_dir: &Path) -> Option<String> {
         return None;
     }
     let val = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if val.is_empty() {
-        None
-    } else {
-        Some(val)
-    }
+    if val.is_empty() { None } else { Some(val) }
 }
 
 /// `git for-each-ref` 出力をパースして `BranchTagSnapshot` を構築します。
@@ -434,7 +430,9 @@ pub(super) fn cmp_ref_name(a: &str, b: &str) -> std::cmp::Ordering {
             (Some(_), None) => return std::cmp::Ordering::Greater,
             (Some((tok_a, rest_a)), Some((tok_b, rest_b))) => {
                 let ord = match (tok_a, tok_b) {
-                    (Token::Num(na), Token::Num(nb)) => na.len().cmp(&nb.len()).then_with(|| na.cmp(nb)),
+                    (Token::Num(na), Token::Num(nb)) => {
+                        na.len().cmp(&nb.len()).then_with(|| na.cmp(nb))
+                    }
                     (Token::Char(ca), Token::Char(cb)) => ca.cmp(&cb),
                     (Token::Num(_), Token::Char(cb)) => '0'.cmp(&cb),
                     (Token::Char(ca), Token::Num(_)) => ca.cmp(&'0'),
@@ -484,9 +482,10 @@ fn resolve_default_local_branch(snap: &BranchTagSnapshot) -> Option<String> {
     }
 
     if let Some(init_def) = &snap.init_default_branch
-        && has_local(init_def) {
-            return Some(init_def.clone());
-        }
+        && has_local(init_def)
+    {
+        return Some(init_def.clone());
+    }
 
     for candidate in ["main", "master"] {
         if has_local(candidate) {
@@ -556,9 +555,10 @@ pub(super) fn parse_track_counts(track: &str) -> (u32, u32) {
                 ahead = n;
             }
         } else if let Some(rest) = p.strip_prefix("behind ")
-            && let Ok(n) = rest.trim().parse::<u32>() {
-                behind = n;
-            }
+            && let Ok(n) = rest.trim().parse::<u32>()
+        {
+            behind = n;
+        }
     }
     (ahead, behind)
 }

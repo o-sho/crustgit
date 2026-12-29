@@ -5,19 +5,17 @@
 
 use std::path::{Path, PathBuf};
 
-use iced::keyboard::{self, key::Named, Key};
-use iced::widget::{
-    button, column, container, row, rule, scrollable, space, text, Space,
-};
+use iced::keyboard::{self, Key, key::Named};
+use iced::widget::{Space, button, column, container, row, rule, scrollable, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Subscription, Task};
 
-use crate::fonts::{icons, ICON_FONT};
+use crate::fonts::{ICON_FONT, icons};
 use crate::git::command::strip_unc_prefix;
 use crate::git::constants::EMPTY_TREE_HASH;
 use crate::git::output::decode_git_output;
 use crate::git::repo::GitRepo;
-use crate::i18n::{tr, Lang, TextKey};
-use crate::views::{badge_container, WORKING_TREE_REV};
+use crate::i18n::{Lang, TextKey, tr};
+use crate::views::{WORKING_TREE_REV, badge_container};
 
 /// Submodule Diff 画面のデフォルトウィンドウ幅。
 const DEFAULT_WINDOW_WIDTH: f32 = 560.0;
@@ -156,18 +154,17 @@ impl SubmoduleDiffViewApp {
     /// 親プロセスから独立したサブモジュール自身の `changes` / `logs` 画面を起動します。
     fn spawn_submodule_action(&self, action: &str) {
         let submod_dir = strip_unc_prefix(&self.req.working_dir.join(&self.req.path));
-        let mut args: Vec<std::ffi::OsString> =
-            vec![action.into(), submod_dir.into_os_string()];
+        let mut args: Vec<std::ffi::OsString> = vec![action.into(), submod_dir.into_os_string()];
         if action == "logs"
             && let Some(hash) = self
                 .data
                 .as_ref()
                 .and_then(|d| d.right_commit.as_ref().map(|c| c.full_hash.as_str()))
                 .filter(|h| !h.is_empty() && *h != EMPTY_TREE_HASH)
-            {
-                args.push("--target".into());
-                args.push(hash.into());
-            }
+        {
+            args.push("--target".into());
+            args.push(hash.into());
+        }
         let _ = crate::process::spawn_self_detached_null_stdio(&args, None);
     }
 
@@ -209,11 +206,17 @@ impl SubmoduleDiffViewApp {
                 text(icons::DIFF.to_string())
                     .font(ICON_FONT)
                     .size(16)
-                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderIcon)),
-                text("Submodule Diff").size(16).font(crate::fonts::ui_bold_font()),
-                text("|")
-                    .size(14)
-                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderSeparator)),
+                    .color(crate::theme::color(
+                        resolved_theme,
+                        crate::theme::ColorKey::HeaderIcon
+                    )),
+                text("Submodule Diff")
+                    .size(16)
+                    .font(crate::fonts::ui_bold_font()),
+                text("|").size(14).color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::HeaderSeparator
+                )),
                 text(&self.req.path).size(14),
             ]
             .spacing(8)
@@ -222,16 +225,15 @@ impl SubmoduleDiffViewApp {
         .width(Length::Fill);
 
         let body: Element<'_, Message> = if self.loading {
-            container(
-                text("Loading...")
-                    .size(13)
-                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)),
-            )
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill)
-                .into()
+            container(text("Loading...").size(13).color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::TextMuted,
+            )))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into()
         } else if let Some(data) = &self.data {
             let mut content = column![].spacing(8).width(Length::Fill);
 
@@ -240,7 +242,10 @@ impl SubmoduleDiffViewApp {
                 let warn_banner = badge_container(
                     text(tr(self.lang, TextKey::SubmoduleNotInitialized))
                         .size(12)
-                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
+                        .color(crate::theme::color(
+                            resolved_theme,
+                            crate::theme::ColorKey::TextOnBadge,
+                        )),
                     crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg),
                 )
                 .padding([4, 8]);
@@ -262,7 +267,11 @@ impl SubmoduleDiffViewApp {
                 let mut from_row = row![text(format!("From ({}):", self.req.left_label)).size(13)]
                     .spacing(6)
                     .align_y(Alignment::Center);
-                if let Some(c) = data.left_commit.as_ref().filter(|c| !c.full_hash.is_empty()) {
+                if let Some(c) = data
+                    .left_commit
+                    .as_ref()
+                    .filter(|c| !c.full_hash.is_empty())
+                {
                     from_row = from_row.push(copy_icon_button(c.full_hash.clone()));
                 }
                 content = content.push(from_row);
@@ -274,7 +283,11 @@ impl SubmoduleDiffViewApp {
                 let mut to_row = row![text(format!("To ({}):", self.req.right_label)).size(13)]
                     .spacing(6)
                     .align_y(Alignment::Center);
-                if let Some(c) = data.right_commit.as_ref().filter(|c| !c.full_hash.is_empty()) {
+                if let Some(c) = data
+                    .right_commit
+                    .as_ref()
+                    .filter(|c| !c.full_hash.is_empty())
+                {
                     to_row = to_row.push(copy_icon_button(c.full_hash.clone()));
                 }
                 content = content.push(to_row);
@@ -291,7 +304,10 @@ impl SubmoduleDiffViewApp {
                                 copy_icon_button(c.full_hash.clone()),
                                 text(tr(self.lang, TextKey::SubmoduleNoPointerChange))
                                     .size(12)
-                                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)),
+                                    .color(crate::theme::color(
+                                        resolved_theme,
+                                        crate::theme::ColorKey::TextMuted
+                                    )),
                             ]
                             .spacing(8)
                             .align_y(Alignment::Center),
@@ -315,10 +331,15 @@ impl SubmoduleDiffViewApp {
                     None => {
                         content = content.push(
                             row![
-                                text("Commit: (none)").font(crate::fonts::mono_font()).size(13),
+                                text("Commit: (none)")
+                                    .font(crate::fonts::mono_font())
+                                    .size(13),
                                 text(tr(self.lang, TextKey::SubmoduleNoPointerChange))
                                     .size(12)
-                                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted)),
+                                    .color(crate::theme::color(
+                                        resolved_theme,
+                                        crate::theme::ColorKey::TextMuted
+                                    )),
                             ]
                             .spacing(8)
                             .align_y(Alignment::Center),
@@ -337,10 +358,14 @@ impl SubmoduleDiffViewApp {
                         text(icons::WARNING.to_string())
                             .font(ICON_FONT)
                             .size(12)
-                            .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
-                        text(badge_text)
-                            .size(12)
-                            .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
+                            .color(crate::theme::color(
+                                resolved_theme,
+                                crate::theme::ColorKey::TextOnBadge
+                            )),
+                        text(badge_text).size(12).color(crate::theme::color(
+                            resolved_theme,
+                            crate::theme::ColorKey::TextOnBadge
+                        )),
                     ]
                     .spacing(4)
                     .align_y(Alignment::Center),
@@ -396,28 +421,18 @@ impl SubmoduleDiffViewApp {
             .on_press(Message::Close);
 
         let footer = container(
-            row![
-                changes_btn,
-                logs_btn,
-                space::horizontal(),
-                close_btn,
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
+            row![changes_btn, logs_btn, space::horizontal(), close_btn,]
+                .spacing(6)
+                .align_y(Alignment::Center),
         )
         .width(Length::Fill);
 
-        column![
-            header,
-            body,
-            rule::horizontal(1),
-            footer,
-        ]
-        .spacing(10)
-        .padding(12)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        column![header, body, rule::horizontal(1), footer,]
+            .spacing(10)
+            .padding(12)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 }
 
@@ -452,21 +467,24 @@ fn copy_icon_button<'a>(value: String) -> Element<'a, Message> {
 
 /// パネル横幅いっぱいの背景色付き帯としてテキストを描画します。
 fn render_full_width_band<'a>(bg: Color, fg: Color, content: String) -> Element<'a, Message> {
-    container(text(content).font(crate::fonts::mono_font()).size(13).color(fg))
-        .width(Length::Fill)
-        .padding([4, 8])
-        .style(move |_theme| container::Style {
-            background: Some(Background::Color(bg)),
-            border: Border {
-                radius: 2.0.into(),
-                ..Default::default()
-            },
+    container(
+        text(content)
+            .font(crate::fonts::mono_font())
+            .size(13)
+            .color(fg),
+    )
+    .width(Length::Fill)
+    .padding([4, 8])
+    .style(move |_theme| container::Style {
+        background: Some(Background::Color(bg)),
+        border: Border {
+            radius: 2.0.into(),
             ..Default::default()
-        })
-        .into()
+        },
+        ..Default::default()
+    })
+    .into()
 }
-
-
 
 /// 未初期化（またはディレクトリ不在）の警告バナーを表示すべきか判定します。
 ///
@@ -538,8 +556,7 @@ fn load_submodule_diff_data(req: &SubmoduleDiffRequest) -> SubmoduleDiffData {
     let is_initialized = submod_dir.is_dir() && submod_dir.join(".git").exists();
 
     let left_hash = resolve_gitlink_hash(&req.working_dir, &submod_dir, &req.path, &req.left_rev);
-    let right_hash =
-        resolve_gitlink_hash(&req.working_dir, &submod_dir, &req.path, &req.right_rev);
+    let right_hash = resolve_gitlink_hash(&req.working_dir, &submod_dir, &req.path, &req.right_rev);
 
     let left_commit = left_hash.map(|h| fetch_commit_info(&submod_dir, is_initialized, h));
     let right_commit = right_hash.map(|h| fetch_commit_info(&submod_dir, is_initialized, h));
@@ -574,7 +591,8 @@ fn resolve_gitlink_hash(
         if !submod_dir.is_dir() || !submod_dir.join(".git").exists() {
             return None;
         }
-        let out = GitRepo::new(submod_dir).command(false)
+        let out = GitRepo::new(submod_dir)
+            .command(false)
             .args(["rev-parse", "HEAD"])
             .output()
             .ok()?;
@@ -586,7 +604,8 @@ fn resolve_gitlink_hash(
     }
     // ステージ領域（インデックス）は親リポジトリの ls-files から取得
     if rev == ":0" {
-        let out = GitRepo::new(repo_dir).command(false)
+        let out = GitRepo::new(repo_dir)
+            .command(false)
             .args(["ls-files", "-s", "--", path])
             .output()
             .ok()?;
@@ -597,7 +616,8 @@ fn resolve_gitlink_hash(
         return parse_ls_files_hash(&text);
     }
     // その他のリビジョンは親リポジトリの ls-tree から取得
-    let out = GitRepo::new(repo_dir).command(false)
+    let out = GitRepo::new(repo_dir)
+        .command(false)
         .args(["ls-tree", rev, "--", path])
         .output()
         .ok()?;
@@ -637,7 +657,8 @@ fn fetch_commit_info(
 ) -> SubmoduleCommitInfo {
     let short_hash: String = full_hash.chars().take(7).collect();
     let (author, date, subject) = if is_initialized {
-        GitRepo::new(submod_dir).command(false)
+        GitRepo::new(submod_dir)
+            .command(false)
             .args([
                 "log",
                 "-1",
@@ -676,7 +697,8 @@ fn parse_commit_log_output(stdout: &str) -> (String, String, String) {
 
 /// サブモジュール内の Working Tree 変更件数（Modified / Untracked）を取得します。
 fn fetch_working_tree_counts(submod_dir: &Path) -> WorkingTreeCounts {
-    let Ok(out) = GitRepo::new(submod_dir).command(false)
+    let Ok(out) = GitRepo::new(submod_dir)
+        .command(false)
         .args(["--no-optional-locks", "status", "--porcelain"])
         .output()
     else {
@@ -754,10 +776,7 @@ mod tests {
         let counts = parse_porcelain_counts(porcelain);
         assert_eq!(counts.modified_count, 2);
         assert_eq!(counts.untracked_count, 2);
-        assert_eq!(
-            format_wt_badge_text(counts),
-            "Modified: 2 / Untracked: 2"
-        );
+        assert_eq!(format_wt_badge_text(counts), "Modified: 2 / Untracked: 2");
 
         // 変更のみの場合
         let only_mod = parse_porcelain_counts(" M src/lib.rs\n");

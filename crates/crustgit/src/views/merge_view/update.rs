@@ -1,7 +1,7 @@
 //! 内蔵簡易 Merge ビューアの Elm `update` およびイベント購読。
 
-use iced::widget::{operation, text_editor};
 use iced::Task;
+use iced::widget::{operation, text_editor};
 
 use super::{ConflictResolution, ConflictResolutionKind, MergeChunk, MergeViewApp, Message};
 
@@ -15,7 +15,10 @@ impl MergeViewApp {
         self.scroll_offset_y = target_y;
         operation::scroll_to(
             self.scroll_id.clone(),
-            operation::AbsoluteOffset { x: 0.0, y: target_y },
+            operation::AbsoluteOffset {
+                x: 0.0,
+                y: target_y,
+            },
         )
     }
 
@@ -31,32 +34,33 @@ impl MergeViewApp {
                         resolution,
                         ..
                     } = chunk
-                        && *index == target_idx {
-                            match kind {
-                                ConflictResolutionKind::Ours => {
-                                    *resolution = Some(ConflictResolution::Ours);
-                                }
-                                ConflictResolutionKind::Theirs => {
-                                    *resolution = Some(ConflictResolution::Theirs);
-                                }
-                                ConflictResolutionKind::Both => {
-                                    *resolution = Some(ConflictResolution::Both);
-                                }
-                                ConflictResolutionKind::Manual => {
-                                    let mut initial = ours.join("\n");
-                                    if !theirs.is_empty() {
-                                        if !initial.is_empty() {
-                                            initial.push('\n');
-                                        }
-                                        initial.push_str(&theirs.join("\n"));
-                                    }
-                                    self.manual_editors
-                                        .insert(target_idx, text_editor::Content::with_text(&initial));
-                                    *resolution = Some(ConflictResolution::Manual(initial));
-                                }
+                        && *index == target_idx
+                    {
+                        match kind {
+                            ConflictResolutionKind::Ours => {
+                                *resolution = Some(ConflictResolution::Ours);
                             }
-                            break;
+                            ConflictResolutionKind::Theirs => {
+                                *resolution = Some(ConflictResolution::Theirs);
+                            }
+                            ConflictResolutionKind::Both => {
+                                *resolution = Some(ConflictResolution::Both);
+                            }
+                            ConflictResolutionKind::Manual => {
+                                let mut initial = ours.join("\n");
+                                if !theirs.is_empty() {
+                                    if !initial.is_empty() {
+                                        initial.push('\n');
+                                    }
+                                    initial.push_str(&theirs.join("\n"));
+                                }
+                                self.manual_editors
+                                    .insert(target_idx, text_editor::Content::with_text(&initial));
+                                *resolution = Some(ConflictResolution::Manual(initial));
+                            }
                         }
+                        break;
+                    }
                 }
                 self.rebuild_layout_cache();
                 Task::none()
@@ -69,10 +73,11 @@ impl MergeViewApp {
                         if let MergeChunk::Conflict {
                             index, resolution, ..
                         } = chunk
-                            && *index == target_idx {
-                                *resolution = Some(ConflictResolution::Manual(updated_text));
-                                break;
-                            }
+                            && *index == target_idx
+                        {
+                            *resolution = Some(ConflictResolution::Manual(updated_text));
+                            break;
+                        }
                     }
                 }
                 Task::none()
@@ -111,7 +116,13 @@ impl MergeViewApp {
             }
             Message::RequestReloadZdiff3 => {
                 let has_edits = self.chunks.iter().any(|c| {
-                    matches!(c, MergeChunk::Conflict { resolution: Some(_), .. })
+                    matches!(
+                        c,
+                        MergeChunk::Conflict {
+                            resolution: Some(_),
+                            ..
+                        }
+                    )
                 });
                 if has_edits {
                     self.confirm_zdiff3 = true;

@@ -40,7 +40,12 @@ pub fn decode_git_output(bytes: &[u8]) -> String {
 /// `stderr` が空であれば `stdout` へフォールバックし、それも空であれば
 /// 終了コード付きの汎用エラー文言を返します。
 pub fn format_git_command_error(output: &std::process::Output, context: &str) -> String {
-    format_git_output_error(&output.stderr, &output.stdout, output.status.code(), context)
+    format_git_output_error(
+        &output.stderr,
+        &output.stdout,
+        output.status.code(),
+        context,
+    )
 }
 
 /// UI 表示用テキストをサニタイズします。
@@ -106,11 +111,21 @@ mod tests {
     #[test]
     fn test_format_git_output_error_fallback() {
         assert_eq!(
-            format_git_output_error(b"fatal: bad revision\n", b"ignored stdout", Some(128), "git log"),
+            format_git_output_error(
+                b"fatal: bad revision\n",
+                b"ignored stdout",
+                Some(128),
+                "git log"
+            ),
             "fatal: bad revision"
         );
         assert_eq!(
-            format_git_output_error(b"   \n", b"CONFLICT (content): Merge conflict\n", Some(1), "git revert"),
+            format_git_output_error(
+                b"   \n",
+                b"CONFLICT (content): Merge conflict\n",
+                Some(1),
+                "git revert"
+            ),
             "CONFLICT (content): Merge conflict"
         );
         assert_eq!(

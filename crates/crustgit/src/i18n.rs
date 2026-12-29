@@ -425,12 +425,8 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::ForceDeleteButton) => "Force Delete (-D)",
         (Lang::Ja, TextKey::FastForwardPull) => "Fast-forward pull (切り替えずに最新化)",
         (Lang::En, TextKey::FastForwardPull) => "Fast-forward pull (update without switching)",
-        (Lang::Ja, TextKey::CreateLocalBranchNoSwitch) => {
-            "Create local branch (切り替えずに作成)"
-        }
-        (Lang::En, TextKey::CreateLocalBranchNoSwitch) => {
-            "Create local branch (without switching)"
-        }
+        (Lang::Ja, TextKey::CreateLocalBranchNoSwitch) => "Create local branch (切り替えずに作成)",
+        (Lang::En, TextKey::CreateLocalBranchNoSwitch) => "Create local branch (without switching)",
         (Lang::Ja, TextKey::SwitchDetachedPreview) => "Switch (Detached HEAD / 確認用)",
         (Lang::En, TextKey::SwitchDetachedPreview) => "Switch (Detached HEAD / inspect only)",
         // 9.1 共通
@@ -458,7 +454,9 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::Ja, TextKey::PushTagsLabel) => "--tags (タグも含めてPushする)",
         (Lang::En, TextKey::PushTagsLabel) => "--tags (Include tags when pushing)",
         (Lang::Ja, TextKey::PushSetUpstreamLabel) => "--set-upstream (追跡ブランチを設定する)",
-        (Lang::En, TextKey::PushSetUpstreamLabel) => "--set-upstream (Set upstream tracking branch)",
+        (Lang::En, TextKey::PushSetUpstreamLabel) => {
+            "--set-upstream (Set upstream tracking branch)"
+        }
         (Lang::Ja, TextKey::PushForceWarning) => {
             "強制Pushはリモートの履歴を上書きします。続行しますか？"
         }
@@ -545,9 +543,7 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::InitRepoDesc) => "Initialize an empty Git repository (git init).",
         (Lang::Ja, TextKey::FetchAllLabel) => "--all (すべてのリモートから取得する)",
         (Lang::En, TextKey::FetchAllLabel) => "--all (fetch all remotes)",
-        (Lang::Ja, TextKey::FetchPruneLabel) => {
-            "--prune (リモートで削除済みの追跡参照を掃除する)"
-        }
+        (Lang::Ja, TextKey::FetchPruneLabel) => "--prune (リモートで削除済みの追跡参照を掃除する)",
         (Lang::En, TextKey::FetchPruneLabel) => {
             "--prune (remove obsolete remote-tracking references)"
         }
@@ -624,9 +620,7 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::Ja, TextKey::CloneSubmodulesLabel) => {
             "--recurse-submodules (サブモジュールもクローン)"
         }
-        (Lang::En, TextKey::CloneSubmodulesLabel) => {
-            "--recurse-submodules (Clone submodules)"
-        }
+        (Lang::En, TextKey::CloneSubmodulesLabel) => "--recurse-submodules (Clone submodules)",
         (Lang::Ja, TextKey::CloneSparseCheckoutLabel) => {
             "--sparse (必要なフォルダだけを取得 / Sparse checkout)"
         }
@@ -649,19 +643,11 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::PullRecurseSubmodulesLabel) => {
             "--recurse-submodules (Update submodules)"
         }
-        (Lang::Ja, TextKey::PushForceWithLeaseLabel) => {
-            "--force-with-lease (強制Push)"
-        }
+        (Lang::Ja, TextKey::PushForceWithLeaseLabel) => "--force-with-lease (強制Push)",
         (Lang::En, TextKey::PushForceWithLeaseLabel) => "--force-with-lease (Force push)",
-        (Lang::Ja, TextKey::MergeNoCommitLabel) => {
-            "--no-commit (取り込み後、コミットせず確認する)"
-        }
-        (Lang::En, TextKey::MergeNoCommitLabel) => {
-            "--no-commit (Stage changes without committing)"
-        }
-        (Lang::Ja, TextKey::MergeSquashLabel) => {
-            "--squash (相手の変更を1つにまとめて取り込む)"
-        }
+        (Lang::Ja, TextKey::MergeNoCommitLabel) => "--no-commit (取り込み後、コミットせず確認する)",
+        (Lang::En, TextKey::MergeNoCommitLabel) => "--no-commit (Stage changes without committing)",
+        (Lang::Ja, TextKey::MergeSquashLabel) => "--squash (相手の変更を1つにまとめて取り込む)",
         (Lang::En, TextKey::MergeSquashLabel) => "--squash (Combine commits into one)",
         // Stash 機能
         (Lang::Ja, TextKey::StashIncludeUntracked) => "-u (未追跡ファイルも含める)",
@@ -775,9 +761,7 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::Ja, TextKey::SubmoduleRecursiveLabel) => {
             "--recursive (入れ子のサブモジュールも対象にする)"
         }
-        (Lang::En, TextKey::SubmoduleRecursiveLabel) => {
-            "--recursive (Include nested submodules)"
-        }
+        (Lang::En, TextKey::SubmoduleRecursiveLabel) => "--recursive (Include nested submodules)",
         (Lang::Ja, TextKey::SparseCustomPatternsWarning) => {
             "カスタムパターン (*, ?, ! 等) が検出されました。このまま適用すると既存パターンが上書きされます。"
         }
@@ -823,12 +807,8 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::NoMergeResolutionChanges) => {
             "No manual edits in this merge commit (clean merge)."
         }
-        (Lang::Ja, TextKey::IncludeDiffFromPrevCommit) => {
-            "直前のコミットからの差分も含める"
-        }
-        (Lang::En, TextKey::IncludeDiffFromPrevCommit) => {
-            "Include diff from previous commit"
-        }
+        (Lang::Ja, TextKey::IncludeDiffFromPrevCommit) => "直前のコミットからの差分も含める",
+        (Lang::En, TextKey::IncludeDiffFromPrevCommit) => "Include diff from previous commit",
         (Lang::Ja, TextKey::IncludeDiffFromPrevCommitTooltip) => {
             "OFFの場合は2点間の差分が表示されます"
         }
@@ -973,7 +953,9 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::TagNamePlaceholder) => "Tag name (ASCII)...",
         (Lang::Ja, TextKey::TagAnnotationPlaceholder) => "注釈メッセージ (任意)...",
         (Lang::En, TextKey::TagAnnotationPlaceholder) => "Annotation message (optional)...",
-        (Lang::Ja, TextKey::CreateTagPushNoRemote) => "作成後にリモートへ Push する (リモート未登録)",
+        (Lang::Ja, TextKey::CreateTagPushNoRemote) => {
+            "作成後にリモートへ Push する (リモート未登録)"
+        }
         (Lang::En, TextKey::CreateTagPushNoRemote) => "Create & Push to remote (no remote)",
         (Lang::Ja, TextKey::CommitTitlePlaceholder) => "コミットタイトル...",
         (Lang::En, TextKey::CommitTitlePlaceholder) => "Commit title...",
@@ -1209,7 +1191,6 @@ pub fn tr_copy_details_limit_exceeded(lang: Lang, selected: usize, limit: usize)
     }
 }
 
-
 pub fn tr_confirm_abort_special_status(
     lang: Lang,
     status: crate::git::status::SpecialStatus,
@@ -1217,7 +1198,9 @@ pub fn tr_confirm_abort_special_status(
     use crate::git::status::SpecialStatus;
     let (ja_op, en_op, cmd) = match status {
         SpecialStatus::Merging => ("マージ", "merge", "git merge --abort"),
-        SpecialStatus::CherryPicking => ("チェリーピック", "cherry-pick", "git cherry-pick --abort"),
+        SpecialStatus::CherryPicking => {
+            ("チェリーピック", "cherry-pick", "git cherry-pick --abort")
+        }
         SpecialStatus::Reverting => ("リバート", "revert", "git revert --abort"),
         SpecialStatus::Rebasing => ("リベース", "rebase", "git rebase --abort"),
     };
@@ -1354,9 +1337,7 @@ pub fn tr_cherry_pick_failed(lang: Lang, applied: usize, total: usize, pending: 
         Lang::Ja => format!(
             "チェリーピックに失敗しました（適用済み: {applied}/{total}、未実行: {pending}）。"
         ),
-        Lang::En => format!(
-            "Cherry-pick failed (applied: {applied}/{total}, pending: {pending})."
-        ),
+        Lang::En => format!("Cherry-pick failed (applied: {applied}/{total}, pending: {pending})."),
     }
 }
 
@@ -1380,18 +1361,18 @@ pub fn tr_revert_conflict(lang: Lang, applied: usize, total: usize, pending: usi
 
 pub fn tr_revert_failed(lang: Lang, applied: usize, total: usize, pending: usize) -> String {
     match lang {
-        Lang::Ja => format!(
-            "Revert に失敗しました（適用済み: {applied}/{total}、未実行: {pending}）。"
-        ),
-        Lang::En => format!(
-            "Revert failed (applied: {applied}/{total}, pending: {pending})."
-        ),
+        Lang::Ja => {
+            format!("Revert に失敗しました（適用済み: {applied}/{total}、未実行: {pending}）。")
+        }
+        Lang::En => format!("Revert failed (applied: {applied}/{total}, pending: {pending})."),
     }
 }
 
 pub fn tr_tag_created(lang: Lang, tag_name: &str, pushed_remote: Option<&str>) -> String {
     match (lang, pushed_remote) {
-        (Lang::Ja, Some(remote)) => format!("タグ '{tag_name}' を作成し '{remote}' へ Push しました。"),
+        (Lang::Ja, Some(remote)) => {
+            format!("タグ '{tag_name}' を作成し '{remote}' へ Push しました。")
+        }
         (Lang::En, Some(remote)) => format!("Created tag '{tag_name}' and pushed to '{remote}'."),
         (Lang::Ja, None) => format!("ローカルタグ '{tag_name}' を作成しました。"),
         (Lang::En, None) => format!("Created local tag '{tag_name}'."),
@@ -1400,7 +1381,9 @@ pub fn tr_tag_created(lang: Lang, tag_name: &str, pushed_remote: Option<&str>) -
 
 pub fn tr_tag_created_push_failed(lang: Lang, tag_name: &str, remote: &str) -> String {
     match lang {
-        Lang::Ja => format!("ローカルタグ '{tag_name}' は作成されましたが、'{remote}' への Push に失敗しました。"),
+        Lang::Ja => format!(
+            "ローカルタグ '{tag_name}' は作成されましたが、'{remote}' への Push に失敗しました。"
+        ),
         Lang::En => format!("Created local tag '{tag_name}', but pushing to '{remote}' failed."),
     }
 }

@@ -175,9 +175,7 @@ pub fn launch_git_gui_blame(
 
     // 解決済みの git 絶対パスと CREATE_NO_WINDOW を使用して起動する
     let mut cmd = new_bare_git_command();
-    cmd.current_dir(&clean_dir)
-        .args(&args)
-        .stdin(Stdio::null());
+    cmd.current_dir(&clean_dir).args(&args).stdin(Stdio::null());
 
     cmd.spawn()
         .map(|_| ())
@@ -193,7 +191,14 @@ mod tests {
         // コミット指定なし（shell 版）: `--` 付き
         assert_eq!(
             build_git_gui_blame_args("src/main.rs", None, Some("utf-8")).unwrap(),
-            vec!["-c", "gui.encoding=utf-8", "gui", "blame", "--", "src/main.rs"]
+            vec![
+                "-c",
+                "gui.encoding=utf-8",
+                "gui",
+                "blame",
+                "--",
+                "src/main.rs"
+            ]
         );
         assert_eq!(
             build_git_gui_blame_args("src/main.rs", None, None).unwrap(),
@@ -203,7 +208,14 @@ mod tests {
         // コミット指定あり（Logs 画面）: パーサ不具合回避のため `--` なし
         assert_eq!(
             build_git_gui_blame_args("src/main.rs", Some("abc1234"), Some("cp932")).unwrap(),
-            vec!["-c", "gui.encoding=cp932", "gui", "blame", "abc1234", "src/main.rs"]
+            vec![
+                "-c",
+                "gui.encoding=cp932",
+                "gui",
+                "blame",
+                "abc1234",
+                "src/main.rs"
+            ]
         );
         // `-` 始まりのファイルパスには `./` を前置する
         assert_eq!(
@@ -217,4 +229,3 @@ mod tests {
         assert!(build_git_gui_blame_args("src/main.rs", Some("abc\ndef"), None).is_err());
     }
 }
-

@@ -9,33 +9,33 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 
-use windows::core::{implement, w, Error, Interface, GUID, HRESULT, PCWSTR, PSTR};
 use windows::Win32::Foundation::{
     BOOL, CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_INVALIDARG, E_NOTIMPL, HINSTANCE, HMODULE, S_FALSE,
     S_OK,
 };
+use windows::Win32::Graphics::Gdi::{DeleteObject, HBITMAP};
 use windows::Win32::System::Com::{
-    IClassFactory, IClassFactory_Impl, IDataObject, DVASPECT_CONTENT, FORMATETC, STGMEDIUM,
+    DVASPECT_CONTENT, FORMATETC, IClassFactory, IClassFactory_Impl, IDataObject, STGMEDIUM,
     TYMED_HGLOBAL,
 };
 use windows::Win32::System::LibraryLoader::{DisableThreadLibraryCalls, GetModuleFileNameW};
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
-use windows::Win32::System::Ole::{ReleaseStgMedium, CF_HDROP};
+use windows::Win32::System::Ole::{CF_HDROP, ReleaseStgMedium};
 use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    DragQueryFileW, IContextMenu, IContextMenu_Impl, IShellExtInit, IShellExtInit_Impl,
-    SHGetPathFromIDListEx, ShellExecuteW, CMF_DEFAULTONLY, CMINVOKECOMMANDINFO, GPFIDL_DEFAULT,
-    HDROP,
+    CMF_DEFAULTONLY, CMINVOKECOMMANDINFO, DragQueryFileW, GPFIDL_DEFAULT, HDROP, IContextMenu,
+    IContextMenu_Impl, IShellExtInit, IShellExtInit_Impl, SHGetPathFromIDListEx, ShellExecuteW,
 };
-use windows::Win32::Graphics::Gdi::{DeleteObject, HBITMAP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DestroyMenu, InsertMenuItemW, InsertMenuW, RemoveMenu, HMENU, MENUITEMINFOW,
-    MENU_ITEM_MASK, MF_BYPOSITION, MF_SEPARATOR, MIIM_BITMAP, MIIM_ID, MIIM_STRING, SW_SHOWNORMAL,
+    CreatePopupMenu, DestroyMenu, HMENU, InsertMenuItemW, InsertMenuW, MENU_ITEM_MASK,
+    MENUITEMINFOW, MF_BYPOSITION, MF_SEPARATOR, MIIM_BITMAP, MIIM_ID, MIIM_STRING, RemoveMenu,
+    SW_SHOWNORMAL,
 };
+use windows::core::{Error, GUID, HRESULT, Interface, PCWSTR, PSTR, implement, w};
 
 use crate::icon::IconRenderer;
-use crate::menu::{build_menu, format_cli_args, BuiltMenu, CrustAction, MenuEntry};
+use crate::menu::{BuiltMenu, CrustAction, MenuEntry, build_menu, format_cli_args};
 
 use crustgit_common::icons;
 
@@ -60,7 +60,6 @@ fn action_icon(action: CrustAction) -> char {
         CrustAction::Rename => icons::PENCIL,
     }
 }
-
 
 pub const CLSID_CRUSTGIT_SHELL: GUID = GUID::from_u128(0x7E4A9D3B_8F2C_4E1A_9B6D_3C5E7F1A2D8E);
 
@@ -154,7 +153,9 @@ impl IClassFactory_Impl for CrustGitClassFactory_Impl {
             *ppvobject = core::ptr::null_mut();
         }
         if punkouter.is_some() {
-            return Err(Error::from(windows::Win32::Foundation::CLASS_E_NOAGGREGATION));
+            return Err(Error::from(
+                windows::Win32::Foundation::CLASS_E_NOAGGREGATION,
+            ));
         }
 
         let ext: IShellExtInit = CrustGitShellExt::new().into();
@@ -260,182 +261,184 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
         uflags: u32,
     ) -> windows::core::Result<()> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if (uflags & CMF_DEFAULTONLY) != 0 {
-            return Ok(());
-        }
+            if (uflags & CMF_DEFAULTONLY) != 0 {
+                return Ok(());
+            }
 
-        let built_ref = self.built_menu.borrow();
-        let Some(built) = built_ref.as_ref() else {
-            return Ok(());
-        };
-        if built.entries.is_empty() {
-            return Ok(());
-        }
+            let built_ref = self.built_menu.borrow();
+            let Some(built) = built_ref.as_ref() else {
+                return Ok(());
+            };
+            if built.entries.is_empty() {
+                return Ok(());
+            }
 
-        let Ok(h_submenu) = (unsafe { CreatePopupMenu() }) else {
-            return Err(Error::from(E_FAIL));
-        };
+            let Ok(h_submenu) = (unsafe { CreatePopupMenu() }) else {
+                return Err(Error::from(E_FAIL));
+            };
 
-        // Direct2D / DirectWrite レンダラーを 1 回だけ初期化し、全メニュー項目で使い回す
-        let icon_renderer = IconRenderer::new().ok();
+            // Direct2D / DirectWrite レンダラーを 1 回だけ初期化し、全メニュー項目で使い回す
+            let icon_renderer = IconRenderer::new().ok();
 
-        // サブメニューへ各エントリを順番に挿入
-        let mut max_id_offset: Option<u32> = None;
-        for (pos, entry) in built.entries.iter().enumerate() {
-            let pos_u32 = pos as u32;
-            match entry {
-                // 状態警告ヘッダー（クリックで Changes を起動、アンバーの Codicons WARNING アイコンを付与）
-                MenuEntry::Warning { id_offset, label } => {
-                    let Some(cmd_id) = idcmdfirst
-                        .checked_add(*id_offset)
-                        .filter(|&id| id <= idcmdlast)
-                    else {
-                        break;
-                    };
-                    let mut wide = to_wide_null(label);
-                    let hbmp = icon_renderer
-                        .as_ref()
-                        .map(|r| r.render_icon(icons::WARNING, Some((0.96, 0.62, 0.04))))
-                        .unwrap_or_default();
-                    let has_bmp = !hbmp.is_invalid();
-                    if has_bmp {
-                        self.bitmaps.borrow_mut().push(hbmp);
+            // サブメニューへ各エントリを順番に挿入
+            let mut max_id_offset: Option<u32> = None;
+            for (pos, entry) in built.entries.iter().enumerate() {
+                let pos_u32 = pos as u32;
+                match entry {
+                    // 状態警告ヘッダー（クリックで Changes を起動、アンバーの Codicons WARNING アイコンを付与）
+                    MenuEntry::Warning { id_offset, label } => {
+                        let Some(cmd_id) = idcmdfirst
+                            .checked_add(*id_offset)
+                            .filter(|&id| id <= idcmdlast)
+                        else {
+                            break;
+                        };
+                        let mut wide = to_wide_null(label);
+                        let hbmp = icon_renderer
+                            .as_ref()
+                            .map(|r| r.render_icon(icons::WARNING, Some((0.96, 0.62, 0.04))))
+                            .unwrap_or_default();
+                        let has_bmp = !hbmp.is_invalid();
+                        if has_bmp {
+                            self.bitmaps.borrow_mut().push(hbmp);
+                        }
+                        let mii = MENUITEMINFOW {
+                            cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+                            fMask: MIIM_STRING
+                                | MIIM_ID
+                                | if has_bmp {
+                                    MIIM_BITMAP
+                                } else {
+                                    MENU_ITEM_MASK(0)
+                                },
+                            wID: cmd_id,
+                            dwTypeData: windows::core::PWSTR(wide.as_mut_ptr()),
+                            hbmpItem: hbmp,
+                            ..Default::default()
+                        };
+                        if unsafe { InsertMenuItemW(h_submenu, pos_u32, true, &mii) }.is_ok() {
+                            max_id_offset =
+                                Some(max_id_offset.map_or(*id_offset, |m| m.max(*id_offset)));
+                        }
                     }
-                    let mii = MENUITEMINFOW {
-                        cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
-                        fMask: MIIM_STRING
-                            | MIIM_ID
-                            | if has_bmp {
-                                MIIM_BITMAP
-                            } else {
-                                MENU_ITEM_MASK(0)
-                            },
-                        wID: cmd_id,
-                        dwTypeData: windows::core::PWSTR(wide.as_mut_ptr()),
-                        hbmpItem: hbmp,
-                        ..Default::default()
-                    };
-                    if unsafe { InsertMenuItemW(h_submenu, pos_u32, true, &mii) }.is_ok() {
-                        max_id_offset = Some(max_id_offset.map_or(*id_offset, |m| m.max(*id_offset)));
+                    // セパレータ
+                    MenuEntry::Separator => {
+                        let _ = unsafe {
+                            InsertMenuW(
+                                h_submenu,
+                                pos_u32,
+                                MF_BYPOSITION | MF_SEPARATOR,
+                                0,
+                                PCWSTR::null(),
+                            )
+                        };
                     }
-                }
-                // セパレータ
-                MenuEntry::Separator => {
-                    let _ = unsafe {
-                        InsertMenuW(
-                            h_submenu,
-                            pos_u32,
-                            MF_BYPOSITION | MF_SEPARATOR,
-                            0,
-                            PCWSTR::null(),
-                        )
-                    };
-                }
-                // アクション項目（カラー絵文字アイコンを HBITMAP として設定）
-                MenuEntry::Command {
-                    id_offset,
-                    label,
-                    action,
-                } => {
-                    let Some(cmd_id) = idcmdfirst
-                        .checked_add(*id_offset)
-                        .filter(|&id| id <= idcmdlast)
-                    else {
-                        break;
-                    };
-                    let mut wide = to_wide_null(label);
-                    let hbmp = icon_renderer
-                        .as_ref()
-                        .map(|r| r.render_icon(action_icon(*action), None))
-                        .unwrap_or_default();
-                    let has_bmp = !hbmp.is_invalid();
-                    if has_bmp {
-                        // Drop 時に DeleteObject で解放するため保持する
-                        self.bitmaps.borrow_mut().push(hbmp);
-                    }
-                    let mii = MENUITEMINFOW {
-                        cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
-                        fMask: MIIM_STRING
-                            | MIIM_ID
-                            | if has_bmp {
-                                MIIM_BITMAP
-                            } else {
-                                MENU_ITEM_MASK(0)
-                            },
-                        wID: cmd_id,
-                        dwTypeData: windows::core::PWSTR(wide.as_mut_ptr()),
-                        hbmpItem: hbmp,
-                        ..Default::default()
-                    };
-                    if unsafe { InsertMenuItemW(h_submenu, pos_u32, true, &mii) }.is_ok() {
-                        max_id_offset = Some(max_id_offset.map_or(*id_offset, |m| m.max(*id_offset)));
+                    // アクション項目（カラー絵文字アイコンを HBITMAP として設定）
+                    MenuEntry::Command {
+                        id_offset,
+                        label,
+                        action,
+                    } => {
+                        let Some(cmd_id) = idcmdfirst
+                            .checked_add(*id_offset)
+                            .filter(|&id| id <= idcmdlast)
+                        else {
+                            break;
+                        };
+                        let mut wide = to_wide_null(label);
+                        let hbmp = icon_renderer
+                            .as_ref()
+                            .map(|r| r.render_icon(action_icon(*action), None))
+                            .unwrap_or_default();
+                        let has_bmp = !hbmp.is_invalid();
+                        if has_bmp {
+                            // Drop 時に DeleteObject で解放するため保持する
+                            self.bitmaps.borrow_mut().push(hbmp);
+                        }
+                        let mii = MENUITEMINFOW {
+                            cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+                            fMask: MIIM_STRING
+                                | MIIM_ID
+                                | if has_bmp {
+                                    MIIM_BITMAP
+                                } else {
+                                    MENU_ITEM_MASK(0)
+                                },
+                            wID: cmd_id,
+                            dwTypeData: windows::core::PWSTR(wide.as_mut_ptr()),
+                            hbmpItem: hbmp,
+                            ..Default::default()
+                        };
+                        if unsafe { InsertMenuItemW(h_submenu, pos_u32, true, &mii) }.is_ok() {
+                            max_id_offset =
+                                Some(max_id_offset.map_or(*id_offset, |m| m.max(*id_offset)));
+                        }
                     }
                 }
             }
-        }
 
-        // トップレベルの "CrustGit" サブメニュー項目を上下セパレータ付きで親メニューへ挿入
-        let sep_inserted = unsafe {
-            InsertMenuW(
-                hmenu,
-                indexmenu,
-                MF_BYPOSITION | MF_SEPARATOR,
-                0,
-                PCWSTR::null(),
-            )
-        }
-        .is_ok();
-
-        let hbmp = create_crustgit_menu_bitmap();
-        let has_root_bmp = !hbmp.is_invalid();
-        if has_root_bmp {
-            // Drop 時に DeleteObject で解放するため保持する
-            self.bitmaps.borrow_mut().push(hbmp);
-        }
-        let mut title_wide: Vec<u16> = "CrustGit\0".encode_utf16().collect();
-        let mii = MENUITEMINFOW {
-            cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
-            fMask: MIIM_STRING
-                | windows::Win32::UI::WindowsAndMessaging::MIIM_SUBMENU
-                | if has_root_bmp {
-                    MIIM_BITMAP
-                } else {
-                    MENU_ITEM_MASK(0)
-                },
-            hSubMenu: h_submenu,
-            dwTypeData: windows::core::PWSTR(title_wide.as_mut_ptr()),
-            hbmpItem: hbmp,
-            ..Default::default()
-        };
-        let ok = unsafe { InsertMenuItemW(hmenu, indexmenu + 1, true, &mii) };
-        if ok.is_err() {
-            unsafe {
-                let _ = DestroyMenu(h_submenu);
-                if sep_inserted {
-                    let _ = RemoveMenu(hmenu, indexmenu, MF_BYPOSITION);
-                }
+            // トップレベルの "CrustGit" サブメニュー項目を上下セパレータ付きで親メニューへ挿入
+            let sep_inserted = unsafe {
+                InsertMenuW(
+                    hmenu,
+                    indexmenu,
+                    MF_BYPOSITION | MF_SEPARATOR,
+                    0,
+                    PCWSTR::null(),
+                )
             }
-            return Err(Error::from(E_FAIL));
-        }
+            .is_ok();
 
-        let _ = unsafe {
-            InsertMenuW(
-                hmenu,
-                indexmenu + 2,
-                MF_BYPOSITION | MF_SEPARATOR,
-                0,
-                PCWSTR::null(),
-            )
-        };
+            let hbmp = create_crustgit_menu_bitmap();
+            let has_root_bmp = !hbmp.is_invalid();
+            if has_root_bmp {
+                // Drop 時に DeleteObject で解放するため保持する
+                self.bitmaps.borrow_mut().push(hbmp);
+            }
+            let mut title_wide: Vec<u16> = "CrustGit\0".encode_utf16().collect();
+            let mii = MENUITEMINFOW {
+                cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+                fMask: MIIM_STRING
+                    | windows::Win32::UI::WindowsAndMessaging::MIIM_SUBMENU
+                    | if has_root_bmp {
+                        MIIM_BITMAP
+                    } else {
+                        MENU_ITEM_MASK(0)
+                    },
+                hSubMenu: h_submenu,
+                dwTypeData: windows::core::PWSTR(title_wide.as_mut_ptr()),
+                hbmpItem: hbmp,
+                ..Default::default()
+            };
+            let ok = unsafe { InsertMenuItemW(hmenu, indexmenu + 1, true, &mii) };
+            if ok.is_err() {
+                unsafe {
+                    let _ = DestroyMenu(h_submenu);
+                    if sep_inserted {
+                        let _ = RemoveMenu(hmenu, indexmenu, MF_BYPOSITION);
+                    }
+                }
+                return Err(Error::from(E_FAIL));
+            }
 
-        let count = max_id_offset.map_or(0, |m| m + 1);
-        if count == 0 {
-            Ok(())
-        } else {
-            // IContextMenu_Impl は Err(Error) の HRESULT をそのまま返すため、
-            // SEVERITY_SUCCESS(0) + count の HRESULT を返却する。
-            Err(Error::from(make_success_hresult(count)))
-        }
+            let _ = unsafe {
+                InsertMenuW(
+                    hmenu,
+                    indexmenu + 2,
+                    MF_BYPOSITION | MF_SEPARATOR,
+                    0,
+                    PCWSTR::null(),
+                )
+            };
+
+            let count = max_id_offset.map_or(0, |m| m + 1);
+            if count == 0 {
+                Ok(())
+            } else {
+                // IContextMenu_Impl は Err(Error) の HRESULT をそのまま返すため、
+                // SEVERITY_SUCCESS(0) + count の HRESULT を返却する。
+                Err(Error::from(make_success_hresult(count)))
+            }
         }))
         .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
@@ -569,7 +572,9 @@ fn extract_anchor_from_data_object(dtobj: &IDataObject) -> Option<(PathBuf, bool
     }
 
     let path = path?;
-    let is_dir = std::fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
+    let is_dir = std::fs::metadata(&path)
+        .map(|m| m.is_dir())
+        .unwrap_or(false);
     Some((path, is_dir, is_single_select))
 }
 
@@ -607,11 +612,11 @@ fn resolve_crustgit_exe_path() -> Option<PathBuf> {
 /// `common/assets/crustgit.ico` から `HICON` を生成し、32bpp ARGB `HBITMAP` へ変換して返します。
 fn create_crustgit_menu_bitmap() -> windows::Win32::Graphics::Gdi::HBITMAP {
     use windows::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, CreateDIBSection, DeleteDC, SelectObject, BITMAPINFO,
-        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+        DeleteDC, HBITMAP, SelectObject,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateIconFromResourceEx, DestroyIcon, DrawIconEx, GetSystemMetrics, DI_NORMAL,
+        CreateIconFromResourceEx, DI_NORMAL, DestroyIcon, DrawIconEx, GetSystemMetrics,
         LR_DEFAULTCOLOR, SM_CXSMICON, SM_CYSMICON,
     };
 
@@ -647,7 +652,10 @@ fn create_crustgit_menu_bitmap() -> windows::Win32::Graphics::Gdi::HBITMAP {
                 ICO_BYTES[base + 14],
                 ICO_BYTES[base + 15],
             ]) as usize;
-            if offset.checked_add(size).is_some_and(|end| end <= ICO_BYTES.len()) {
+            if offset
+                .checked_add(size)
+                .is_some_and(|end| end <= ICO_BYTES.len())
+            {
                 let diff = (w - cx).abs();
                 if diff < best_diff {
                     best_diff = diff;
@@ -659,14 +667,9 @@ fn create_crustgit_menu_bitmap() -> windows::Win32::Graphics::Gdi::HBITMAP {
         let Some(icon_res) = best_slice else {
             return HBITMAP::default();
         };
-        let Ok(hicon) = CreateIconFromResourceEx(
-            icon_res,
-            true,
-            0x0003_0000,
-            cx,
-            cy,
-            LR_DEFAULTCOLOR,
-        ) else {
+        let Ok(hicon) =
+            CreateIconFromResourceEx(icon_res, true, 0x0003_0000, cx, cy, LR_DEFAULTCOLOR)
+        else {
             return HBITMAP::default();
         };
 

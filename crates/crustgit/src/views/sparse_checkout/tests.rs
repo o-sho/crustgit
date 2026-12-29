@@ -68,17 +68,29 @@ fn test_rebuild_cached_rows_expand_and_filter() {
     let mut view = make_view(nodes, true);
 
     // 初期状態は折りたたまれているのでトップレベルの 2 行のみ
-    let paths: Vec<&str> = view.cached_rows.iter().map(|r| r.full_path.as_str()).collect();
+    let paths: Vec<&str> = view
+        .cached_rows
+        .iter()
+        .map(|r| r.full_path.as_str())
+        .collect();
     assert_eq!(paths, vec!["src", "README.md"]);
 
     // src を展開すると直下の子が並ぶ
     let _ = view.update(Message::ToggleExpand("src".into()));
-    let paths: Vec<&str> = view.cached_rows.iter().map(|r| r.full_path.as_str()).collect();
+    let paths: Vec<&str> = view
+        .cached_rows
+        .iter()
+        .map(|r| r.full_path.as_str())
+        .collect();
     assert_eq!(paths, vec!["src", "src/App", "src/lib", "README.md"]);
 
     // 大文字小文字を区別しないフィルタで自動展開される
     let _ = view.update(Message::FilterChanged("MAIN".into()));
-    let paths: Vec<&str> = view.cached_rows.iter().map(|r| r.full_path.as_str()).collect();
+    let paths: Vec<&str> = view
+        .cached_rows
+        .iter()
+        .map(|r| r.full_path.as_str())
+        .collect();
     assert_eq!(paths, vec!["src", "src/App", "src/App/Main.rs"]);
     assert!(view.cached_rows[0].is_expanded);
     assert_eq!(view.cached_rows[0].display_name, "src/");
@@ -98,7 +110,11 @@ fn test_cached_selected_count_matches_collect_checked_paths() {
     assert_eq!(view.selected_count, collected.len());
     assert_eq!(view.selected_count, 1);
 
-    let src_row = view.cached_rows.iter().find(|r| r.full_path == "src").unwrap();
+    let src_row = view
+        .cached_rows
+        .iter()
+        .find(|r| r.full_path == "src")
+        .unwrap();
     assert_eq!(src_row.check_state, CheckState::Indeterminate);
 
     // フィルタ中も selected_count はツリー全体の件数を保持する
@@ -115,9 +131,7 @@ fn test_cached_selected_count_matches_collect_checked_paths() {
 /// フィルタで表示行数が減った際に、スクロール位置が最大有効オフセットにクランプされることを検証する。
 #[test]
 fn test_clamp_scroll_offset_on_filter_shrink() {
-    let entries: Vec<(String, bool)> = (0..50)
-        .map(|i| (format!("dir_{i:02}"), true))
-        .collect();
+    let entries: Vec<(String, bool)> = (0..50).map(|i| (format!("dir_{i:02}"), true)).collect();
     let nodes = build_tree(entries, &HashSet::new());
     let mut view = make_view(nodes, true);
     view.viewport_height = 220.0;
@@ -187,12 +201,20 @@ fn test_toggle_check_indeterminate_dir_checks_all() {
     let nodes = build_tree(sample_entries(), &active);
     let mut view = make_view(nodes, false);
 
-    let src_row = view.cached_rows.iter().find(|r| r.full_path == "src").unwrap();
+    let src_row = view
+        .cached_rows
+        .iter()
+        .find(|r| r.full_path == "src")
+        .unwrap();
     assert_eq!(src_row.check_state, CheckState::Indeterminate);
 
     let _ = view.update(Message::ToggleCheck("src".into(), true));
 
-    let src_row = view.cached_rows.iter().find(|r| r.full_path == "src").unwrap();
+    let src_row = view
+        .cached_rows
+        .iter()
+        .find(|r| r.full_path == "src")
+        .unwrap();
     assert_eq!(src_row.check_state, CheckState::Checked);
     let src_node = view.nodes.iter().find(|n| n.full_path == "src").unwrap();
     assert!(src_node.checked);

@@ -1,10 +1,10 @@
 //! Diff ビューアの Elm `view` 実装・サブコンポーネント描画・カラー/行番号キャッシュ。
 
-use iced::widget::{button, column, container, row, scrollable, space, text, Id, Space};
+use iced::widget::{Id, Space, button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
-use crate::fonts::{icons, ICON_FONT};
-use crate::i18n::{tr, TextKey};
+use crate::fonts::{ICON_FONT, icons};
+use crate::i18n::{TextKey, tr};
 use crate::views::components::table_utils::cached_text;
 
 use super::{
@@ -30,7 +30,10 @@ impl DiffViewColors {
             del_fg: crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffDelText),
             add_bg: crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffAddBg),
             add_fg: crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffAddText),
-            line_number: crate::theme::color(resolved_theme, crate::theme::ColorKey::DiffLineNumber),
+            line_number: crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::DiffLineNumber,
+            ),
         }
     }
 }
@@ -73,7 +76,11 @@ impl LineNumberCache {
     }
 
     #[inline]
-    pub(super) fn get<'a>(&'a self, line_no: Option<usize>, show_dash_when_none: bool) -> std::borrow::Cow<'a, str> {
+    pub(super) fn get<'a>(
+        &'a self,
+        line_no: Option<usize>,
+        show_dash_when_none: bool,
+    ) -> std::borrow::Cow<'a, str> {
         match line_no {
             Some(n) if n >= 1 && n <= self.max_cached => {
                 let start = (n - 1) * Self::WIDTH;
@@ -146,12 +153,19 @@ impl DiffViewApp {
             text(icons::DIFF.to_string())
                 .font(ICON_FONT)
                 .size(16)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderIcon)),
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::HeaderIcon
+                )),
             text("Diff").size(16),
-            text("|").size(14).color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderSeparator)),
-            text(path_label)
-                .size(14)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextSecondary)),
+            text("|").size(14).color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::HeaderSeparator
+            )),
+            text(path_label).size(14).color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::TextSecondary
+            )),
             space::horizontal(),
             hunk_badge,
             prev_btn,
@@ -199,11 +213,10 @@ impl DiffViewApp {
             .center_x(Length::Fill)
             .padding(24)
             .into(),
-            ViewState::Error(msg) => container(
-                text(msg)
-                    .size(13)
-                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextError)),
-            )
+            ViewState::Error(msg) => container(text(msg).size(13).color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::TextError,
+            )))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
@@ -374,7 +387,10 @@ fn render_unified_diff_row<'a>(
 /// 行番号セルの表示文字列（5桁右寄せ）を生成します。
 /// `line_no` が `None` の場合、ファイル新規追加・削除時（`show_dash_when_none == true`）のみ `-` を表示し、
 /// 通常の Diff では何も表示しません（桁位置を揃えるため 5 文字の空白を返します）。
-pub(super) fn format_line_no(line_no: Option<usize>, show_dash_when_none: bool) -> std::borrow::Cow<'static, str> {
+pub(super) fn format_line_no(
+    line_no: Option<usize>,
+    show_dash_when_none: bool,
+) -> std::borrow::Cow<'static, str> {
     match line_no {
         Some(n) => std::borrow::Cow::Owned(format!("{n:>5}")),
         None if show_dash_when_none => std::borrow::Cow::Borrowed("    -"),
@@ -411,10 +427,7 @@ fn render_pane_column_headers<'a>(
         }),
     );
 
-    row![left, right]
-        .spacing(4)
-        .width(Length::Fill)
-        .into()
+    row![left, right].spacing(4).width(Length::Fill).into()
 }
 
 /// 片側ペインのカラムヘッダー（`| ラベル | エンコード | 改行コード |`）を描画します。
@@ -422,12 +435,8 @@ fn render_single_pane_header<'a>(
     label: &str,
     format_info: Option<(&str, HeaderCellStyle, &str, HeaderCellStyle)>,
 ) -> Element<'a, Message> {
-    let (enc_text, enc_style, eol_text, eol_style) = format_info.unwrap_or((
-        "-",
-        HeaderCellStyle::Normal,
-        "-",
-        HeaderCellStyle::Normal,
-    ));
+    let (enc_text, enc_style, eol_text, eol_style) =
+        format_info.unwrap_or(("-", HeaderCellStyle::Normal, "-", HeaderCellStyle::Normal));
 
     let label_el = container(text(label.to_string()).size(12.5))
         .width(Length::Fill)
@@ -443,7 +452,9 @@ fn render_single_pane_header<'a>(
     )
     .width(Length::FillPortion(1))
     .style(|theme| container::Style {
-        background: Some(Background::Color(crate::theme::ColorKey::SurfaceTableHeaderBg.from_iced(theme))),
+        background: Some(Background::Color(
+            crate::theme::ColorKey::SurfaceTableHeaderBg.from_iced(theme),
+        )),
         border: Border {
             color: crate::theme::ColorKey::SurfacePanelBorder.from_iced(theme),
             width: 1.0,
@@ -462,29 +473,43 @@ fn render_header_meta_cell<'a>(
 ) -> Element<'a, Message> {
     let resolved_theme = crate::theme::current_resolved_theme();
     let (bg, fg) = match style {
-        HeaderCellStyle::Normal => (None, crate::theme::color(resolved_theme, crate::theme::ColorKey::TextPrimary)),
+        HeaderCellStyle::Normal => (
+            None,
+            crate::theme::color(resolved_theme, crate::theme::ColorKey::TextPrimary),
+        ),
         HeaderCellStyle::Diff => (
-            Some(Background::Color(crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg))),
+            Some(Background::Color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::BadgeWarningBg,
+            ))),
             crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge),
         ),
         HeaderCellStyle::Mixed => (
-            Some(Background::Color(crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeErrorBg))),
+            Some(Background::Color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::BadgeErrorBg,
+            ))),
             crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge),
         ),
     };
 
-    container(text(label.to_string()).font(crate::fonts::mono_font()).size(11.5).color(fg))
-        .width(width)
-        .center_x(width)
-        .padding([3, 4])
-        .style(move |theme| container::Style {
-            background: bg,
-            border: Border {
-                color: crate::theme::ColorKey::SurfacePanelBorder.from_iced(theme),
-                width: 1.0,
-                ..Default::default()
-            },
+    container(
+        text(label.to_string())
+            .font(crate::fonts::mono_font())
+            .size(11.5)
+            .color(fg),
+    )
+    .width(width)
+    .center_x(width)
+    .padding([3, 4])
+    .style(move |theme| container::Style {
+        background: bg,
+        border: Border {
+            color: crate::theme::ColorKey::SurfacePanelBorder.from_iced(theme),
+            width: 1.0,
             ..Default::default()
-        })
-        .into()
+        },
+        ..Default::default()
+    })
+    .into()
 }

@@ -505,10 +505,6 @@ const LIGHT_PALETTE: ThemePalette = ThemePalette {
     console_border: Color::from_rgb(180.0 / 255.0, 188.0 / 255.0, 200.0 / 255.0),
 };
 
-
-
-
-
 /// 指定されたテーマとカラーキーに対応する `iced::Color` を返します。
 pub fn color(theme: ResolvedTheme, key: ColorKey) -> Color {
     let p = match theme {
@@ -607,7 +603,9 @@ pub fn color(theme: ResolvedTheme, key: ColorKey) -> Color {
         // --- Console ログ領域（ターミナル視認性のため黒基調を維持） ---
         ColorKey::ConsoleBg => Color::from_rgb(16.0 / 255.0, 18.0 / 255.0, 22.0 / 255.0),
         ColorKey::ConsoleBorder => p.console_border,
-        ColorKey::ConsoleDefaultText => Color::from_rgb(218.0 / 255.0, 222.0 / 255.0, 228.0 / 255.0),
+        ColorKey::ConsoleDefaultText => {
+            Color::from_rgb(218.0 / 255.0, 222.0 / 255.0, 228.0 / 255.0)
+        }
     }
 }
 
@@ -694,9 +692,7 @@ mod tests {
     }
 
     fn relative_luminance(c: Color) -> f64 {
-        0.2126 * srgb_to_linear(c.r)
-            + 0.7152 * srgb_to_linear(c.g)
-            + 0.0722 * srgb_to_linear(c.b)
+        0.2126 * srgb_to_linear(c.r) + 0.7152 * srgb_to_linear(c.g) + 0.0722 * srgb_to_linear(c.b)
     }
 
     fn blend_over(fg: Color, bg: Color) -> Color {

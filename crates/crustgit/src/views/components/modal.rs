@@ -4,8 +4,8 @@ use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::widget::{self, Tree, Widget};
 use iced::advanced::{Clipboard, Shell};
-use iced::widget::{column, container, space, text, Row};
-use iced::{mouse, touch, Alignment, Element, Event, Length, Rectangle, Size, Vector};
+use iced::widget::{Row, column, container, space, text};
+use iced::{Alignment, Element, Event, Length, Rectangle, Size, Vector, mouse, touch};
 
 use super::styles::{card_container_style, copy_icon_button, overlay_backdrop_style};
 use crate::theme::ColorKey;
@@ -43,7 +43,6 @@ impl<'a, Message> ModalBlocker<'a, Message> {
         }
     }
 }
-
 
 impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for ModalBlocker<'_, Message> {
     fn children(&self) -> Vec<Tree> {
@@ -247,9 +246,10 @@ pub fn message_modal<'a, Message: Clone + 'a>(
 
     let mut footer = Row::new().spacing(8).align_y(Alignment::Center);
     if severity != ModalSeverity::Info
-        && let Some(cp) = copy {
-            footer = footer.push(copy_icon_button(cp.tooltip_label, cp.on_press));
-        }
+        && let Some(cp) = copy
+    {
+        footer = footer.push(copy_icon_button(cp.tooltip_label, cp.on_press));
+    }
     footer = footer.push(space::horizontal());
     if !actions.is_empty() {
         footer = footer.push(
@@ -271,9 +271,7 @@ pub fn message_modal<'a, Message: Clone + 'a>(
 }
 
 /// 重い非同期 Git 操作の実行中に画面操作を遮断しつつ待機状態を静的に表示するオーバーレイ。
-pub fn busy_overlay<'a, Message: Clone + 'a>(
-    label: impl Into<String>,
-) -> Element<'a, Message> {
+pub fn busy_overlay<'a, Message: Clone + 'a>(label: impl Into<String>) -> Element<'a, Message> {
     let badge = container(text(label.into()).size(13))
         .padding([10, 18])
         .style(card_container_style);

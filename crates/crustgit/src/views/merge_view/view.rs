@@ -1,21 +1,21 @@
 //! 内蔵簡易 Merge ビューアの UI 描画・サブコンポーネント・テーマカラーキャッシュ。
 
 use iced::widget::{
-    button, column, container, row, scrollable, space, stack, text, text_editor, tooltip, Column,
-    Space,
+    Column, Space, button, column, container, row, scrollable, space, stack, text, text_editor,
+    tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use crate::encoding::LineEnding;
-use crate::fonts::{icons, ICON_FONT};
-use crate::i18n::{tr, TextKey};
+use crate::fonts::{ICON_FONT, icons};
+use crate::i18n::{TextKey, tr};
 use crate::views::badge_container;
 use crate::views::components::table_utils::cached_text;
 
 use super::{
-    ConflictResolution, ConflictResolutionKind, MergeChunk, MergeViewApp, MergeVisualItem,
-    Message, SanitizedLineOverrides, CONFLICT_HEADER_HEIGHT, CONFLICT_MANUAL_EDITOR_HEIGHT,
-    CONFLICT_SECTION_TITLE_HEIGHT, NORMAL_LINE_HEIGHT,
+    CONFLICT_HEADER_HEIGHT, CONFLICT_MANUAL_EDITOR_HEIGHT, CONFLICT_SECTION_TITLE_HEIGHT,
+    ConflictResolution, ConflictResolutionKind, MergeChunk, MergeViewApp, MergeVisualItem, Message,
+    NORMAL_LINE_HEIGHT, SanitizedLineOverrides,
 };
 
 /// 競合カード全体の描画高さを確定値として算出します。
@@ -124,12 +124,19 @@ impl MergeViewApp {
             text(icons::MERGE.to_string())
                 .font(ICON_FONT)
                 .size(16)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderIcon)),
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::HeaderIcon
+                )),
             text("Merge").size(16),
-            text("|").size(14).color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderSeparator)),
-            text(&self.rel_path)
-                .size(14)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderPath)),
+            text("|").size(14).color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::HeaderSeparator
+            )),
+            text(&self.rel_path).size(14).color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::HeaderPath
+            )),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -144,7 +151,9 @@ impl MergeViewApp {
                 crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeNeutralBg)
             };
             header_left = header_left.push(badge_container(
-                text(&self.encoding_badge).font(crate::fonts::mono_font()).size(11.5),
+                text(&self.encoding_badge)
+                    .font(crate::fonts::mono_font())
+                    .size(11.5),
                 badge_bg,
             ));
         }
@@ -155,7 +164,10 @@ impl MergeViewApp {
             crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg)
         };
         let counter_badge = badge_container(
-            text(format!("Unresolved: {unresolved_count} / {total_conflicts}")).size(12),
+            text(format!(
+                "Unresolved: {unresolved_count} / {total_conflicts}"
+            ))
+            .size(12),
             counter_bg,
         );
 
@@ -188,25 +200,25 @@ impl MergeViewApp {
             .spacing(6)
             .align_y(Alignment::Center);
         if has_missing_base {
-            header_right = header_right.push(
-                tooltip(
-                    button(text(tr(self.lang, TextKey::ReloadWithZdiff3)).size(12))
-                        .padding([4, 8])
-                        .on_press(Message::RequestReloadZdiff3),
-                    container(text(tr(self.lang, TextKey::ReloadZdiff3Tooltip)).size(12))
-                        .padding([6, 8])
-                        .style(|theme| container::Style {
-                            background: Some(Background::Color(crate::theme::ColorKey::TooltipBg.from_iced(theme))),
-                            border: Border {
-                                width: 1.0,
-                                color: crate::theme::ColorKey::TooltipBorder.from_iced(theme),
-                                radius: 4.0.into(),
-                            },
-                            ..Default::default()
-                        }),
-                    tooltip::Position::Bottom,
-                ),
-            );
+            header_right = header_right.push(tooltip(
+                button(text(tr(self.lang, TextKey::ReloadWithZdiff3)).size(12))
+                    .padding([4, 8])
+                    .on_press(Message::RequestReloadZdiff3),
+                container(text(tr(self.lang, TextKey::ReloadZdiff3Tooltip)).size(12))
+                    .padding([6, 8])
+                    .style(|theme| container::Style {
+                        background: Some(Background::Color(
+                            crate::theme::ColorKey::TooltipBg.from_iced(theme),
+                        )),
+                        border: Border {
+                            width: 1.0,
+                            color: crate::theme::ColorKey::TooltipBorder.from_iced(theme),
+                            radius: 4.0.into(),
+                        },
+                        ..Default::default()
+                    }),
+                tooltip::Position::Bottom,
+            ));
         }
 
         let mut header_col = column![
@@ -249,7 +261,9 @@ impl MergeViewApp {
             .padding([8, 12])
             .width(Length::Fill)
             .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::SurfacePanelBg.from_iced(theme))),
+                background: Some(Background::Color(
+                    crate::theme::ColorKey::SurfacePanelBg.from_iced(theme),
+                )),
                 border: Border {
                     width: 1.0,
                     color: crate::theme::ColorKey::SurfacePanelBorder.from_iced(theme),
@@ -261,8 +275,8 @@ impl MergeViewApp {
     }
 
     fn render_footer(&self, can_save: bool) -> Element<'_, Message> {
-        let mut save_btn = button(text(tr(self.lang, TextKey::SaveAndStage)).size(13))
-            .padding([6, 14]);
+        let mut save_btn =
+            button(text(tr(self.lang, TextKey::SaveAndStage)).size(13)).padding([6, 14]);
         if can_save {
             save_btn = save_btn.on_press(Message::SaveAndStage);
         }
@@ -278,7 +292,9 @@ impl MergeViewApp {
         .padding([8, 12])
         .width(Length::Fill)
         .style(|theme| container::Style {
-            background: Some(Background::Color(crate::theme::ColorKey::SurfacePanelBg.from_iced(theme))),
+            background: Some(Background::Color(
+                crate::theme::ColorKey::SurfacePanelBg.from_iced(theme),
+            )),
             border: Border {
                 width: 1.0,
                 color: crate::theme::ColorKey::SurfacePanelBorder.from_iced(theme),
@@ -294,7 +310,10 @@ impl MergeViewApp {
             return container(
                 badge_container(
                     text(tr(self.lang, TextKey::LargeFileSkipMessage)).size(13),
-                    crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::BadgeWarningBg),
+                    crate::theme::color(
+                        crate::theme::current_resolved_theme(),
+                        crate::theme::ColorKey::BadgeWarningBg,
+                    ),
                 )
                 .padding([8, 14]),
             )
@@ -305,11 +324,14 @@ impl MergeViewApp {
             .into();
         }
         if let Some(err) = &self.load_error {
-            return container(text(err).size(13).color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextError)))
-                .padding(16)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into();
+            return container(text(err).size(13).color(crate::theme::color(
+                crate::theme::current_resolved_theme(),
+                crate::theme::ColorKey::TextError,
+            )))
+            .padding(16)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
         }
 
         let mono = crate::fonts::mono_font();
@@ -338,7 +360,8 @@ impl MergeViewApp {
         };
         let bottom_spacer = (self.total_content_height - last_rendered_bottom).max(0.0);
 
-        let mut elements: Vec<Element<'_, Message>> = Vec::with_capacity(end.saturating_sub(start) + 2);
+        let mut elements: Vec<Element<'_, Message>> =
+            Vec::with_capacity(end.saturating_sub(start) + 2);
         if top_spacer > 0.0 {
             elements.push(Space::new().height(top_spacer).into());
         }
@@ -357,14 +380,15 @@ impl MergeViewApp {
                     ..
                 } => {
                     if let Some(MergeChunk::Normal { lines, .. }) = self.chunks.get(chunk_idx)
-                        && let Some(line_text) = lines.get(line_idx) {
-                            elements.push(render_normal_line(
-                                line_no,
-                                line_text,
-                                mono,
-                                colors.line_number,
-                            ));
-                        }
+                        && let Some(line_text) = lines.get(line_idx)
+                    {
+                        elements.push(render_normal_line(
+                            line_no,
+                            line_text,
+                            mono,
+                            colors.line_number,
+                        ));
+                    }
                 }
                 MergeVisualItem::Conflict {
                     chunk_idx,
@@ -470,8 +494,6 @@ impl MergeViewApp {
         None
     }
 
-
-
     #[allow(clippy::too_many_arguments)]
     fn render_conflict_chunk<'a>(
         &'a self,
@@ -542,14 +564,16 @@ impl MergeViewApp {
             if let Some(editor_content) = self.manual_editors.get(&index) {
                 card_col = card_col.push(
                     container(
-                        crate::views::components::multiline_editor::scrollable_text_editor(editor_content)
-                            .font(mono)
-                            .on_action(move |action| Message::ManualEditorAction(index, action))
-                            .style(|theme: &iced::Theme, status| {
-                                let mut s = text_editor::default(theme, status);
-                                s.border.width = 0.0;
-                                s
-                            }),
+                        crate::views::components::multiline_editor::scrollable_text_editor(
+                            editor_content,
+                        )
+                        .font(mono)
+                        .on_action(move |action| Message::ManualEditorAction(index, action))
+                        .style(|theme: &iced::Theme, status| {
+                            let mut s = text_editor::default(theme, status);
+                            s.border.width = 0.0;
+                            s
+                        }),
                     )
                     .width(inner_width)
                     .height(CONFLICT_MANUAL_EDITOR_HEIGHT)
@@ -571,7 +595,9 @@ impl MergeViewApp {
         } else {
             // outer container top padding(8) + header_row(24) + spacing(6)
             let mut section_y = card_y + 8.0 + CONFLICT_HEADER_HEIGHT + 6.0;
-            let ours_title = display_cache.map(|c| c.ours_title.as_str()).unwrap_or("Ours");
+            let ours_title = display_cache
+                .map(|c| c.ours_title.as_str())
+                .unwrap_or("Ours");
             let ours_sanitized = display_cache.map(|c| &c.ours);
             let (ours_el, ours_h) = render_labeled_section(
                 ours_title,

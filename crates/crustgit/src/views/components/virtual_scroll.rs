@@ -108,8 +108,14 @@ mod tests {
     #[test]
     fn test_compute_fixed_virtual_window_basic_and_edges() {
         // 境界値: 行数 0 または行高 0 のときは空範囲
-        assert_eq!(compute_fixed_virtual_window(0, 26.0, 0.0, 200.0, 3), (0, 0, 0.0, 0.0));
-        assert_eq!(compute_fixed_virtual_window(10, 0.0, 0.0, 200.0, 3), (0, 0, 0.0, 0.0));
+        assert_eq!(
+            compute_fixed_virtual_window(0, 26.0, 0.0, 200.0, 3),
+            (0, 0, 0.0, 0.0)
+        );
+        assert_eq!(
+            compute_fixed_virtual_window(10, 0.0, 0.0, 200.0, 3),
+            (0, 0, 0.0, 0.0)
+        );
 
         // 100 items, row_height = 20, scroll = 0, vp = 100 (visible=6), overscan = 2 -> (0, 8)
         let (s0, e0, top0, bot0) = compute_fixed_virtual_window(100, 20.0, 0.0, 100.0, 2);

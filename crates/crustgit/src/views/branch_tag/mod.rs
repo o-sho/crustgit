@@ -21,7 +21,7 @@ use iced::{Point, Size, Task};
 
 use crate::git::repo::GitRepo;
 use crate::git::validate::validate_remote_name;
-use crate::i18n::{tr, Lang, TextKey};
+use crate::i18n::{Lang, TextKey, tr};
 use crate::logger;
 use crate::settings::AppSettings;
 
@@ -403,16 +403,22 @@ impl BranchTagView {
                     .push(FlatRow::SectionHeader(RefSection::Local));
                 if self.local_open {
                     for (vis_idx, &idx) in self.filtered_local.iter().enumerate() {
-                        self.cached_rows
-                            .push(FlatRow::Item(RefSection::Local, idx, vis_idx % 2 == 0));
+                        self.cached_rows.push(FlatRow::Item(
+                            RefSection::Local,
+                            idx,
+                            vis_idx % 2 == 0,
+                        ));
                     }
                 }
                 self.cached_rows
                     .push(FlatRow::SectionHeader(RefSection::Remote));
                 if self.remote_open {
                     for (vis_idx, &idx) in self.filtered_remote.iter().enumerate() {
-                        self.cached_rows
-                            .push(FlatRow::Item(RefSection::Remote, idx, vis_idx % 2 == 0));
+                        self.cached_rows.push(FlatRow::Item(
+                            RefSection::Remote,
+                            idx,
+                            vis_idx % 2 == 0,
+                        ));
                     }
                 }
             }
@@ -534,8 +540,7 @@ impl BranchTagView {
                     let result = match cmd.output() {
                         Ok(out) if out.status.success() => Ok(()),
                         Ok(out) => {
-                            let msg =
-                                crate::git::output::format_git_command_error(&out, &cmd_str);
+                            let msg = crate::git::output::format_git_command_error(&out, &cmd_str);
                             logger::log_line("ERROR", &msg);
                             Err(msg)
                         }
@@ -739,7 +744,6 @@ impl BranchTagView {
             RefSection::Tag => self.snapshot.tags.get(idx),
         }
     }
-
 }
 
 /// `CursorMoved` を座標保存のみに留めて再描画を抑止するイベントフィルタ。

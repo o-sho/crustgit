@@ -5,10 +5,10 @@
 use iced::widget::{button, column, container, radio, row, rule, space, text};
 use iced::{Alignment, Element, Length, Task};
 
-use crate::i18n::{tr, Lang, TextKey};
+use crate::i18n::{Lang, TextKey, tr};
 use crate::logger;
-use crate::settings::{detect_external_tools, AppSettings, DetectedTools, DiffMergeToolKind};
-use crate::theme::{color, ColorKey, ResolvedTheme, ThemePreference};
+use crate::settings::{AppSettings, DetectedTools, DiffMergeToolKind, detect_external_tools};
+use crate::theme::{ColorKey, ResolvedTheme, ThemePreference, color};
 
 /// Settings 画面のデフォルトウィンドウ幅。
 const DEFAULT_WINDOW_WIDTH: f32 = 500.0;
@@ -136,12 +136,22 @@ impl SettingsView {
             text(tr(self.settings.language, TextKey::SettingsLanguageLabel))
                 .size(13)
                 .width(Length::Fixed(120.0)),
-            radio("日本語", Lang::Ja, Some(self.settings.language), Message::LanguageSelected)
-                .size(15)
-                .text_size(13),
-            radio("English", Lang::En, Some(self.settings.language), Message::LanguageSelected)
-                .size(15)
-                .text_size(13),
+            radio(
+                "日本語",
+                Lang::Ja,
+                Some(self.settings.language),
+                Message::LanguageSelected
+            )
+            .size(15)
+            .text_size(13),
+            radio(
+                "English",
+                Lang::En,
+                Some(self.settings.language),
+                Message::LanguageSelected
+            )
+            .size(15)
+            .text_size(13),
         ]
         .spacing(12)
         .align_y(Alignment::Center);
@@ -197,7 +207,11 @@ impl SettingsView {
         };
 
         let tools_col = column![
-            text(tr(self.settings.language, TextKey::SettingsDiffMergeToolLabel)).size(13),
+            text(tr(
+                self.settings.language,
+                TextKey::SettingsDiffMergeToolLabel
+            ))
+            .size(13),
             radio(
                 tr(self.settings.language, TextKey::SettingsBuiltInViewer),
                 DiffMergeToolKind::BuiltIn,
@@ -252,13 +266,17 @@ impl SettingsView {
             ]
             .spacing(12)
             .align_y(Alignment::Center),
-            text(tr(self.settings.language, TextKey::SettingsClearTempFilesNote))
-                .size(11)
-                .color(color(resolved_theme, ColorKey::TextMuted)),
+            text(tr(
+                self.settings.language,
+                TextKey::SettingsClearTempFilesNote
+            ))
+            .size(11)
+            .color(color(resolved_theme, ColorKey::TextMuted)),
         ]
         .spacing(4);
 
-        let status_elem: Element<'_, Message> = if let Some((msg, is_error)) = &self.status_message {
+        let status_elem: Element<'_, Message> = if let Some((msg, is_error)) = &self.status_message
+        {
             let key = if *is_error {
                 ColorKey::TextError
             } else {

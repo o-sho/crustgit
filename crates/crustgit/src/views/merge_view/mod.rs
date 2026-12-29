@@ -14,17 +14,17 @@ mod tests;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use iced::widget::{scrollable, text_editor, Id};
+use iced::widget::{Id, scrollable, text_editor};
 use iced::{Size, Task};
 
 use crate::encoding::FileFormat;
 use crate::i18n::Lang;
 use crate::settings::AppSettings;
 
-#[allow(unused_imports)]
-pub use data::{assemble_merged_text, encode_with_format, parse_conflict_bytes};
 #[cfg(test)]
 pub use data::parse_conflict_chunks;
+#[allow(unused_imports)]
+pub use data::{assemble_merged_text, encode_with_format, parse_conflict_bytes};
 
 /// Merge 画面のデフォルトウィンドウ幅。
 const DEFAULT_WINDOW_WIDTH: f32 = 900.0;

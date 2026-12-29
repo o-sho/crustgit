@@ -8,9 +8,9 @@ use super::query::{
     ahead_commit_count, has_uncommitted_changes, has_unpushed_merge_commits, has_upstream_branch,
     launch_git_gui_blame, resolve_default_remote, resolve_git_dir,
 };
-use super::refs::{check_ref_name_conflict, RefConflictKind, RefTargetKind};
+use super::refs::{RefConflictKind, RefTargetKind, check_ref_name_conflict};
 use super::sequence::run_git_sequence;
-use super::status::{detect_special_status, has_unmerged_files, index_lock_path, SpecialStatus};
+use super::status::{SpecialStatus, detect_special_status, has_unmerged_files, index_lock_path};
 
 /// リポジトリの作業ディレクトリを借用して各種 Git 操作を提供する軽量ラッパー。
 #[derive(Debug, Clone, Copy)]
@@ -92,7 +92,12 @@ impl<'a> GitRepo<'a> {
         target_kind: RefTargetKind,
         ignore_local_branch: Option<&str>,
     ) -> Result<(), RefConflictKind> {
-        check_ref_name_conflict(self.working_dir, candidate, target_kind, ignore_local_branch)
+        check_ref_name_conflict(
+            self.working_dir,
+            candidate,
+            target_kind,
+            ignore_local_branch,
+        )
     }
 
     /// 指定ファイル（任意で指定コミット時点）に対して `git gui blame` を起動します。

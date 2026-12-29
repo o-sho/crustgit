@@ -17,12 +17,11 @@ pub mod submodule_diff;
 pub mod submodules;
 
 pub use components::{
-    ahead_behind_badge, badge_container, busy_overlay, card_container_style,
-    compute_fixed_virtual_window, compute_virtual_window_from_offsets, copy_icon_button,
-    filter_ascii, filter_ascii_digits, filter_ascii_ref, icon_menu_button, info_tooltip,
-    lazy_info_tooltip, menu_container_style, message_modal, modal_backdrop,
-    modal_backdrop_on_press, panel_container_style, table_row_button_style, ModalCopy,
-    ModalSeverity,
+    ModalCopy, ModalSeverity, ahead_behind_badge, badge_container, busy_overlay,
+    card_container_style, compute_fixed_virtual_window, compute_virtual_window_from_offsets,
+    copy_icon_button, filter_ascii, filter_ascii_digits, filter_ascii_ref, icon_menu_button,
+    info_tooltip, lazy_info_tooltip, menu_container_style, message_modal, modal_backdrop,
+    modal_backdrop_on_press, panel_container_style, table_row_button_style,
 };
 
 /// 作業ツリー上のファイルを直接読み込むための特別リビジョン識別子。

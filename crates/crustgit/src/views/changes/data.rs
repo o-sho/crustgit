@@ -11,7 +11,7 @@ use std::process::Stdio;
 use crate::encoding::detect_and_decode;
 use crate::git::output::format_git_command_error;
 use crate::git::repo::GitRepo;
-use crate::git::status::{detect_special_status, index_lock_path_in_git_dir, SpecialStatus};
+use crate::git::status::{SpecialStatus, detect_special_status, index_lock_path_in_git_dir};
 
 /// Submodule（gitlink）の差分・状態サマリー。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,7 +106,14 @@ pub(super) fn load_changes_snapshot(
         let h_stashes = s.spawn(|| load_stash_list(working_dir));
         let h_status = s.spawn(|| {
             let mut cmd = repo.command(false);
-            cmd.args(["--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "-uall"]);
+            cmd.args([
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--branch",
+                "-uall",
+            ]);
             if show_ignored {
                 cmd.arg("--ignored");
             }
@@ -127,10 +134,8 @@ pub(super) fn load_changes_snapshot(
         let stderr = format_git_command_error(&out, "git status");
         if stderr.to_ascii_lowercase().contains("dubious ownership") {
             let lang = crate::settings::AppSettings::load().language;
-            let hint = crate::i18n::tr_dubious_ownership_hint(
-                lang,
-                &working_dir.display().to_string(),
-            );
+            let hint =
+                crate::i18n::tr_dubious_ownership_hint(lang, &working_dir.display().to_string());
             return Err(format!("{stderr}\n\n{hint}"));
         }
         return Err(stderr);
@@ -211,9 +216,10 @@ pub(super) fn read_special_commit_message(
     };
     for path in candidates {
         if let Ok(content) = fs::read_to_string(&path)
-            && let Some(msg) = clean_merge_msg(&content, branch_for_merge) {
-                return Some(msg);
-            }
+            && let Some(msg) = clean_merge_msg(&content, branch_for_merge)
+        {
+            return Some(msg);
+        }
     }
     None
 }
@@ -274,19 +280,16 @@ pub(super) fn clean_merge_msg(content: &str, current_branch: Option<&str>) -> Op
 
     // 1行目の `into <current_branch>` 補完
     if let Some(branch) = current_branch
-        && let Some(first) = out_lines.first_mut() {
-            let t = first.trim();
-            if t.starts_with("Merge ") && !t.contains(" into ") {
-                *first = format!("{t} into {branch}");
-            }
+        && let Some(first) = out_lines.first_mut()
+    {
+        let t = first.trim();
+        if t.starts_with("Merge ") && !t.contains(" into ") {
+            *first = format!("{t} into {branch}");
         }
+    }
 
     let text = out_lines.join("\n").trim().to_string();
-    if text.is_empty() {
-        None
-    } else {
-        Some(text)
-    }
+    if text.is_empty() { None } else { Some(text) }
 }
 
 /// Detached HEAD 時の表示ラベル（タグ完全一致、または短縮コミットハッシュ）を取得します。
@@ -297,12 +300,13 @@ fn resolve_detached_label(working_dir: &Path) -> String {
         .args(["describe", "--tags", "--exact-match", "HEAD"])
         .stdin(Stdio::null());
     if let Ok(out) = tag_cmd.output()
-        && out.status.success() {
-            let tag = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !tag.is_empty() {
-                return tag;
-            }
+        && out.status.success()
+    {
+        let tag = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !tag.is_empty() {
+            return tag;
         }
+    }
 
     let mut hash_cmd = repo.command(false);
     hash_cmd
@@ -469,10 +473,8 @@ pub(super) fn parse_porcelain_v2_z(
             let Some(path) = parts.next() else {
                 continue;
             };
-            let is_sub = sub.starts_with('S')
-                || m_h == "160000"
-                || m_i == "160000"
-                || m_w == "160000";
+            let is_sub =
+                sub.starts_with('S') || m_h == "160000" || m_i == "160000" || m_w == "160000";
             let mut chars = xy.chars();
             let x = match chars.next().unwrap_or('.') {
                 '.' => ' ',
@@ -521,10 +523,8 @@ pub(super) fn parse_porcelain_v2_z(
             let orig_path = tokens
                 .next()
                 .map(|t| String::from_utf8_lossy(t).into_owned());
-            let is_sub = sub.starts_with('S')
-                || m_h == "160000"
-                || m_i == "160000"
-                || m_w == "160000";
+            let is_sub =
+                sub.starts_with('S') || m_h == "160000" || m_i == "160000" || m_w == "160000";
             let mut chars = xy.chars();
             let x = match chars.next().unwrap_or('.') {
                 '.' => ' ',
@@ -612,13 +612,12 @@ pub(super) fn parse_porcelain_z(
 
     let mut tokens = raw.split(|&b| b == 0).filter(|t| !t.is_empty());
     while let Some(token) = tokens.next() {
-        let entry = String::from_utf8_lossy(token);
-        if entry.len() < 4 {
+        if token.len() < 4 {
             continue;
         }
-        let x = entry.chars().next().unwrap_or(' ');
-        let y = entry.chars().nth(1).unwrap_or(' ');
-        let path = entry[3..].to_string();
+        let x = char::from(token[0]);
+        let y = char::from(token[1]);
+        let path = String::from_utf8_lossy(&token[3..]).into_owned();
 
         // リネーム / コピー時は2つ目のトークン (<old_path>) を必ず消費する
         let orig_path = if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
@@ -836,17 +835,19 @@ fn read_submodule_worktree_state(submod_dir: &Path) -> (Option<String>, bool, bo
 
     let (mut has_modified, mut has_untracked) = (false, false);
     let mut cmd = submod_repo.command(false);
-    cmd.args(["--no-optional-locks", "status", "--porcelain"]).stdin(Stdio::null());
+    cmd.args(["--no-optional-locks", "status", "--porcelain"])
+        .stdin(Stdio::null());
     if let Ok(out) = cmd.output()
-        && out.status.success() {
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                if line.starts_with("??") {
-                    has_untracked = true;
-                } else if !line.trim().is_empty() {
-                    has_modified = true;
-                }
+        && out.status.success()
+    {
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            if line.starts_with("??") {
+                has_untracked = true;
+            } else if !line.trim().is_empty() {
+                has_modified = true;
             }
         }
+    }
 
     (new_commit, has_modified, has_untracked)
 }

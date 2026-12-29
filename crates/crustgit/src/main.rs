@@ -21,7 +21,7 @@ pub(crate) mod test_support;
 mod theme;
 mod views;
 
-use cli::{parse_launch_mode, Action, LaunchMode};
+use cli::{Action, LaunchMode, parse_launch_mode};
 use iced::widget::{button, column, container, text};
 use iced::{Alignment, Element, Length, Size, Task};
 
@@ -294,7 +294,7 @@ pub fn load_app_icon_rgba() -> Option<(Vec<u8>, u32, u32)> {
                 ico[entry_offset + 14],
                 ico[entry_offset + 15],
             ]) as usize;
-            if offset + size <= ico.len() {
+            if offset.checked_add(size).is_some_and(|end| end <= ico.len()) {
                 let png_bytes = &ico[offset..offset + size];
                 let decoder = png::Decoder::new(png_bytes);
                 if let Ok(mut reader) = decoder.read_info() {
@@ -371,7 +371,10 @@ fn show_error_dialog(title: &str, message: String) {
                     ]
                     .spacing(4)
                     .align_y(Alignment::Center),
-                    theme::color(crate::theme::current_resolved_theme(), theme::ColorKey::BadgeErrorBg),
+                    theme::color(
+                        crate::theme::current_resolved_theme(),
+                        theme::ColorKey::BadgeErrorBg
+                    ),
                 ),
                 space::horizontal(),
             ]
@@ -398,11 +401,17 @@ fn show_error_dialog(title: &str, message: String) {
             .align_y(Alignment::Center);
 
             container(
-                column![header, rule::horizontal(1), body, rule::horizontal(1), footer]
-                    .spacing(8)
-                    .padding(12)
-                    .width(Length::Fill)
-                    .height(Length::Fill),
+                column![
+                    header,
+                    rule::horizontal(1),
+                    body,
+                    rule::horizontal(1),
+                    footer
+                ]
+                .spacing(8)
+                .padding(12)
+                .width(Length::Fill)
+                .height(Length::Fill),
             )
             .width(Length::Fill)
             .height(Length::Fill)
@@ -414,8 +423,7 @@ fn show_error_dialog(title: &str, message: String) {
     let lang = crate::settings::AppSettings::load().language;
     app_runner::run_app(
         move |_state: &ErrorDialogApp| title_owned.clone(),
-        app_runner::WindowConfig::new(Size::new(480.0, 220.0))
-            .min_size(Size::new(400.0, 180.0)),
+        app_runner::WindowConfig::new(Size::new(480.0, 220.0)).min_size(Size::new(400.0, 180.0)),
         move || {
             (
                 ErrorDialogApp {
@@ -520,7 +528,10 @@ mod tests {
     #[test]
     fn test_relative_repo_path() {
         assert_eq!(
-            relative_repo_path(Path::new("/projects/repo"), Path::new("/projects/repo/src/main.rs")),
+            relative_repo_path(
+                Path::new("/projects/repo"),
+                Path::new("/projects/repo/src/main.rs")
+            ),
             "src/main.rs"
         );
     }

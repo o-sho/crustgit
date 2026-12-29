@@ -256,10 +256,7 @@ pub enum LogsActionMessage {
     /// 非同期 Git コマンドの実行が完了した。
     ActionCompleted(LogsActionOutcome),
     /// Reset モーダル向けの Push 済み判定が完了した。
-    ResetPushedLoaded {
-        full_hash: String,
-        is_pushed: bool,
-    },
+    ResetPushedLoaded { full_hash: String, is_pushed: bool },
     /// Edit Message モーダル向けの事前チェック（Push 済み・別作成者）が完了した。
     EditMessageChecksLoaded {
         full_hash: String,

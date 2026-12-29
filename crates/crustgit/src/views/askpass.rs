@@ -6,10 +6,10 @@
 use std::sync::{Arc, Mutex};
 
 use iced::keyboard::{self, Key};
-use iced::widget::{button, column, container, operation, row, rule, space, text, text_input, Id};
+use iced::widget::{Id, button, column, container, operation, row, rule, space, text, text_input};
 use iced::{Alignment, Element, Length, Subscription, Task};
 
-use crate::i18n::{tr, Lang, TextKey};
+use crate::i18n::{Lang, TextKey, tr};
 
 /// ASKPASS 認証ダイアログのデフォルトウィンドウ幅。
 const DEFAULT_WINDOW_WIDTH: f32 = 440.0;
@@ -169,7 +169,11 @@ mod tests {
         // ユーザー名プロンプトは true
         assert!(is_username_prompt("Username for 'https://github.com':"));
         // パスワード / SSH パスフレーズプロンプトは false
-        assert!(!is_username_prompt("Password for 'https://user@github.com':"));
-        assert!(!is_username_prompt("Enter passphrase for key '/c/Users/foo/.ssh/id_ed25519':"));
+        assert!(!is_username_prompt(
+            "Password for 'https://user@github.com':"
+        ));
+        assert!(!is_username_prompt(
+            "Enter passphrase for key '/c/Users/foo/.ssh/id_ed25519':"
+        ));
     }
 }

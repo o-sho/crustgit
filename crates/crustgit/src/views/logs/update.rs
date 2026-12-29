@@ -4,27 +4,29 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use iced::{keyboard, mouse, Point, Task};
+use iced::{Point, Task, keyboard, mouse};
 
-use crate::i18n::{tr, tr_copy_details_limit_exceeded, TextKey};
+use crate::i18n::{TextKey, tr, tr_copy_details_limit_exceeded};
 use crate::settings::DiffMergeToolKind;
-use crate::views::diff_view::{launch_external_diff, spawn_builtin_diff, DiffRequest};
+use crate::views::diff_view::{DiffRequest, launch_external_diff, spawn_builtin_diff};
 use crate::views::{load_last_cursor, store_last_cursor};
 
-use super::actions::{spawn_changes_window, ActionResultStatus, ActionResultSummary, LogsActionOutcome};
-use super::data::{
-    fetch_branch_divergence_sets, fetch_commit_file_changes, fetch_commit_file_changes_batch,
-    fetch_commit_logs, fetch_first_parent_hashes, fetch_logs_header_snapshot,
-    fetch_merge_resolution_file_changes, fetch_merged_commit_entries, fetch_merged_subcommits,
-    fetch_surrounding_commits, is_remote_ref, resolve_upstream_branch, CommitEntry, RefBadge,
+use super::actions::{
+    ActionResultStatus, ActionResultSummary, LogsActionOutcome, spawn_changes_window,
 };
-use super::{
-    CommitSyncStatus, ContextMenuState, DatePickerState, DatePickerTarget, DateRangeDialogState,
-    DragTarget, ExportSummary, FileSortColumn, LogsLoadRestore, LogsViewApp, Message,
-    ResultModalState, SavedLogFilters, SortDirection, SpecialViewMode, COMMIT_ROW_HEIGHT,
-    DEFAULT_LIMIT, MAX_COPY_DETAILS_COMMITS,
+use super::data::{
+    CommitEntry, RefBadge, fetch_branch_divergence_sets, fetch_commit_file_changes,
+    fetch_commit_file_changes_batch, fetch_commit_logs, fetch_first_parent_hashes,
+    fetch_logs_header_snapshot, fetch_merge_resolution_file_changes, fetch_merged_commit_entries,
+    fetch_merged_subcommits, fetch_surrounding_commits, is_remote_ref, resolve_upstream_branch,
 };
 use super::view::{parse_ymd, today_ym};
+use super::{
+    COMMIT_ROW_HEIGHT, CommitSyncStatus, ContextMenuState, DEFAULT_LIMIT, DatePickerState,
+    DatePickerTarget, DateRangeDialogState, DragTarget, ExportSummary, FileSortColumn,
+    LogsLoadRestore, LogsViewApp, MAX_COPY_DETAILS_COMMITS, Message, ResultModalState,
+    SavedLogFilters, SortDirection, SpecialViewMode,
+};
 
 impl LogsViewApp {
     /// 特殊表示モードへ切り替え、現在の検索・日付フィルタ・上限・選択・スクロール位置を一時退避します。
@@ -135,7 +137,10 @@ impl LogsViewApp {
         self.commits_scroll_offset_y = target_y;
         iced::widget::operation::scroll_to(
             self.commits_scroll_id.clone(),
-            iced::widget::operation::AbsoluteOffset { x: 0.0, y: target_y },
+            iced::widget::operation::AbsoluteOffset {
+                x: 0.0,
+                y: target_y,
+            },
         )
     }
 
@@ -150,7 +155,10 @@ impl LogsViewApp {
         self.commits_scroll_offset_y = target_y;
         iced::widget::operation::scroll_to(
             self.commits_scroll_id.clone(),
-            iced::widget::operation::AbsoluteOffset { x: 0.0, y: target_y },
+            iced::widget::operation::AbsoluteOffset {
+                x: 0.0,
+                y: target_y,
+            },
         )
     }
 
@@ -400,7 +408,8 @@ impl LogsViewApp {
             }
             Message::HeaderLoaded(snap) => {
                 // 初回起動時（target_ref == "HEAD"）は非 Detached 時のみ現在のブランチ名へ自動解決する
-                if self.target_ref == "HEAD" && !snap.is_detached && !snap.current_branch.is_empty() {
+                if self.target_ref == "HEAD" && !snap.is_detached && !snap.current_branch.is_empty()
+                {
                     self.target_ref = snap.current_branch.clone();
                 }
                 self.header = snap;
@@ -588,25 +597,27 @@ impl LogsViewApp {
             }
             Message::DatePickerPrevMonth => {
                 if let Some(d) = &mut self.date_dialog
-                    && let Some(p) = &mut d.picker {
-                        if p.month == 1 {
-                            p.month = 12;
-                            p.year -= 1;
-                        } else {
-                            p.month -= 1;
-                        }
+                    && let Some(p) = &mut d.picker
+                {
+                    if p.month == 1 {
+                        p.month = 12;
+                        p.year -= 1;
+                    } else {
+                        p.month -= 1;
                     }
+                }
             }
             Message::DatePickerNextMonth => {
                 if let Some(d) = &mut self.date_dialog
-                    && let Some(p) = &mut d.picker {
-                        if p.month == 12 {
-                            p.month = 1;
-                            p.year += 1;
-                        } else {
-                            p.month += 1;
-                        }
+                    && let Some(p) = &mut d.picker
+                {
+                    if p.month == 12 {
+                        p.month = 1;
+                        p.year += 1;
+                    } else {
+                        p.month += 1;
                     }
+                }
             }
             Message::DatePickerSelectDay(y, m, day) => {
                 if let Some(d) = &mut self.date_dialog {
@@ -833,7 +844,8 @@ impl LogsViewApp {
                 let target = self.target_ref.clone();
                 let fetch_task = Task::perform(
                     async move {
-                        let entries = fetch_merged_commit_entries(&wd, &merge_hash).unwrap_or_default();
+                        let entries =
+                            fetch_merged_commit_entries(&wd, &merge_hash).unwrap_or_default();
                         let upstream = resolve_upstream_branch(&wd, &target);
                         let is_remote = is_remote_ref(&wd, &target);
                         let (unpushed, unpulled) = fetch_branch_divergence_sets(
@@ -908,8 +920,8 @@ impl LogsViewApp {
                 let hashes: Vec<String> = selected.iter().map(|c| c.full_hash.clone()).collect();
                 return Task::perform(
                     async move {
-                        let batch_changes = fetch_commit_file_changes_batch(&wd, &hashes)
-                            .unwrap_or_default();
+                        let batch_changes =
+                            fetch_commit_file_changes_batch(&wd, &hashes).unwrap_or_default();
                         let details: Vec<String> = selected
                             .into_iter()
                             .map(|c| {
@@ -1020,7 +1032,12 @@ impl LogsViewApp {
             }
             Message::OpenActionReset => {
                 self.context_menu = None;
-                if let Some(entry) = self.selected_commits_oldest_to_newest().first().copied().cloned() {
+                if let Some(entry) = self
+                    .selected_commits_oldest_to_newest()
+                    .first()
+                    .copied()
+                    .cloned()
+                {
                     return self
                         .action_ctrl
                         .open_reset(
@@ -1041,19 +1058,32 @@ impl LogsViewApp {
                     .collect();
                 let refs: Vec<&CommitEntry> = selected.iter().collect();
                 if !refs.is_empty() {
-                    self.action_ctrl
-                        .open_cherry_pick(&refs, &self.header.current_branch, self.lang);
+                    self.action_ctrl.open_cherry_pick(
+                        &refs,
+                        &self.header.current_branch,
+                        self.lang,
+                    );
                 }
             }
             Message::OpenActionCreateBranch => {
                 self.context_menu = None;
-                if let Some(entry) = self.selected_commits_oldest_to_newest().first().copied().cloned() {
+                if let Some(entry) = self
+                    .selected_commits_oldest_to_newest()
+                    .first()
+                    .copied()
+                    .cloned()
+                {
                     self.action_ctrl.open_create_branch(&entry);
                 }
             }
             Message::OpenActionEditMessage => {
                 self.context_menu = None;
-                if let Some(entry) = self.selected_commits_oldest_to_newest().first().copied().cloned() {
+                if let Some(entry) = self
+                    .selected_commits_oldest_to_newest()
+                    .first()
+                    .copied()
+                    .cloned()
+                {
                     return self
                         .action_ctrl
                         .open_edit_message(&self.working_dir, &entry, self.lang)
@@ -1083,7 +1113,12 @@ impl LogsViewApp {
             }
             Message::OpenActionCreateTag => {
                 self.context_menu = None;
-                if let Some(entry) = self.selected_commits_oldest_to_newest().first().copied().cloned() {
+                if let Some(entry) = self
+                    .selected_commits_oldest_to_newest()
+                    .first()
+                    .copied()
+                    .cloned()
+                {
                     self.action_ctrl
                         .open_create_tag(&self.working_dir, &entry, self.lang);
                 }
@@ -1117,8 +1152,12 @@ impl LogsViewApp {
                         .map(|f| f.path.clone())
                         .collect();
                     if !paths.is_empty() {
-                        self.action_ctrl
-                            .open_restore_files(&newest, paths, is_multi_commit, self.lang);
+                        self.action_ctrl.open_restore_files(
+                            &newest,
+                            paths,
+                            is_multi_commit,
+                            self.lang,
+                        );
                     }
                 }
             }
@@ -1127,8 +1166,14 @@ impl LogsViewApp {
                     return Task::none();
                 }
                 self.context_menu = None;
-                if let Some(newest) = self.selected_commits_oldest_to_newest().last().copied().cloned() {
-                    let mut indices: Vec<usize> = self.file_selection.selected.iter().copied().collect();
+                if let Some(newest) = self
+                    .selected_commits_oldest_to_newest()
+                    .last()
+                    .copied()
+                    .cloned()
+                {
+                    let mut indices: Vec<usize> =
+                        self.file_selection.selected.iter().copied().collect();
                     indices.sort_unstable();
                     let paths: Vec<String> = indices
                         .into_iter()
@@ -1169,57 +1214,54 @@ impl LogsViewApp {
             Message::ExportFinished(result) => {
                 self.is_exporting = false;
                 match result {
-                Ok(summary) => {
-                    let dest_str = summary.dest_dir.display().to_string();
-                    if summary.failed_count > 0 {
-                        let detail = summary
-                            .first_error
-                            .as_deref()
-                            .unwrap_or("Unknown error");
-                        let log_msg = format!(
-                            "Exported {} file(s) to {dest_str}.\nFailed: {} file(s).\nFirst error: {detail}",
-                            summary.exported_count,
-                            summary.failed_count,
-                        );
-                        crate::logger::log_line("ERROR", &log_msg);
-                        self.result_modal = Some(ResultModalState::new(ActionResultSummary {
-                            status: ActionResultStatus::Partial,
-                            title: tr(self.lang, TextKey::ExportResultTitle).to_string(),
-                            summary_line: crate::i18n::tr_export_partial_failure(
-                                self.lang,
-                                summary.exported_count,
-                                &dest_str,
-                                summary.failed_count,
-                                detail,
-                            ),
-                            steps: Vec::new(),
-                            detail_output: Some(log_msg),
-                            offer_open_changes: false,
-                        }));
-                    } else {
-                        self.result_modal = Some(ResultModalState::new(ActionResultSummary {
-                            status: ActionResultStatus::Success,
-                            title: tr(self.lang, TextKey::ExportResultTitle).to_string(),
-                            summary_line: crate::i18n::tr_export_completed(
-                                self.lang,
-                                summary.exported_count,
-                                &dest_str,
-                            ),
-                            steps: Vec::new(),
-                            detail_output: None,
-                            offer_open_changes: false,
-                        }));
+                    Ok(summary) => {
+                        let dest_str = summary.dest_dir.display().to_string();
+                        if summary.failed_count > 0 {
+                            let detail = summary.first_error.as_deref().unwrap_or("Unknown error");
+                            let log_msg = format!(
+                                "Exported {} file(s) to {dest_str}.\nFailed: {} file(s).\nFirst error: {detail}",
+                                summary.exported_count, summary.failed_count,
+                            );
+                            crate::logger::log_line("ERROR", &log_msg);
+                            self.result_modal = Some(ResultModalState::new(ActionResultSummary {
+                                status: ActionResultStatus::Partial,
+                                title: tr(self.lang, TextKey::ExportResultTitle).to_string(),
+                                summary_line: crate::i18n::tr_export_partial_failure(
+                                    self.lang,
+                                    summary.exported_count,
+                                    &dest_str,
+                                    summary.failed_count,
+                                    detail,
+                                ),
+                                steps: Vec::new(),
+                                detail_output: Some(log_msg),
+                                offer_open_changes: false,
+                            }));
+                        } else {
+                            self.result_modal = Some(ResultModalState::new(ActionResultSummary {
+                                status: ActionResultStatus::Success,
+                                title: tr(self.lang, TextKey::ExportResultTitle).to_string(),
+                                summary_line: crate::i18n::tr_export_completed(
+                                    self.lang,
+                                    summary.exported_count,
+                                    &dest_str,
+                                ),
+                                steps: Vec::new(),
+                                detail_output: None,
+                                offer_open_changes: false,
+                            }));
+                        }
+                    }
+                    Err(err) => {
+                        crate::logger::log_line("ERROR", &err);
+                        self.result_modal =
+                            Some(ResultModalState::new(ActionResultSummary::error(
+                                tr(self.lang, TextKey::ExportResultTitle),
+                                err,
+                                None,
+                            )));
                     }
                 }
-                Err(err) => {
-                    crate::logger::log_line("ERROR", &err);
-                    self.result_modal = Some(ResultModalState::new(ActionResultSummary::error(
-                        tr(self.lang, TextKey::ExportResultTitle),
-                        err,
-                        None,
-                    )));
-                }
-            }
             }
             Message::OpenContainingFolder => {
                 self.context_menu = None;
@@ -1240,10 +1282,8 @@ impl LogsViewApp {
                             );
                         }
                     } else {
-                        self.notice_dialog = Some(crate::i18n::tr_path_not_found(
-                            self.lang,
-                            &f.path,
-                        ));
+                        self.notice_dialog =
+                            Some(crate::i18n::tr_path_not_found(self.lang, &f.path));
                     }
                 }
             }
@@ -1266,7 +1306,8 @@ impl LogsViewApp {
                     let full_hash = newest.full_hash.clone();
                     return Task::perform(
                         async move {
-                            crate::git::repo::GitRepo::new(&wd).launch_blame(&rel_path, Some(&full_hash))
+                            crate::git::repo::GitRepo::new(&wd)
+                                .launch_blame(&rel_path, Some(&full_hash))
                         },
                         Message::BlameFinished,
                     );
@@ -1279,8 +1320,7 @@ impl LogsViewApp {
                 }
             }
             Message::ActionMsg(m) => {
-                let (task, outcome) =
-                    self.action_ctrl.update(m, &self.working_dir, self.lang);
+                let (task, outcome) = self.action_ctrl.update(m, &self.working_dir, self.lang);
                 let mut tasks = vec![task.map(Message::ActionMsg)];
                 if let Some(out) = outcome {
                     match out {
@@ -1445,12 +1485,8 @@ impl LogsViewApp {
                 let cursor_x = load_last_cursor().unwrap_or(Point::ORIGIN).x;
                 let window_width = self.window_width;
                 let max_w = self.measure_files_col_max_width(target);
-                self.files_table_cols.on_handle_pressed(
-                    target,
-                    cursor_x,
-                    window_width,
-                    |_| max_w,
-                );
+                self.files_table_cols
+                    .on_handle_pressed(target, cursor_x, window_width, |_| max_w);
             }
         }
         Task::none()
@@ -1462,9 +1498,11 @@ impl LogsViewApp {
             return;
         };
         let selected = self.selected_commits_oldest_to_newest();
-        let Some(revs) =
-            resolve_log_diff_revisions(&selected, self.merge_manual_only, self.multi_include_parent)
-        else {
+        let Some(revs) = resolve_log_diff_revisions(
+            &selected,
+            self.merge_manual_only,
+            self.multi_include_parent,
+        ) else {
             return;
         };
         // サブモジュールの場合は専用のサブモジュール Diff ビューアを起動
@@ -1641,19 +1679,15 @@ pub(super) fn validate_windows_rel_path(rel_path: &std::path::Path) -> Result<()
                 "Path segment ends with trailing space or dot (invalid on Windows): '{seg}'"
             ));
         }
-        if seg
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
-        {
+        if seg.chars().any(|c| {
+            c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        }) {
             return Err(format!(
                 "Path segment contains characters forbidden on Windows: '{seg}'"
             ));
         }
         let stem = seg.split('.').next().unwrap_or("");
-        if RESERVED_NAMES
-            .iter()
-            .any(|r| stem.eq_ignore_ascii_case(r))
-        {
+        if RESERVED_NAMES.iter().any(|r| stem.eq_ignore_ascii_case(r)) {
             return Err(format!(
                 "Path segment uses a Windows reserved device name: '{seg}'"
             ));
@@ -1712,15 +1746,11 @@ pub(super) fn format_export_io_error_detail(
         Some(3) | Some(123) if path_char_len >= 248 => format!(
             "Path may exceed Windows MAX_PATH (260 chars) limit (length={path_char_len}) while attempting to {action} {path_str}; try choosing a shallower destination folder: {err_display}"
         ),
-        Some(32) | Some(33) => format!(
-            "File is in use or locked by another process ({path_str}): {err_display}"
-        ),
-        Some(112) | Some(39) => format!(
-            "Insufficient disk space at {path_str}: {err_display}"
-        ),
-        Some(19) => format!(
-            "Destination drive is write-protected ({path_str}): {err_display}"
-        ),
+        Some(32) | Some(33) => {
+            format!("File is in use or locked by another process ({path_str}): {err_display}")
+        }
+        Some(112) | Some(39) => format!("Insufficient disk space at {path_str}: {err_display}"),
+        Some(19) => format!("Destination drive is write-protected ({path_str}): {err_display}"),
         Some(5) => format!(
             "Access denied (check folder permissions or read-only attribute) for {path_str}: {err_display}"
         ),
@@ -1844,7 +1874,21 @@ pub(super) fn export_commit_files_sync(
             batch = Some((child, stdin, std::io::BufReader::new(stdout)));
         }
 
-        let (_, stdin, reader) = batch.as_mut().expect("batch process initialized");
+        if rel.contains(['\n', '\r']) {
+            record_error(
+                rel,
+                format!("Invalid path containing newline characters: {rel:?}"),
+            );
+            continue;
+        }
+
+        let Some((_, stdin, reader)) = batch.as_mut() else {
+            record_error(
+                rel,
+                "git cat-file --batch process is not initialized".to_string(),
+            );
+            break;
+        };
         if let Err(e) = writeln!(stdin, "{full_hash}:{rel}").and_then(|()| stdin.flush()) {
             record_error(rel, format!("Failed to write to git cat-file --batch: {e}"));
             break;
@@ -1868,7 +1912,10 @@ pub(super) fn export_commit_files_sync(
 
         let header = header_line.trim_end_matches(&['\r', '\n'][..]);
         if header.ends_with(" missing") {
-            record_error(rel, format!("Object not found in commit: {full_hash}:{rel}"));
+            record_error(
+                rel,
+                format!("Object not found in commit: {full_hash}:{rel}"),
+            );
             continue;
         }
 
@@ -1883,7 +1930,7 @@ pub(super) fn export_commit_files_sync(
             break;
         };
 
-        let size = match size_str.parse::<usize>() {
+        let size = match size_str.parse::<u64>() {
             Ok(s) => s,
             Err(e) => {
                 record_error(
@@ -1894,24 +1941,35 @@ pub(super) fn export_commit_files_sync(
             }
         };
 
-        let mut buf = vec![0u8; size];
-        if let Err(e) = reader.read_exact(&mut buf) {
-            record_error(
-                rel,
-                format!("Failed to read object body from git cat-file --batch: {e}"),
-            );
-            break;
-        }
-        let mut terminator = [0u8; 1];
-        if let Err(e) = reader.read_exact(&mut terminator) {
-            record_error(
-                rel,
-                format!("Failed to read object terminator from git cat-file --batch: {e}"),
-            );
-            break;
-        }
+        let discard_body_and_terminator = |reader: &mut std::io::BufReader<
+            std::process::ChildStdout,
+        >,
+                                           size: u64,
+                                           rel: &str,
+                                           record_error: &mut dyn FnMut(&str, String)|
+         -> bool {
+            if let Err(e) = std::io::copy(&mut reader.by_ref().take(size), &mut std::io::sink()) {
+                record_error(
+                    rel,
+                    format!("Failed to read object body from git cat-file --batch: {e}"),
+                );
+                return false;
+            }
+            let mut terminator = [0u8; 1];
+            if let Err(e) = reader.read_exact(&mut terminator) {
+                record_error(
+                    rel,
+                    format!("Failed to read object terminator from git cat-file --batch: {e}"),
+                );
+                return false;
+            }
+            true
+        };
 
         if obj_type != "blob" {
+            if !discard_body_and_terminator(reader, size, rel, &mut record_error) {
+                break;
+            }
             record_error(
                 rel,
                 format!("Unexpected git object type '{obj_type}' for {rel}"),
@@ -1924,13 +1982,51 @@ pub(super) fn export_commit_files_sync(
             let fs_parent = fs_target_path.parent().unwrap_or(parent);
             if let Err(e) = std::fs::create_dir_all(fs_parent) {
                 record_error(rel, format_export_io_error(parent, "create directory", &e));
+                if !discard_body_and_terminator(reader, size, rel, &mut record_error) {
+                    break;
+                }
                 continue;
             }
         }
 
-        if let Err(e) = std::fs::write(&fs_target_path, &buf) {
-            record_error(rel, format_export_io_error(&target_path, "write", &e));
-            continue;
+        let mut out_file = match std::fs::File::create(&fs_target_path) {
+            Ok(f) => f,
+            Err(e) => {
+                record_error(rel, format_export_io_error(&target_path, "write", &e));
+                if !discard_body_and_terminator(reader, size, rel, &mut record_error) {
+                    break;
+                }
+                continue;
+            }
+        };
+
+        match std::io::copy(&mut reader.by_ref().take(size), &mut out_file) {
+            Ok(copied) if copied == size => {}
+            Ok(copied) => {
+                drop(out_file);
+                let _ = std::fs::remove_file(&fs_target_path);
+                record_error(
+                    rel,
+                    format!(
+                        "Truncated object body from git cat-file --batch for {rel}: expected {size} bytes, got {copied}"
+                    ),
+                );
+                break;
+            }
+            Err(e) => {
+                drop(out_file);
+                let _ = std::fs::remove_file(&fs_target_path);
+                record_error(rel, format!("Failed to write object body for {rel}: {e}"));
+                break;
+            }
+        }
+        let mut terminator = [0u8; 1];
+        if let Err(e) = reader.read_exact(&mut terminator) {
+            record_error(
+                rel,
+                format!("Failed to read object terminator from git cat-file --batch: {e}"),
+            );
+            break;
         }
 
         exported_count += 1;
@@ -1942,8 +2038,7 @@ pub(super) fn export_commit_files_sync(
     }
 
     if exported_count == 0 && failed_count > 0 {
-        let detail = first_error
-            .unwrap_or_else(|| "Unknown error".to_string());
+        let detail = first_error.unwrap_or_else(|| "Unknown error".to_string());
         return Err(format!(
             "Failed to export {failed_count} file(s).\nFirst error: {detail}"
         ));

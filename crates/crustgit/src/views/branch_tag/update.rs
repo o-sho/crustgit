@@ -8,7 +8,7 @@ use iced::{Point, Task};
 use crate::git::refs::RefTargetKind;
 use crate::git::repo::GitRepo;
 use crate::git::validate::validate_git_ref_name;
-use crate::i18n::{tr, tr_ref_conflict, TextKey};
+use crate::i18n::{TextKey, tr, tr_ref_conflict};
 use crate::views::filter_ascii_ref;
 
 use super::data::{fetch_commit_info, fetch_commit_tooltip, is_not_fully_merged_error};
@@ -36,11 +36,8 @@ impl BranchTagView {
                             self.snapshot = snap;
                             self.rebuild_filtered_indices();
                             let scroll_task = self.clamp_current_scroll_offset();
-                            if has_tags
-                                && let Some(remote) = default_remote
-                            {
-                                let remote_tags_task =
-                                    self.trigger_remote_tags(request_id, remote);
+                            if has_tags && let Some(remote) = default_remote {
+                                let remote_tags_task = self.trigger_remote_tags(request_id, remote);
                                 return Task::batch([scroll_task, remote_tags_task]);
                             }
                             return scroll_task;
@@ -233,30 +230,30 @@ impl BranchTagView {
                 self.context_menu = None;
                 if let Some(item) = self.snapshot.local.iter().find(|b| b.name == name)
                     && let Some(up) = &item.upstream
-                        && let Some((remote, remote_branch)) = up.split_once('/') {
-                            if let Err(e) = crate::git::validate::validate_remote_name(remote) {
-                                self.error_dialog = Some(e.to_string());
-                                return Task::none();
-                            }
-                            if let Err(e) = crate::git::validate::validate_git_ref_name(remote_branch)
-                            {
-                                self.error_dialog = Some(e.to_string());
-                                return Task::none();
-                            }
-                            if let Err(e) = crate::git::validate::validate_git_ref_name(&name) {
-                                self.error_dialog = Some(e.to_string());
-                                return Task::none();
-                            }
-                            return self.run_light_action(
-                                vec![
-                                    "fetch".to_string(),
-                                    "--".to_string(),
-                                    remote.to_string(),
-                                    format!("refs/heads/{remote_branch}:refs/heads/{name}"),
-                                ],
-                                true,
-                            );
-                        }
+                    && let Some((remote, remote_branch)) = up.split_once('/')
+                {
+                    if let Err(e) = crate::git::validate::validate_remote_name(remote) {
+                        self.error_dialog = Some(e.to_string());
+                        return Task::none();
+                    }
+                    if let Err(e) = crate::git::validate::validate_git_ref_name(remote_branch) {
+                        self.error_dialog = Some(e.to_string());
+                        return Task::none();
+                    }
+                    if let Err(e) = crate::git::validate::validate_git_ref_name(&name) {
+                        self.error_dialog = Some(e.to_string());
+                        return Task::none();
+                    }
+                    return self.run_light_action(
+                        vec![
+                            "fetch".to_string(),
+                            "--".to_string(),
+                            remote.to_string(),
+                            format!("refs/heads/{remote_branch}:refs/heads/{name}"),
+                        ],
+                        true,
+                    );
+                }
             }
             Message::OpenPullDialog => {
                 self.context_menu = None;
@@ -351,7 +348,8 @@ impl BranchTagView {
                             Some(tr(self.lang, TextKey::InvalidRefName).to_string());
                         return Task::none();
                     }
-                    if let Err(conflict) = GitRepo::new(&self.working_dir).check_ref_name_conflict(local_short,
+                    if let Err(conflict) = GitRepo::new(&self.working_dir).check_ref_name_conflict(
+                        local_short,
                         RefTargetKind::Branch,
                         None,
                     ) {
@@ -373,7 +371,8 @@ impl BranchTagView {
                     self.error_dialog = Some(tr(self.lang, TextKey::InvalidRefName).to_string());
                     return Task::none();
                 }
-                if let Err(conflict) = GitRepo::new(&self.working_dir).check_ref_name_conflict(&local_short,
+                if let Err(conflict) = GitRepo::new(&self.working_dir).check_ref_name_conflict(
+                    &local_short,
                     RefTargetKind::Branch,
                     None,
                 ) {
@@ -463,7 +462,8 @@ impl BranchTagView {
                         .as_ref()
                         .map(|d| d.name.trim().to_string())
                         .unwrap_or_default();
-                    if let Err(conflict) = GitRepo::new(&self.working_dir).check_ref_name_conflict(&name,
+                    if let Err(conflict) = GitRepo::new(&self.working_dir).check_ref_name_conflict(
+                        &name,
                         RefTargetKind::Branch,
                         None,
                     ) {
@@ -536,10 +536,13 @@ impl BranchTagView {
                 if valid {
                     if let Some(d) = self.rename_dialog.as_ref() {
                         let new_name = d.new_name.trim();
-                        if let Err(conflict) = GitRepo::new(&self.working_dir).check_ref_name_conflict(new_name,
-                            RefTargetKind::Branch,
-                            Some(&d.old_name),
-                        ) {
+                        if let Err(conflict) = GitRepo::new(&self.working_dir)
+                            .check_ref_name_conflict(
+                                new_name,
+                                RefTargetKind::Branch,
+                                Some(&d.old_name),
+                            )
+                        {
                             self.error_dialog = Some(tr_ref_conflict(self.lang, &conflict));
                             return Task::none();
                         }
@@ -557,11 +560,9 @@ impl BranchTagView {
                             false,
                         );
                     }
-                } else if self
-                    .rename_dialog
-                    .as_ref()
-                    .is_some_and(|d| !d.new_name.trim().is_empty() && d.new_name.trim() != d.old_name)
-                {
+                } else if self.rename_dialog.as_ref().is_some_and(|d| {
+                    !d.new_name.trim().is_empty() && d.new_name.trim() != d.old_name
+                }) {
                     self.error_dialog = Some(tr(self.lang, TextKey::InvalidRefName).to_string());
                 }
             }
@@ -597,17 +598,14 @@ impl BranchTagView {
                             remote_name,
                             delete_remote,
                         } => {
-                            if can_delete_remote && delete_remote
-                                && let Some(remote) = remote_name {
-                                    return self.run_delete_tag_with_remote(remote, name);
-                                }
+                            if can_delete_remote
+                                && delete_remote
+                                && let Some(remote) = remote_name
+                            {
+                                return self.run_delete_tag_with_remote(remote, name);
+                            }
                             return self.run_light_action(
-                                vec![
-                                    "tag".to_string(),
-                                    "-d".to_string(),
-                                    "--".to_string(),
-                                    name,
-                                ],
+                                vec!["tag".to_string(), "-d".to_string(), "--".to_string(), name],
                                 false,
                             );
                         }

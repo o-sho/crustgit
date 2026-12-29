@@ -4,16 +4,16 @@ use std::borrow::Cow;
 
 use iced::mouse;
 use iced::widget::{
-    button, checkbox, column, container, mouse_area, pick_list, row, rule, scrollable, space,
-    stack, text, text_input, Column, Row, Space,
+    Column, Row, Space, button, checkbox, column, container, mouse_area, pick_list, row, rule,
+    scrollable, space, stack, text, text_input,
 };
 use iced::{Alignment, Background, Border, Element, Length, Pixels};
 
-use crate::fonts::{icons, ICON_FONT};
-use crate::i18n::{tr, TextKey};
+use crate::fonts::{ICON_FONT, icons};
+use crate::i18n::{TextKey, tr};
 use crate::settings::DiffMergeToolKind;
 use crate::views::components::table_utils::{
-    app_default_font, col_resize_handle, ellipsized_text, measure_text_width, FilesColTarget,
+    FilesColTarget, app_default_font, col_resize_handle, ellipsized_text, measure_text_width,
 };
 use crate::views::{
     badge_container, compute_fixed_virtual_window, icon_menu_button, info_tooltip,
@@ -24,9 +24,9 @@ use super::actions::{ActionResultStatus, ActionStepStatus};
 use super::data::{CommitEntry, LogFileChange, RefBadge, SearchKind};
 use super::update::resolve_log_diff_revisions;
 use super::{
-    CommitSyncStatus, ContextMenuState, DatePickerState, DatePickerTarget, DateRangeDialogState,
-    DragTarget, FileSortColumn, LogsViewApp, Message, ResultModalState, SortDirection,
-    SpecialViewMode, TargetOption, COMMIT_ROW_HEIGHT, FILE_ROW_HEIGHT, VIRTUAL_OVERSCAN_ROWS,
+    COMMIT_ROW_HEIGHT, CommitSyncStatus, ContextMenuState, DatePickerState, DatePickerTarget,
+    DateRangeDialogState, DragTarget, FILE_ROW_HEIGHT, FileSortColumn, LogsViewApp, Message,
+    ResultModalState, SortDirection, SpecialViewMode, TargetOption, VIRTUAL_OVERSCAN_ROWS,
 };
 
 /// ウィンドウ幅と同列要素の実測幅から、Target ドロップダウンの適切な幅（px）を算出します。
@@ -76,7 +76,9 @@ impl LogsViewApp {
             container(Space::new().height(Length::Fixed(5.0)))
                 .width(Length::Fill)
                 .style(|theme| container::Style {
-                    background: Some(Background::Color(crate::theme::ColorKey::SplitterHandle.from_iced(theme))),
+                    background: Some(Background::Color(
+                        crate::theme::ColorKey::SplitterHandle.from_iced(theme),
+                    )),
                     ..Default::default()
                 }),
         )
@@ -88,7 +90,9 @@ impl LogsViewApp {
             container(Space::new().height(Length::Fixed(5.0)))
                 .width(Length::Fill)
                 .style(|theme| container::Style {
-                    background: Some(Background::Color(crate::theme::ColorKey::SplitterHandle.from_iced(theme))),
+                    background: Some(Background::Color(
+                        crate::theme::ColorKey::SplitterHandle.from_iced(theme),
+                    )),
                     ..Default::default()
                 }),
         )
@@ -133,9 +137,10 @@ impl LogsViewApp {
             layers.push(self.view_notice_dialog(msg));
         }
         if self.is_busy() {
-            layers.push(crate::views::busy_overlay(
-                tr(self.lang, TextKey::RunningLabel),
-            ));
+            layers.push(crate::views::busy_overlay(tr(
+                self.lang,
+                TextKey::RunningLabel,
+            )));
         }
 
         stack(layers)
@@ -152,12 +157,21 @@ impl LogsViewApp {
             text(icons::LOG.to_string())
                 .font(ICON_FONT)
                 .size(16)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderIcon)),
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::HeaderIcon
+                )),
             text("Logs").size(16),
-            text("|").size(14).color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderSeparator)),
+            text("|").size(14).color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::HeaderSeparator
+            )),
             text(self.anchor_path_display.as_str())
                 .size(14)
-                .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::HeaderPath)),
+                .color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::HeaderPath
+                )),
             space::horizontal(),
             button(text(icons::REFRESH.to_string()).font(ICON_FONT).size(14))
                 .padding([3, 8])
@@ -170,7 +184,10 @@ impl LogsViewApp {
         branch_row = branch_row.push(text("Branch:").size(13));
         if self.header.is_detached {
             branch_row = branch_row.push(badge_container(
-                text("Detached HEAD").size(12).color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
+                text("Detached HEAD").size(12).color(crate::theme::color(
+                    resolved_theme,
+                    crate::theme::ColorKey::TextOnBadge,
+                )),
                 crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeWarningBg),
             ));
         } else {
@@ -179,11 +196,10 @@ impl LogsViewApp {
             } else {
                 self.header.current_branch.clone()
             };
-            branch_row = branch_row.push(
-                text(br_name)
-                    .size(13)
-                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::BranchCurrent)),
-            );
+            branch_row = branch_row.push(text(br_name).size(13).color(crate::theme::color(
+                resolved_theme,
+                crate::theme::ColorKey::BranchCurrent,
+            )));
             if let Some(upstream) = &self.header.upstream_branch {
                 let icon = text(icons::GLOBE.to_string())
                     .font(ICON_FONT)
@@ -205,7 +221,10 @@ impl LogsViewApp {
             branch_row = branch_row.push(badge_container(
                 text(format!("! {:?}", special))
                     .size(12)
-                    .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextOnBadge)),
+                    .color(crate::theme::color(
+                        resolved_theme,
+                        crate::theme::ColorKey::TextOnBadge,
+                    )),
                 crate::theme::color(resolved_theme, crate::theme::ColorKey::BadgeErrorBg),
             ));
         }
@@ -330,7 +349,9 @@ impl LogsViewApp {
             container(text(date_label).size(12))
                 .padding([3, 10])
                 .style(|theme| container::Style {
-                    background: Some(Background::Color(crate::theme::ColorKey::TooltipBg.from_iced(theme))),
+                    background: Some(Background::Color(
+                        crate::theme::ColorKey::TooltipBg.from_iced(theme)
+                    )),
                     border: Border {
                         color: crate::theme::ColorKey::TooltipBorder.from_iced(theme),
                         width: 1.0,
@@ -338,9 +359,13 @@ impl LogsViewApp {
                     },
                     ..Default::default()
                 }),
-            button(text(icons::CALENDAR_RANGE.to_string()).font(ICON_FONT).size(13))
-                .padding([3, 8])
-                .on_press_maybe((!in_special_mode).then_some(Message::OpenDateDialog)),
+            button(
+                text(icons::CALENDAR_RANGE.to_string())
+                    .font(ICON_FONT)
+                    .size(13)
+            )
+            .padding([3, 8])
+            .on_press_maybe((!in_special_mode).then_some(Message::OpenDateDialog)),
             button(text("x").size(12))
                 .padding([3, 8])
                 .on_press_maybe((!in_special_mode).then_some(Message::ClearDateFilter)),
@@ -360,7 +385,9 @@ impl LogsViewApp {
         .padding(12)
         .width(Length::Fill)
         .style(|theme| container::Style {
-            background: Some(Background::Color(crate::theme::ColorKey::SurfacePanelBg.from_iced(theme))),
+            background: Some(Background::Color(
+                crate::theme::ColorKey::SurfacePanelBg.from_iced(theme),
+            )),
             border: Border {
                 color: crate::theme::ColorKey::SurfacePanelBorder.from_iced(theme),
                 width: 1.0,
@@ -373,25 +400,23 @@ impl LogsViewApp {
 
     /// 上段ペイン（コミット一覧のサマリーバー・列ヘッダー・一覧本体）を構築します。
     fn view_commits_pane(&self) -> Element<'_, Message> {
-        let summary_text = if let (Some(newest), Some(oldest)) =
-            (self.commits.first(), self.commits.last())
-        {
-            format!(
-                "{} ~ {} ({} commits)",
-                oldest.date,
-                newest.date,
-                self.commits.len()
-            )
-        } else {
-            "0 commits".to_string()
-        };
+        let summary_text =
+            if let (Some(newest), Some(oldest)) = (self.commits.first(), self.commits.last()) {
+                format!(
+                    "{} ~ {} ({} commits)",
+                    oldest.date,
+                    newest.date,
+                    self.commits.len()
+                )
+            } else {
+                "0 commits".to_string()
+            };
 
         let mut summary_row = Row::new().spacing(8).align_y(Alignment::Center);
-        summary_row = summary_row.push(
-            text(summary_text)
-                .size(12)
-                .color(crate::theme::color(crate::theme::current_resolved_theme(), crate::theme::ColorKey::TextSecondary)),
-        );
+        summary_row = summary_row.push(text(summary_text).size(12).color(crate::theme::color(
+            crate::theme::current_resolved_theme(),
+            crate::theme::ColorKey::TextSecondary,
+        )));
         summary_row = summary_row.push(space::horizontal());
         if self.commits.len() >= self.limit && self.special_mode == SpecialViewMode::Normal {
             summary_row = summary_row.push(
@@ -413,7 +438,9 @@ impl LogsViewApp {
         )
         .width(Length::Fill)
         .style(|theme| container::Style {
-            background: Some(Background::Color(crate::theme::ColorKey::SurfaceTableHeaderBg.from_iced(theme))),
+            background: Some(Background::Color(
+                crate::theme::ColorKey::SurfaceTableHeaderBg.from_iced(theme),
+            )),
             ..Default::default()
         });
 
@@ -469,7 +496,10 @@ impl LogsViewApp {
             crate::theme::color(resolved_theme, crate::theme::ColorKey::LogRemoteIcon);
         let tag_color = crate::theme::color(resolved_theme, crate::theme::ColorKey::LogTagIcon);
         let total = self.commits.len();
-        let vp_h = self.commits_viewport_height.max(self.top_pane_height).max(100.0);
+        let vp_h = self
+            .commits_viewport_height
+            .max(self.top_pane_height)
+            .max(100.0);
         let (start, end, top_spacer, bottom_spacer) = compute_fixed_virtual_window(
             total,
             COMMIT_ROW_HEIGHT,
@@ -504,11 +534,7 @@ impl LogsViewApp {
 
             let mut hash_row = Row::new().spacing(3).align_y(Alignment::Center);
             hash_row = hash_row.push(marker_icon);
-            hash_row = hash_row.push(
-                text(&c.short_hash)
-                    .font(crate::fonts::mono_font())
-                    .size(13),
-            );
+            hash_row = hash_row.push(text(&c.short_hash).font(crate::fonts::mono_font()).size(13));
             if is_head {
                 hash_row = hash_row.push(
                     text(icons::PIN.to_string())
@@ -569,9 +595,7 @@ impl LogsViewApp {
                 ellipsized_text(&c.author_name)
                     .size(13.0)
                     .width(Length::Fixed(120.0)),
-                ellipsized_text(&c.subject)
-                    .size(13.0)
-                    .width(Length::Fill),
+                ellipsized_text(&c.subject).size(13.0).width(Length::Fill),
             ]
             .spacing(6)
             .align_y(Alignment::Center)
@@ -583,7 +607,9 @@ impl LogsViewApp {
                 .align_y(Alignment::Center)
                 .style(move |theme| container::Style {
                     background: if is_sel {
-                        Some(Background::Color(crate::theme::ColorKey::RowSelectedBg.from_iced(theme)))
+                        Some(Background::Color(
+                            crate::theme::ColorKey::RowSelectedBg.from_iced(theme),
+                        ))
                     } else {
                         None
                     },
@@ -629,13 +655,8 @@ impl LogsViewApp {
                 ]
                 .align_y(Alignment::Center),
             );
-            col = col.push(
-                text(format!(
-                    "Author: {} <{}>",
-                    c.author_name, c.author_email
-                ))
-                .size(13),
-            );
+            col =
+                col.push(text(format!("Author: {} <{}>", c.author_name, c.author_email)).size(13));
 
             let tags: Vec<&str> = c
                 .refs
@@ -646,11 +667,9 @@ impl LogsViewApp {
                 })
                 .collect();
             if !tags.is_empty() {
-                col = col.push(
-                    text(format!("Tags: {}", tags.join(", ")))
-                        .size(13)
-                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::GitAdded)),
-                );
+                col = col.push(text(format!("Tags: {}", tags.join(", "))).size(13).color(
+                    crate::theme::color(resolved_theme, crate::theme::ColorKey::GitAdded),
+                ));
             }
 
             let remotes: Vec<&str> = c
@@ -665,16 +684,15 @@ impl LogsViewApp {
                 col = col.push(
                     text(format!("Remotes: {}", remotes.join(", ")))
                         .size(13)
-                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::GitRenamed)),
+                        .color(crate::theme::color(
+                            resolved_theme,
+                            crate::theme::ColorKey::GitRenamed,
+                        )),
                 );
             }
 
             let subject = crate::git::output::sanitize_display_text(&c.subject);
-            col = col.push(
-                text(subject)
-                    .size(13)
-                    .font(crate::fonts::ui_bold_font()),
-            );
+            col = col.push(text(subject).size(13).font(crate::fonts::ui_bold_font()));
             let body_trimmed = c.body.trim_end();
             if !body_trimmed.trim().is_empty() {
                 let body = crate::git::output::sanitize_display_text(body_trimmed);
@@ -686,9 +704,15 @@ impl LogsViewApp {
                 let secondary =
                     crate::theme::color(resolved_theme, crate::theme::ColorKey::TextSecondary);
                 col = col.push(
-                    text(format!("Merged Commits ({}):", self.merged_sub_commits.len()))
-                        .size(13)
-                        .color(crate::theme::color(resolved_theme, crate::theme::ColorKey::TextPrimary)),
+                    text(format!(
+                        "Merged Commits ({}):",
+                        self.merged_sub_commits.len()
+                    ))
+                    .size(13)
+                    .color(crate::theme::color(
+                        resolved_theme,
+                        crate::theme::ColorKey::TextPrimary,
+                    )),
                 );
                 for sub in &self.merged_sub_commits {
                     col = col.push(
@@ -720,7 +744,9 @@ impl LogsViewApp {
             .width(Length::Fill)
             .height(Length::Fill)
             .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::SurfacePanelBg.from_iced(theme))),
+                background: Some(Background::Color(
+                    crate::theme::ColorKey::SurfacePanelBg.from_iced(theme),
+                )),
                 ..Default::default()
             })
             .into()
@@ -898,11 +924,11 @@ impl LogsViewApp {
             ))
             .width(Length::Fill);
 
-        let base: Element<'_, Message> = if self.is_loading_files && self.cached_filtered_files.is_empty() {
-            Space::new().width(Length::Fill).height(Length::Fill).into()
-        } else if is_single_merge
-            && self.merge_manual_only
+        let base: Element<'_, Message> = if self.is_loading_files
             && self.cached_filtered_files.is_empty()
+        {
+            Space::new().width(Length::Fill).height(Length::Fill).into()
+        } else if is_single_merge && self.merge_manual_only && self.cached_filtered_files.is_empty()
         {
             container(text(tr(self.lang, TextKey::NoMergeResolutionChanges)).size(13))
                 .width(Length::Fill)
@@ -912,12 +938,9 @@ impl LogsViewApp {
                 .into()
         } else {
             let total = self.cached_filtered_files.len();
-            let est_files_pane_h = (self.window_height
-                - 150.0
-                - self.top_pane_height
-                - self.mid_pane_height
-                - 10.0)
-                .max(100.0);
+            let est_files_pane_h =
+                (self.window_height - 150.0 - self.top_pane_height - self.mid_pane_height - 10.0)
+                    .max(100.0);
             let vp_h = self.files_viewport_height.max(est_files_pane_h);
             let (start, end, top_spacer, bottom_spacer) = compute_fixed_virtual_window(
                 total,
@@ -944,16 +967,12 @@ impl LogsViewApp {
                         .size(13)
                         .width(Length::Fixed(28.0))
                         .wrapping(text::Wrapping::None),
-                    ellipsized_text(display_file)
-                        .size(13.0)
-                        .width(file_len),
+                    ellipsized_text(display_file).size(13.0).width(file_len),
                     ellipsized_text(dir_name)
                         .size(13.0)
                         .width(dir_len)
                         .color(secondary_color),
-                    ellipsized_text(changes_str)
-                        .size(13.0)
-                        .width(changes_len),
+                    ellipsized_text(changes_str).size(13.0).width(changes_len),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center)
@@ -1177,8 +1196,7 @@ impl LogsViewApp {
                     if has_git_ops {
                         items = items.push(rule::horizontal(1));
                     }
-                    let hashes: Vec<&str> =
-                        selected.iter().map(|c| c.full_hash.as_str()).collect();
+                    let hashes: Vec<&str> = selected.iter().map(|c| c.full_hash.as_str()).collect();
                     items = items.push(icon_menu_button(
                         icons::CONTENT_COPY,
                         "Copy Hash",
@@ -1269,8 +1287,10 @@ impl LogsViewApp {
                         items = items.push(rule::horizontal(1));
                     }
 
-                    let rel_paths: Vec<&str> =
-                        selected_files.iter().map(|(_, f)| f.path.as_str()).collect();
+                    let rel_paths: Vec<&str> = selected_files
+                        .iter()
+                        .map(|(_, f)| f.path.as_str())
+                        .collect();
                     items = items.push(icon_menu_button(
                         icons::CONTENT_COPY,
                         "Copy Relative Path",
@@ -1295,22 +1315,24 @@ impl LogsViewApp {
             }
         };
 
-        let menu_box = container(items)
-            .padding(4)
-            .style(|theme| container::Style {
-                background: Some(Background::Color(crate::theme::ColorKey::MenuBg.from_iced(theme))),
-                border: Border {
-                    color: crate::theme::ColorKey::MenuBorder.from_iced(theme),
-                    width: 1.0,
-                    radius: 4.0.into(),
-                },
-                ..Default::default()
-            });
+        let menu_box = container(items).padding(4).style(|theme| container::Style {
+            background: Some(Background::Color(
+                crate::theme::ColorKey::MenuBg.from_iced(theme),
+            )),
+            border: Border {
+                color: crate::theme::ColorKey::MenuBorder.from_iced(theme),
+                width: 1.0,
+                radius: 4.0.into(),
+            },
+            ..Default::default()
+        });
 
         let positioned = column![
             Space::new().height(Length::Fixed(pos.y.min(440.0))),
             row![
-                Space::new().width(Length::Fixed(pos.x.min((self.window_width - 236.0).max(0.0)))),
+                Space::new().width(Length::Fixed(
+                    pos.x.min((self.window_width - 236.0).max(0.0))
+                )),
                 menu_box
             ],
         ]
@@ -1330,9 +1352,7 @@ impl LogsViewApp {
             column![
                 text(tr(self.lang, TextKey::DateRangeDialogTitle)).size(16),
                 row![
-                    text("From:")
-                        .size(13)
-                        .width(Length::Fixed(48.0)),
+                    text("From:").size(13).width(Length::Fixed(48.0)),
                     text_input(placeholder, &d.start_date)
                         .on_input(Message::DateDialogStartChanged)
                         .size(13)
@@ -1347,9 +1367,7 @@ impl LogsViewApp {
                 .spacing(6)
                 .align_y(Alignment::Center),
                 row![
-                    text("To:")
-                        .size(13)
-                        .width(Length::Fixed(48.0)),
+                    text("To:").size(13).width(Length::Fixed(48.0)),
                     text_input(placeholder, &d.end_date)
                         .on_input(Message::DateDialogEndChanged)
                         .size(13)
@@ -1472,7 +1490,9 @@ impl LogsViewApp {
         )
         .padding(12)
         .style(|theme| container::Style {
-            background: Some(Background::Color(crate::theme::ColorKey::MenuBg.from_iced(theme))),
+            background: Some(Background::Color(
+                crate::theme::ColorKey::MenuBg.from_iced(theme),
+            )),
             border: Border {
                 color: crate::theme::ColorKey::MenuBorder.from_iced(theme),
                 width: 1.0,
@@ -1487,7 +1507,7 @@ impl LogsViewApp {
     ///
     /// `modal_backdrop`（`ModalBlocker`）でラップすることで、背面 Logs 画面へのイベント貫通を遮断します。
     fn view_result_modal<'a>(&self, state: &'a ResultModalState) -> Element<'a, Message> {
-        use crate::theme::{color, ColorKey};
+        use crate::theme::{ColorKey, color};
 
         let resolved = crate::theme::current_resolved_theme();
         let summary = &state.summary;
@@ -1655,7 +1675,7 @@ impl LogsViewApp {
         &self,
         steps: &'a [super::actions::ActionStepResult],
     ) -> Element<'a, Message> {
-        use crate::theme::{color, ColorKey};
+        use crate::theme::{ColorKey, color};
 
         let resolved = crate::theme::current_resolved_theme();
         let mut step_list = Column::new()
@@ -1701,15 +1721,19 @@ impl LogsViewApp {
             r = r.push(lazy_info_tooltip(label_text, step.label.as_str()));
             step_list = step_list.push(r);
         }
-        container(scrollable(step_list).width(Length::Fill).height(Length::Shrink))
-            .width(Length::Fill)
-            .max_height(180.0)
-            .style(crate::views::panel_container_style)
-            .into()
+        container(
+            scrollable(step_list)
+                .width(Length::Fill)
+                .height(Length::Shrink),
+        )
+        .width(Length::Fill)
+        .max_height(180.0)
+        .style(crate::views::panel_container_style)
+        .into()
     }
 
     fn view_result_detail<'a>(&self, detail: &'a str, expanded: bool) -> Element<'a, Message> {
-        use crate::theme::{color, ColorKey};
+        use crate::theme::{ColorKey, color};
 
         let resolved = crate::theme::current_resolved_theme();
         let toggle_label = if expanded {
@@ -1786,7 +1810,9 @@ impl LogsViewApp {
 /// 変更ファイル一覧の1行分の表示文字列（表示ファイル名, ディレクトリ名, 変更数）を生成します。
 ///
 /// 不要な `String` 確保を避けるため、借用または静的文字列で済む項目は `Cow::Borrowed` を返します。
-pub(super) fn format_file_row_fields(f: &LogFileChange) -> (Cow<'_, str>, Cow<'_, str>, Cow<'_, str>) {
+pub(super) fn format_file_row_fields(
+    f: &LogFileChange,
+) -> (Cow<'_, str>, Cow<'_, str>, Cow<'_, str>) {
     let (file_name, dir_name) = match f.path.rsplit_once('/') {
         Some((d, _)) => {
             let split_at = d.len() + 1;
@@ -1804,7 +1830,11 @@ pub(super) fn format_file_row_fields(f: &LogFileChange) -> (Cow<'_, str>, Cow<'_
     } else if f.is_binary {
         Cow::Borrowed("Binary")
     } else {
-        Cow::Owned(format!("+{} / -{}", f.added.unwrap_or(0), f.deleted.unwrap_or(0)))
+        Cow::Owned(format!(
+            "+{} / -{}",
+            f.added.unwrap_or(0),
+            f.deleted.unwrap_or(0)
+        ))
     };
     (display_file, dir_name, changes_str)
 }

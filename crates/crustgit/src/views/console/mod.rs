@@ -20,19 +20,16 @@ use crate::cli::Action;
 use crate::git::refs::RefTargetKind;
 use crate::git::repo::GitRepo;
 use crate::git::stream::{
-    spawn_streaming_git_sequence_with_stdin, GitStreamEvent, StreamCancelHandle,
+    GitStreamEvent, StreamCancelHandle, spawn_streaming_git_sequence_with_stdin,
 };
 use crate::git::validate::{
     validate_clone_dir_name, validate_git_ref_name, validate_git_url, validate_remote_name,
 };
-use crate::i18n::{
-    tr, tr_failed_remove_index_lock, tr_ref_conflict, Lang, TextKey,
-};
+use crate::i18n::{Lang, TextKey, tr, tr_failed_remove_index_lock, tr_ref_conflict};
 use crate::settings::AppSettings;
 
 use data::{
-    build_git_stream, cleanup_target_arg, detect_pull_conflict, detect_push_rejected,
-    StreamSubData,
+    StreamSubData, build_git_stream, cleanup_target_arg, detect_pull_conflict, detect_push_rejected,
 };
 
 /// コマンド実行フェーズ。
@@ -128,13 +125,9 @@ pub(super) enum ConsoleMode {
         target_ref: Option<PushTarget>,
     },
     /// クリーンアップ操作（`git clean`）。
-    Cleanup {
-        mode: CleanupMode,
-    },
+    Cleanup { mode: CleanupMode },
     /// ブランチ/タグ/リモート参照への切り替え（Switch）。
-    Switch {
-        target: String,
-    },
+    Switch { target: String },
     /// マージ操作。
     Merge {
         target: String,
@@ -143,10 +136,7 @@ pub(super) enum ConsoleMode {
         squash: bool,
     },
     /// リモートブランチ削除操作。
-    DeleteRemoteBranch {
-        remote: String,
-        branch: String,
-    },
+    DeleteRemoteBranch { remote: String, branch: String },
     /// サブモジュール更新操作。
     SubmoduleUpdate {
         remote: bool,
@@ -725,11 +715,8 @@ impl ConsoleView {
                 };
                 let check_remote_track_conflict = |remote_ref: &str| -> Result<(), String> {
                     if let Some((_, local_short)) = remote_ref.split_once('/')
-                        && let Err(conflict) = repo.check_ref_name_conflict(
-                            local_short,
-                            RefTargetKind::Branch,
-                            None,
-                        )
+                        && let Err(conflict) =
+                            repo.check_ref_name_conflict(local_short, RefTargetKind::Branch, None)
                     {
                         return Err(tr_ref_conflict(self.lang, &conflict));
                     }
@@ -916,7 +903,13 @@ impl ConsoleView {
         no_cone: bool,
         paths: Vec<String>,
     ) -> (Self, Task<Message>) {
-        let mut view = Self::new(Action::SparseCheckout, working_dir, anchor_path, None, false);
+        let mut view = Self::new(
+            Action::SparseCheckout,
+            working_dir,
+            anchor_path,
+            None,
+            false,
+        );
         view = view.with_sparse_opts(disable, no_cone, paths);
         view.start_execution(false, false);
         (view, Task::none())
@@ -969,10 +962,10 @@ impl ConsoleView {
                 force_with_lease: true,
                 ..
             } = self.mode
-            {
-                self.confirm_dialog = Some(ConfirmDialog::ForcePush);
-                return;
-            }
+        {
+            self.confirm_dialog = Some(ConfirmDialog::ForcePush);
+            return;
+        }
 
         // index.lock の存在を検知した場合は削除確認ダイアログを表示（インデックスを更新し得るモードのみ）
         let repo = GitRepo::new(&self.working_dir);
@@ -1116,19 +1109,19 @@ impl ConsoleView {
         }
     }
 
-
     /// `iced` サブスクリプション（ストリーミング出力・ウィンドウクローズ保護）。
     pub fn subscription(&self) -> Subscription<Message> {
         let close_sub = iced::window::close_requests().map(Message::WindowCloseRequested);
 
         if self.phase == ExecPhase::Running
-            && let Some(rx_arc) = self.stream_rx.clone() {
-                let run_id = self.run_id;
-                let stream_sub =
-                    Subscription::run_with(StreamSubData(run_id, rx_arc), build_git_stream)
-                        .map(Message::StreamEvent);
-                return Subscription::batch([close_sub, stream_sub]);
-            }
+            && let Some(rx_arc) = self.stream_rx.clone()
+        {
+            let run_id = self.run_id;
+            let stream_sub =
+                Subscription::run_with(StreamSubData(run_id, rx_arc), build_git_stream)
+                    .map(Message::StreamEvent);
+            return Subscription::batch([close_sub, stream_sub]);
+        }
 
         close_sub
     }

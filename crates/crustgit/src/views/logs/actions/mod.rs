@@ -22,6 +22,8 @@ use crate::views::filter_ascii_ref;
 
 use super::data::CommitEntry;
 
+#[cfg(test)]
+pub(super) use git::format_command_output;
 pub(super) use git::{
     TMP_SEQ, run_cherry_pick_sync, run_edit_message_sync, run_restore_files_sync, run_revert_sync,
     spawn_changes_window,
@@ -31,8 +33,6 @@ use git::{
     run_delete_tag_sync, run_reset_sync,
 };
 pub use git::{compute_ancestor_cache, is_ancestor_of_head};
-#[cfg(test)]
-pub(super) use git::format_command_output;
 #[cfg(test)]
 pub use git::{
     is_on_head_first_parent, normalize_exe_for_git_sh, order_commits_for_cherry_pick,
@@ -192,8 +192,8 @@ impl LogsActionController {
         Task::perform(
             async move {
                 // 過去方向（HEAD の祖先）へ戻す場合のみ履歴改変となり得るため Push 済み警告を判定する。
-                let is_pushed = is_ancestor_of_head(&wd, &full_hash)
-                    && is_pushed_to_remote(&wd, &full_hash);
+                let is_pushed =
+                    is_ancestor_of_head(&wd, &full_hash) && is_pushed_to_remote(&wd, &full_hash);
                 (full_hash, is_pushed)
             },
             |(full_hash, is_pushed)| LogsActionMessage::ResetPushedLoaded {
