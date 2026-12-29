@@ -301,6 +301,8 @@ pub enum Message {
     MouseReleased,
     /// ウィンドウの閉じるボタン押下（Git 操作実行中はクローズをブロック）。
     WindowCloseRequested(iced::window::Id),
+    /// `Escape` キー押下（モーダル → コンテキストメニューの順に 1 段階閉じる）。
+    EscapePressed,
 }
 
 /// 競合解決モード。

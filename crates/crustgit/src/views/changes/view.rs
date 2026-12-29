@@ -1162,7 +1162,7 @@ pub(super) fn status_code_color(code: &str) -> Color {
 /// `CursorMoved` は座標保存のみに留めて `None` を返し、画面全体の再構築を抑止します。
 fn listen_events_idle(
     event: iced::Event,
-    _status: iced::event::Status,
+    status: iced::event::Status,
     _id: iced::window::Id,
 ) -> Option<Message> {
     match event {
@@ -1170,9 +1170,7 @@ fn listen_events_idle(
             store_last_cursor(position);
             None
         }
-        iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
-            Some(Message::ModifiersChanged(m))
-        }
+        iced::Event::Keyboard(kb_event) => map_keyboard_event(&kb_event, status),
         iced::Event::Window(iced::window::Event::Resized(size)) => {
             Some(Message::WindowResized(size))
         }
@@ -1185,7 +1183,7 @@ fn listen_events_idle(
 /// ドラッグ追従のため `CursorMoved` を `Message::CursorMoved` として流します。
 fn listen_events_dragging(
     event: iced::Event,
-    _status: iced::event::Status,
+    status: iced::event::Status,
     _id: iced::window::Id,
 ) -> Option<Message> {
     match event {
@@ -1196,13 +1194,30 @@ fn listen_events_dragging(
         iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
             Some(Message::MouseReleased)
         }
-        iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
-            Some(Message::ModifiersChanged(m))
-        }
+        iced::Event::Keyboard(kb_event) => map_keyboard_event(&kb_event, status),
         iced::Event::Window(iced::window::Event::Resized(size)) => {
             Some(Message::WindowResized(size))
         }
         iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
+        _ => None,
+    }
+}
+
+/// キーボードイベントを画面メッセージへ変換します（修飾キー / `Escape` / 未処理の `F5`）。
+fn map_keyboard_event(
+    kb_event: &iced::keyboard::Event,
+    status: iced::event::Status,
+) -> Option<Message> {
+    match kb_event {
+        iced::keyboard::Event::ModifiersChanged(m) => Some(Message::ModifiersChanged(*m)),
+        iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            ..
+        } => Some(Message::EscapePressed),
+        iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::F5),
+            ..
+        } if status == iced::event::Status::Ignored => Some(Message::Refresh),
         _ => None,
     }
 }

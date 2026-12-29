@@ -23,8 +23,32 @@ impl BranchTagView {
         match message {
             // --- データ取得・更新系 ---
             Message::Refresh => {
+                let has_modal = self.error_dialog.is_some()
+                    || self.rename_dialog.is_some()
+                    || self.create_dialog.is_some()
+                    || self.delete_dialog.is_some();
+                if self.loading || has_modal {
+                    return Task::none();
+                }
                 self.context_menu = None;
                 return self.trigger_refresh();
+            }
+            Message::EscapePressed => {
+                if self.loading {
+                    return Task::none();
+                }
+                if self.error_dialog.is_some() {
+                    self.error_dialog = None;
+                } else if self.rename_dialog.is_some() {
+                    self.rename_dialog = None;
+                } else if self.create_dialog.is_some() {
+                    self.create_dialog = None;
+                } else if self.delete_dialog.is_some() {
+                    self.delete_dialog = None;
+                } else if self.context_menu.is_some() {
+                    self.context_menu = None;
+                }
+                return Task::none();
             }
             Message::SnapshotLoaded { request_id, result } => {
                 if request_id == self.request_id {

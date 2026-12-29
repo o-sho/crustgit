@@ -2328,3 +2328,24 @@ fn test_window_focused_ignored_while_create_stash_loading() {
     assert!(!app.loading);
     assert_eq!(app.request_id, initial_req);
 }
+
+/// `EscapePressed` でモーダル → コンテキストメニューの順に 1 段階ずつ閉じることを検証する。
+#[test]
+fn test_escape_closes_modal_then_context_menu() {
+    let mut app = make_test_app_for_tabs();
+    app.active_modal = Some(ActiveModal::Error("boom".to_string()));
+    app.context_menu = Some(ContextMenuState {
+        position: Point::new(10.0, 20.0),
+        section: ContextSection::Unstaged,
+        paths: vec!["a.rs".to_string()],
+        can_diff: true,
+        can_merge: false,
+    });
+
+    let _ = app.update(Message::EscapePressed);
+    assert!(app.active_modal.is_none());
+    assert!(app.context_menu.is_some());
+
+    let _ = app.update(Message::EscapePressed);
+    assert!(app.context_menu.is_none());
+}

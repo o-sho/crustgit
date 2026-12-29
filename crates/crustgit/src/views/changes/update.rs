@@ -35,11 +35,22 @@ impl ChangesApp {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Refresh => {
-                if self.busy {
+                if self.busy || self.active_modal.is_some() {
                     return Task::none();
                 }
                 self.context_menu = None;
                 return self.trigger_refresh();
+            }
+            Message::EscapePressed => {
+                if self.busy {
+                    return Task::none();
+                }
+                if self.active_modal.is_some() {
+                    self.active_modal = None;
+                } else if self.context_menu.is_some() {
+                    self.context_menu = None;
+                }
+                return Task::none();
             }
             Message::SnapshotLoaded { request_id, result } => {
                 // 古い世代のリクエスト結果は無視して最新状態のみ反映

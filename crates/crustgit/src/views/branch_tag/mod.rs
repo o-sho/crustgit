@@ -255,6 +255,7 @@ pub(super) enum Message {
     CopyName(String),
     CopyCommitInfo(String),
     CopyCommitInfoLoaded(Result<String, String>),
+    EscapePressed,
 }
 
 /// Branch / Tag ビュー構造体。
@@ -749,7 +750,7 @@ impl BranchTagView {
 /// `CursorMoved` を座標保存のみに留めて再描画を抑止するイベントフィルタ。
 fn listen_events(
     event: iced::Event,
-    _status: iced::event::Status,
+    status: iced::event::Status,
     _id: iced::window::Id,
 ) -> Option<Message> {
     match event {
@@ -757,6 +758,14 @@ fn listen_events(
             crate::views::store_last_cursor(position);
             None
         }
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            ..
+        }) => Some(Message::EscapePressed),
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::F5),
+            ..
+        }) if status == iced::event::Status::Ignored => Some(Message::Refresh),
         iced::Event::Window(iced::window::Event::Resized(size)) => {
             Some(Message::WindowResized(size))
         }

@@ -427,6 +427,42 @@ impl StashManagerApp {
                 self.notice_dialog = None;
                 iced::window::latest().and_then(iced::window::close)
             }
+            StashManagerAppMsg::EscapePressed => {
+                if self.state.loading_action {
+                    return Task::none();
+                }
+                if self.error_dialog.is_some() {
+                    self.error_dialog = None;
+                } else if self.notice_dialog.is_some() {
+                    self.notice_dialog = None;
+                    return iced::window::latest().and_then(iced::window::close);
+                } else if self.state.create_branch_dialog.is_some() {
+                    self.state.create_branch_dialog = None;
+                } else if self.state.drop_confirm.is_some() {
+                    self.state.drop_confirm = None;
+                } else if self.state.clear_confirm {
+                    self.state.clear_confirm = false;
+                } else if self.state.context_menu.is_some() {
+                    self.state.context_menu = None;
+                }
+                Task::none()
+            }
+            StashManagerAppMsg::Refresh => {
+                let has_modal = self.error_dialog.is_some()
+                    || self.notice_dialog.is_some()
+                    || self.state.create_branch_dialog.is_some()
+                    || self.state.drop_confirm.is_some()
+                    || self.state.clear_confirm;
+                if has_modal
+                    || self.state.loading_list
+                    || self.state.loading_files
+                    || self.state.loading_action
+                {
+                    return Task::none();
+                }
+                let (task, _) = self.state.update(StashManagerMsg::Refresh, self.lang);
+                task.map(StashManagerAppMsg::Inner)
+            }
         }
     }
 }
@@ -450,7 +486,7 @@ fn build_stash_tooltip(entry: &StashDetailEntry) -> Option<String> {
 /// `CursorMoved` を座標保存のみに留めて再描画を抑止するイベントフィルタ。
 fn listen_events(
     event: iced::Event,
-    _status: iced::event::Status,
+    status: iced::event::Status,
     _id: iced::window::Id,
 ) -> Option<StashManagerAppMsg> {
     match event {
@@ -458,6 +494,14 @@ fn listen_events(
             crate::views::store_last_cursor(position);
             None
         }
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            ..
+        }) => Some(StashManagerAppMsg::EscapePressed),
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::F5),
+            ..
+        }) if status == iced::event::Status::Ignored => Some(StashManagerAppMsg::Refresh),
         iced::Event::Window(iced::window::Event::Resized(size)) => {
             Some(StashManagerAppMsg::WindowResized(size))
         }

@@ -73,6 +73,35 @@ fn test_parse_gitlink_paths_and_stash_submodule_flag() {
     assert!(!files[1].is_submodule);
 }
 
+/// `EscapePressed` でエラーダイアログ → 確認モーダル → コンテキストメニューの順に 1 段階ずつ閉じることを検証する。
+#[test]
+fn test_escape_closes_overlay_step_by_step() {
+    let (mut state, _) = StashManagerState::new(PathBuf::from("."));
+    state.drop_confirm = Some("stash@{0}".to_string());
+    state.context_menu = Some(StashContextMenu {
+        position: Point::new(10.0, 20.0),
+        target: StashContextTarget::Stash(0),
+    });
+    let mut app = StashManagerApp {
+        state,
+        lang: Lang::En,
+        error_dialog: Some("err".to_string()),
+        notice_dialog: None,
+    };
+
+    let _ = app.update(StashManagerAppMsg::EscapePressed);
+    assert!(app.error_dialog.is_none());
+    assert!(app.state.drop_confirm.is_some());
+    assert!(app.state.context_menu.is_some());
+
+    let _ = app.update(StashManagerAppMsg::EscapePressed);
+    assert!(app.state.drop_confirm.is_none());
+    assert!(app.state.context_menu.is_some());
+
+    let _ = app.update(StashManagerAppMsg::EscapePressed);
+    assert!(app.state.context_menu.is_none());
+}
+
 /// `git diff-tree --raw -z` における通常変更・サブモジュール変更・サブモジュールリネームから gitlink パスのみが抽出されることを検証する。
 #[test]
 fn test_parse_gitlink_paths_from_diff_tree_raw_z() {

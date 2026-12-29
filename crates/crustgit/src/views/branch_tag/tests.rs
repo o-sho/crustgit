@@ -818,3 +818,23 @@ fn test_snapshot_loaded_clamps_scroll_offset() {
     assert_eq!(view.branches_scroll_offset, 0.0);
     let _ = view.view();
 }
+
+/// `EscapePressed` でエラーダイアログ → コンテキストメニューの順に 1 段階ずつ閉じることを検証する。
+#[test]
+fn test_escape_closes_overlay_step_by_step() {
+    let mut view = make_test_view();
+    view.loading = false;
+    view.error_dialog = Some("err".to_string());
+    view.context_menu = Some(super::ContextMenuState {
+        position: iced::Point::new(10.0, 20.0),
+        section: RefSection::Local,
+        item_name: "main".to_string(),
+    });
+
+    let _ = view.update(Message::EscapePressed);
+    assert!(view.error_dialog.is_none());
+    assert!(view.context_menu.is_some());
+
+    let _ = view.update(Message::EscapePressed);
+    assert!(view.context_menu.is_none());
+}

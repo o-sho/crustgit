@@ -398,6 +398,10 @@ pub enum StashManagerAppMsg {
     CopyNotice(String),
     /// 通知ダイアログの「Close」ボタン押下（ウィンドウを閉じる）。
     DismissNotice,
+    /// `Escape` キー押下（エラー・通知ダイアログ → モーダル → コンテキストメニューの順に 1 段階閉じる）。
+    EscapePressed,
+    /// `F5` キー押下（モーダル非表示・非ビジー時のみ一覧更新）。
+    Refresh,
 }
 
 /// 独立ウィンドウ版 Stash Manager アプリケーション状態。
