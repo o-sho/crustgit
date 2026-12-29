@@ -681,11 +681,16 @@ pub struct FileFormat {
   - `crustgit.exe git-config <WorkingDirectory>` で起動する。
   - 非 Git フォルダ・Git フォルダ（リポジトリルート / サブフォルダ / 背景）の双方から起動可能とし、Git フォルダ時はリポジトリルートをヘッダーに表示する。
 - **データ取得とパース (`git config --list --show-origin --show-scope -z`)**:
-  - NUL 区切り（`-z`）出力から、各エントリの `scope`（`worktree` / `local` / `global` / `system`）・`origin`（設定元ファイルパス）・`key`・`value` をパースする。
+  - NUL 区切り（`-z`）出力を `decode_git_output`（UTF-8 → CP932 フォールバック）でデコードし、各エントリの `scope`（`worktree` / `local` / `global` / `system`）・`origin`（設定元ファイルパス）・`key`・`value` をパースする。
+  - CrustGit 自身が `-c` オプションで内部付与する `command` スコープ（`origin == "command line:"`）はパース時に除外する。
+  - `origin` が `file:.git/config` 等の相対パスの場合は、`working_dir` 基準で絶対パスへ解決して保持し、`Open Config File in Explorer` で確実に開けるようにする。
+  - 複数行の値（`alias.*` 等）は一覧表示用（`display_value`）では改行を半角スペースへ置換して単一行化し、コピー用（`value`）は元の改行を保持する。
   - 非 Git フォルダ時も同コマンドをそのまま実行し、`local` を除く `system` / `global` 設定を取得する。
-- **`Active` スコープ解決**:
-  - 優先順（`worktree` / `local` > `global` > `system`）に基づき、同一キー（`key`）で最も優先度の高いスコープのエントリを採用する。
+- **スコープ解決・タブ**:
+  - `Active` タブは優先順（`worktree` / `local` > `global` > `system`）に基づき、同一キー（`key`）で最も優先度の高いスコープのエントリを採用する。
+  - `Local` タブは `Local` および `Worktree` スコープの設定を含めて表示する。
   - 同一キーが同じ最優先スコープ内に複数回定義されている場合（`safe.directory`、`remote.*.fetch` 等）は上書きせず複数行のまま保持する。
+  - `Loaded` 時にタブ別ソート済みインデックスを事前構築し、フィルタ時はインデックス抽出＋ゼロアロケーション比較で行う。
 - **ソート順**:
   - `user.name` を 1 番目、`user.email` を 2 番目に固定する。
   - それ以外のキーはキー名昇順（大文字・小文字非区別）でソートする。

@@ -1175,13 +1175,14 @@ Select Date Range画面
 - **3 層パネル構成**:
   1. **上部固定 (`Length::Shrink`)**:
      - **1 行目**:
-       - Git フォルダ時: `[icon] Git Config | <repo_root>` と右端に `[↻]`（Refresh）ボタン。
-       - 非 Git フォルダ時: `<path>` を省略し `[icon] Git Config` と右端に `[↻]`（Refresh）ボタン。
+       - Git フォルダ時: `[icon] Git Config | <repo_root>` と右端に `[↻]`（Refresh）ボタン（読み込み中は非活性）。
+       - 非 Git フォルダ時: `<path>` を省略し `[icon] Git Config` と右端に `[↻]`（Refresh）ボタン（読み込み中は非活性）。
      - **2 行目**: `Filter:` 入力欄（クリア用 `x` ボタン付き）。`Key` / `Value`（および必要に応じて設定元パス）を大文字・小文字非区別でインクリメンタル絞り込み。
      - **3 行目（タブバー）**:
-       - Git フォルダ時: `[Active (N)]` | `[Local (N)]` `[Global (N)]` `[System (N)]`（Worktree 固有設定が存在する場合の由来表示も考慮）。
+       - Git フォルダ時: `[Active (N)]` | `[Local (N)]` `[Global (N)]` `[System (N)]`（`Local` タブには `Worktree` スコープの設定も含める）。
        - 非 Git フォルダ時: `Local` タブを非表示とし、`[Active (N)]` | `[Global (N)]` `[System (N)]` の 3 タブ。
        - 各タブの件数はフィルタ後の表示件数に連動する。
+     - **キーボード操作**: `F5` キーで再読み込み、`Esc` キーでエラーモーダル／コンテキストメニューを閉じる。
   2. **中央可変 (`Length::Fill`)**:
      - 仮想スクロールテーブル（`Key` / `Value` の 2 カラム）。
      - Logs 画面の変更ファイル一覧と同様に、**左右スクロールバー付き**・**カラム幅ドラッグ調整可（ダブルクリック自動フィット含む）**・**ソート不可**とする。
