@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use super::data::{ConfigScope, GitConfigEntry, GitConfigSnapshot};
 use super::{ConfigTab, GitConfigView, Message};
 
+/// テスト用の `GitConfigEntry` を簡易生成します。
 fn make_entry(
     scope: ConfigScope,
     scope_raw: &str,
@@ -23,6 +24,7 @@ fn make_entry(
     }
 }
 
+/// テスト用の `GitConfigSnapshot` を生成します。
 fn make_snapshot(is_git_repo: bool, entries: Vec<GitConfigEntry>) -> GitConfigSnapshot {
     GitConfigSnapshot {
         working_dir: PathBuf::from("/tmp/sample-repo"),
@@ -31,12 +33,14 @@ fn make_snapshot(is_git_repo: bool, entries: Vec<GitConfigEntry>) -> GitConfigSn
     }
 }
 
+/// スナップショットを読み込み済みのテスト用 `GitConfigView` を生成します。
 fn make_view(is_git_repo: bool, entries: Vec<GitConfigEntry>) -> GitConfigView {
     let (mut view, _) = GitConfigView::new(PathBuf::from("/tmp/sample-repo"));
     let _ = view.update(Message::Loaded(Ok(make_snapshot(is_git_repo, entries))));
     view
 }
 
+/// Git リポジトリ環境での表示タブ一覧と、大文字小文字を無視したフィルタ件数・クリア動作を検証します。
 #[test]
 fn test_visible_tabs_and_filtering_counts_git_repo() {
     let entries = vec![
@@ -95,6 +99,7 @@ fn test_visible_tabs_and_filtering_counts_git_repo() {
     assert_eq!(view.filtered_active.len(), 3);
 }
 
+/// 非 Git リポジトリ環境では Local タブが非表示となり、選択要求も無視されることを検証します。
 #[test]
 fn test_visible_tabs_non_git_repo_hides_local() {
     let entries = vec![
@@ -123,6 +128,7 @@ fn test_visible_tabs_non_git_repo_hides_local() {
     assert_eq!(view.active_tab, ConfigTab::Active);
 }
 
+/// タブ切替時に選択行とコンテキストメニューがクリアされることを検証します。
 #[test]
 fn test_tab_switch_clears_selection_and_context_menu() {
     let entries = vec![
@@ -152,6 +158,7 @@ fn test_tab_switch_clears_selection_and_context_menu() {
     assert!(view.context_menu.is_none());
 }
 
+/// 0 件・全タブ複数行あり・フィルタ一致 0 件の各状態で `view()` がパニックせず描画できることを検証します。
 #[test]
 fn test_view_smoke_empty_filtered_empty_and_populated() {
     // 0 件時

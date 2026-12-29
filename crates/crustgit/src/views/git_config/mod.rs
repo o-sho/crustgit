@@ -78,6 +78,7 @@ pub struct ConfigTableColumns {
 }
 
 impl ConfigTableColumns {
+    /// 指定した初期ビューポート幅でカラム管理状態を初期化します。
     pub fn new(initial_width: f32) -> Self {
         Self {
             header_scroll_id: iced::widget::Id::unique(),
@@ -90,10 +91,12 @@ impl ConfigTableColumns {
         }
     }
 
+    /// ウィンドウリサイズ時にビューポート幅を更新します。
     pub fn on_window_resized(&mut self, width: f32) {
         self.viewport_width = width;
     }
 
+    /// 横スクロール位置を先頭（`x = 0`）へ戻し、ヘッダー側も同期します。
     pub fn reset_scroll_x<M: 'static>(&mut self) -> Task<M> {
         self.scroll_offset_x = 0.0;
         iced::widget::operation::scroll_to(
@@ -134,6 +137,10 @@ impl ConfigTableColumns {
 }
 
 impl ConfigTableColumns {
+    /// カラム境界ハンドル押下時の処理を行います。
+    ///
+    /// 400ms 以内の連続クリック（ダブルクリック）は内容最大幅への自動フィットをトグルし、
+    /// シングルクリックはドラッグリサイズを開始します。
     pub fn on_handle_pressed<F>(
         &mut self,
         target: ConfigColTarget,
@@ -149,6 +156,7 @@ impl ConfigTableColumns {
             .map(|(t, prev)| t == target && now.duration_since(prev).as_millis() <= 400)
             .unwrap_or(false);
         if is_double {
+            // ダブルクリック: 自動フィット幅とデフォルト幅（None）をトグル
             self.last_resize_click = None;
             self.dragging = None;
             let max_w = measure_max_width(target);
@@ -162,6 +170,7 @@ impl ConfigTableColumns {
                 Some(max_w)
             };
         } else {
+            // シングルクリック: 現在幅を基準にドラッグリサイズを開始
             self.last_resize_click = Some((target, now));
             let (kw, vw) = self.effective_widths(window_width);
             let cur_w = match target {
@@ -176,6 +185,7 @@ impl ConfigTableColumns {
         }
     }
 
+    /// ドラッグ中のカーソル移動に応じて対象カラム幅を更新します。
     pub fn on_cursor_moved(&mut self, cursor_x: f32) {
         if let Some(drag) = self.dragging {
             let new_w =
@@ -187,10 +197,12 @@ impl ConfigTableColumns {
         }
     }
 
+    /// マウスボタン解放時にドラッグ状態を解除します。
     pub fn on_mouse_released(&mut self) {
         self.dragging = None;
     }
 
+    /// テーブル本文スクロール時にビューポート幅を更新し、横スクロール変化時のみヘッダー同期タスクを返します。
     pub fn on_body_scrolled<M: 'static>(&mut self, vp: &scrollable::Viewport) -> Option<Task<M>> {
         let offset = vp.absolute_offset();
         let bounds = vp.bounds();
@@ -211,12 +223,14 @@ impl ConfigTableColumns {
     }
 }
 
+/// 行右クリック時のコンテキストメニュー表示状態。
 #[derive(Debug, Clone)]
 pub struct ContextMenuState {
     pub row_index: usize,
     pub position: Point,
 }
 
+/// Git Config 閲覧画面の UI イベント・非同期完了メッセージ。
 #[derive(Debug, Clone)]
 pub enum Message {
     Loaded(Result<GitConfigSnapshot, String>),
@@ -241,6 +255,7 @@ pub enum Message {
     EscapePressed,
 }
 
+/// Git Config 閲覧画面のアプリケーション状態。
 pub struct GitConfigView {
     pub lang: crate::i18n::Lang,
     pub working_dir: PathBuf,
@@ -305,6 +320,7 @@ impl GitConfigView {
         };
         let query = self.filter_text.trim().to_ascii_lowercase();
 
+        // キー・値（マスク済み/表示用）・定義元のいずれかに大文字小文字を無視して一致するか判定
         let matches = |entry: &GitConfigEntry| -> bool {
             if query.is_empty() {
                 return true;
@@ -320,6 +336,7 @@ impl GitConfigView {
                 || entry.origin.to_ascii_lowercase().contains(&query)
         };
 
+        // タブ別にフィルタ結果をキャッシュ
         self.filtered_active = snapshot
             .active_entries()
             .into_iter()
@@ -345,6 +362,7 @@ impl GitConfigView {
             .cloned()
             .collect();
 
+        // フィルタ結果が縮んで選択インデックスが範囲外になった場合は選択解除
         if let Some(idx) = self.selected_index
             && idx >= self.current_entries().len()
         {

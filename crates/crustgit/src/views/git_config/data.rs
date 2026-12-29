@@ -142,6 +142,7 @@ pub fn parse_git_config_z(bytes: &[u8]) -> Vec<GitConfigEntry> {
         }
 
         let kv = decode_git_output(kv_bytes);
+        // `<key>\n<value>` 形式なら値をマスク・表示用サニタイズ、改行なしなら bool フラグキーとして扱う
         let (key, value, display_value) = match kv.split_once('\n') {
             Some((k, v)) => {
                 let masked = mask_url_credentials(v);
@@ -151,6 +152,7 @@ pub fn parse_git_config_z(bytes: &[u8]) -> Vec<GitConfigEntry> {
             None => (kv, None, String::new()),
         };
 
+        // `file:<path>` 形式の定義元から実ファイルパスを抽出
         let origin_path = origin
             .strip_prefix("file:")
             .filter(|s| !s.is_empty())
@@ -176,6 +178,7 @@ pub fn parse_git_config_z(bytes: &[u8]) -> Vec<GitConfigEntry> {
 /// 同一キーが同じ最優先スコープ内に複数回定義されている場合（例: `safe.directory`, `remote.origin.fetch`）は
 /// すべて保持します。
 pub fn resolve_active_entries(entries: &[GitConfigEntry]) -> Vec<&GitConfigEntry> {
+    // 1. キーごとに最優先（最小値）のスコープ優先度を記録
     let mut best_priority: HashMap<&str, u8> = HashMap::new();
     for entry in entries {
         let prio = entry.scope.priority();
@@ -189,6 +192,7 @@ pub fn resolve_active_entries(entries: &[GitConfigEntry]) -> Vec<&GitConfigEntry
             .or_insert(prio);
     }
 
+    // 2. 最優先スコープと一致するエントリのみを抽出してソート
     let mut active: Vec<&GitConfigEntry> = entries
         .iter()
         .filter(|entry| best_priority.get(entry.key.as_str()) == Some(&entry.scope.priority()))
@@ -209,6 +213,7 @@ pub fn sort_entries(entries: &mut [&GitConfigEntry]) {
     });
 }
 
+/// 表示ソート用の固定ランクを返します（`user.name`: 0, `user.email`: 1, その他: 2）。
 fn key_sort_rank(key: &str) -> u8 {
     if key.eq_ignore_ascii_case("user.name") {
         0
@@ -225,6 +230,7 @@ mod tests {
     use crate::test_support::TestTempDir;
     use std::process::Command;
 
+    /// `git config -z` 形式（NUL 区切り 3 トークン）のテスト用レコードを組み立てます。
     fn make_z_record(scope: &[u8], origin: &[u8], kv: &[u8]) -> Vec<u8> {
         let mut buf = Vec::new();
         buf.extend_from_slice(scope);
@@ -236,6 +242,7 @@ mod tests {
         buf
     }
 
+    /// 基本パース、bool フラグキー、Shift_JIS デコード、タブ展開、`command` スコープ除外を検証します。
     #[test]
     fn test_parse_git_config_z_basic_and_edge_cases() {
         let mut raw = Vec::new();
@@ -283,6 +290,7 @@ mod tests {
         assert_eq!(entries[3].display_value, "line1\n    line2");
     }
 
+    /// Active スコープ解決の優先順位と、同一スコープ内の複数値キー保持を検証します。
     #[test]
     fn test_resolve_active_entries_and_multi_value() {
         let mut raw = Vec::new();
@@ -338,6 +346,7 @@ mod tests {
         assert_eq!(active[3].value.as_deref(), Some("/repo2"));
     }
 
+    /// `user.name` / `user.email` が先頭に固定され、その他がキー名昇順に並ぶことを検証します。
     #[test]
     fn test_sort_entries_user_name_email_first() {
         let mut raw = Vec::new();
@@ -382,6 +391,7 @@ mod tests {
         );
     }
 
+    /// パース後の値および表示用文字列で URL 認証情報がマスクされることを検証します。
     #[test]
     fn test_mask_url_credentials_in_parsed_value() {
         let raw = make_z_record(
@@ -397,6 +407,7 @@ mod tests {
         assert_eq!(entries[0].display_value, value);
     }
 
+    /// 実一時リポジトリに対して `load_git_config` を実行し、ローカル設定取得と `command` 除外を検証します。
     #[test]
     fn test_load_git_config_real_repo() {
         let tmp = TestTempDir::new("crustgit_git_config_test");

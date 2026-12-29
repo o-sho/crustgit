@@ -36,6 +36,7 @@ impl GitConfigView {
         .width(Length::Fill)
         .height(Length::Fill);
 
+        // ベース画面の上に、必要に応じてコンテキストメニュー → エラーモーダルを重ねる
         let mut layers: Vec<Element<'_, Message>> = vec![
             container(base)
                 .width(Length::Fill)
@@ -57,6 +58,7 @@ impl GitConfigView {
         stack(layers).into()
     }
 
+    /// タイトルバー・フィルタ入力欄・タブ切替行を含むヘッダー領域を描画します。
     fn view_header(&self) -> Element<'_, Message> {
         let mut title_row = row![
             text(icons::GIT_CONFIG.to_string()).font(ICON_FONT).size(15),
@@ -145,6 +147,7 @@ impl GitConfigView {
 }
 
 impl GitConfigView {
+    /// カラムヘッダーと仮想スクロール対応のテーブル本体を描画します。
     fn view_table(&self) -> Element<'_, Message> {
         let entries = self.current_entries();
         let (key_w, value_w) = self.table_cols.effective_widths(self.window_size.width);
@@ -249,6 +252,7 @@ impl GitConfigView {
 }
 
 impl GitConfigView {
+    /// テーブルの 1 行を描画します（Active タブではスコープバッジを併記）。
     #[allow(clippy::too_many_arguments)]
     fn view_row<'a>(
         &'a self,
@@ -319,6 +323,7 @@ impl GitConfigView {
             .into()
     }
 
+    /// 現在のタブ名と表示件数を示すフッターを描画します。
     fn view_footer(&self) -> Element<'_, Message> {
         let label = if self.is_loading && self.snapshot.is_none() {
             "Loading...".to_string()
@@ -345,6 +350,7 @@ impl GitConfigView {
 }
 
 impl GitConfigView {
+    /// 右クリック位置にコンテキストメニューを重ねて描画します。
     fn view_context_menu<'a>(
         &'a self,
         entry: &'a GitConfigEntry,
@@ -352,6 +358,7 @@ impl GitConfigView {
     ) -> Element<'a, Message> {
         const MENU_W: f32 = 240.0;
         const MENU_H: f32 = 148.0;
+        // ウィンドウ外へはみ出さないよう表示位置をクランプ
         let max_x = (self.window_size.width - MENU_W - 8.0).max(4.0);
         let max_y = (self.window_size.height - MENU_H - 8.0).max(4.0);
         let x = position.x.clamp(4.0, max_x);
@@ -441,6 +448,7 @@ impl GitConfigView {
         stack([backdrop.into(), positioned.into()]).into()
     }
 
+    /// エラーメッセージ表示用のモーダルダイアログを描画します。
     fn view_error_modal<'a>(&'a self, err: &'a str) -> Element<'a, Message> {
         let body = container(text(err).size(13)).width(Length::Fill);
         let ok_btn = button(text("OK").size(13))
@@ -460,6 +468,7 @@ impl GitConfigView {
     }
 }
 
+/// Active タブのスコープバッジ表示文字と背景色キーを返します。
 fn scope_badge_style(scope: ConfigScope) -> (&'static str, ColorKey) {
     match scope {
         ConfigScope::Local => ("L", ColorKey::BadgeSuccessBg),
@@ -470,6 +479,7 @@ fn scope_badge_style(scope: ConfigScope) -> (&'static str, ColorKey) {
     }
 }
 
+/// アクティブ状態に応じたスタイル付きタブボタンを生成します。
 fn tab_button<'a>(label: String, active: bool, on_press: Message) -> Element<'a, Message> {
     button(text(label).size(13))
         .padding([5, 14])

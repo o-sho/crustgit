@@ -132,6 +132,7 @@ impl GitConfigView {
 }
 
 impl GitConfigView {
+    /// 行選択・コンテキストメニュー・コピー・スクロール・カラムリサイズ等の副次メッセージを処理します。
     fn update_secondary(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::RowSelected(index) => {
@@ -241,6 +242,7 @@ impl GitConfigView {
         }
     }
 
+    /// ドラッグ中のみカーソル移動・ボタン解放イベントを購読する Subscription を返します。
     pub fn subscription(&self) -> Subscription<Message> {
         if self.table_cols.dragging.is_some() {
             event::listen_with(listen_events_dragging)
@@ -250,6 +252,7 @@ impl GitConfigView {
     }
 }
 
+/// 指定カラムの見出し・全表示行のテキスト幅から自動フィット用の最大幅（px）を算出します。
 fn measure_column_max_width(
     entries: &[super::data::GitConfigEntry],
     target: ConfigColTarget,
@@ -276,6 +279,7 @@ fn measure_column_max_width(
     max_w.clamp(100.0, 2000.0).ceil()
 }
 
+/// 通常時（非ドラッグ時）のグローバルイベントリスナー。
 pub(super) fn listen_events_idle(
     event: iced::Event,
     status: event::Status,
@@ -294,6 +298,7 @@ pub(super) fn listen_events_idle(
     }
 }
 
+/// カラムリサイズのドラッグ中に使用するグローバルイベントリスナー。
 pub(super) fn listen_events_dragging(
     event: iced::Event,
     status: event::Status,
@@ -315,6 +320,7 @@ pub(super) fn listen_events_dragging(
     }
 }
 
+/// キーボードイベントを画面メッセージへ変換します（`Escape` / 未処理の `F5`）。
 fn map_keyboard_event(kb_event: &keyboard::Event, status: event::Status) -> Option<Message> {
     let keyboard::Event::KeyPressed { key, .. } = kb_event else {
         return None;
