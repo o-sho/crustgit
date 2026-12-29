@@ -66,6 +66,7 @@
     - EXE 側は初回起動時に Windows API（`GetUserDefaultUILanguage` 等）で OS 表示言語を自動判定する（日本語環境は `日本語`、それ以外は `English`）。
     - `Settings` 画面から手動切り替えが可能で、`%APPDATA%\CrustGit\settings.json` に永続化する。
     - EXE 側の多言語対象文言（警告バナー・確認ダイアログ・補足説明文・一部ボタン／ラベル等）は `i18n.rs` の定義に従って日本語／英語で切り替える。
+    - EXE 側の右クリックコンテキストメニューも `i18n.rs` に従い、Git 固有用語は英語維持・一般操作は自然な日本語・複合項目は「英語コマンド（日本語補足）」または「日本語＋英語コマンド」の 3 原則で日英切り替えする（詳細は `docs/ui.md` 0.4 節参照）。
   - **非同期ワーカー**:
     - `iced::Task::perform` および `iced::Subscription` を介して別スレッドで `std::process::Command`（`CREATE_NO_WINDOW` フラグ付き）を実行し、標準出力・標準エラーを UI へストリーミングする。
     - 非 ASCII パスの文字化け対策として、全コマンドに `core.quotepath=false` を強制付与する。

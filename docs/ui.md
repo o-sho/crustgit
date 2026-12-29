@@ -88,7 +88,11 @@
 
 - **表示言語**:
   - **DLL（エクスプローラー右クリックメニュー）**: 英語固定とする。
-  - **EXE 側**: 多言語対象文言（警告・確認ダイアログ・補足説明文・一部ボタン／ラベル等）を `Settings` の `Language`（`日本語` / `English`、初回は OS 言語自動判定）および `i18n.rs` に応じて切り替える（第 9 章参照）。
+  - **EXE 側**: 多言語対象文言（警告・確認ダイアログ・補足説明文・一部ボタン／ラベル・コンテキストメニュー等）を `Settings` の `Language`（`日本語` / `English`、初回は OS 言語自動判定）および `i18n.rs` に応じて切り替える（第 9 章参照）。
+  - **EXE 側コンテキストメニューの翻訳 3 原則（`Lang::Ja` 時）**:
+    1. Git 固有のコマンド・概念・画面名（`Diff`, `Log`, `Merge`, `Stage`, `Revert`, `Reset`, `Cherry-pick`, `Switch`, `Pull`, `Push`, `Apply`, `Pop`, `Drop`, `Changes`, `Logs` 等）は英語のまま維持する。
+    2. 一般操作・コピー・ファイル操作・画面遷移は自然な日本語とする。
+    3. 複合・説明的な項目は「英語コマンド（日本語補足）」または「日本語＋英語コマンド」で統一する。
 - **ASCII 専用入力欄**:
   - **対象**: ブランチ名（Create New Branch / Rename Branch / Stash からの Create branch / Changes の New Branch / Clone の Branch/Tag）、タグ名（Create Tag）、リモート名、リポジトリ URL、Clone Depth。
   - **制御**: `text_input` の `on_input` ハンドラで、全角文字・空白・Git Ref 禁止文字（`~ ^ : ? * [ \`）を即時除去する共通ヘルパーを使用する。
