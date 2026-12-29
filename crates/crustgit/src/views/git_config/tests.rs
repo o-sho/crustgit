@@ -42,7 +42,11 @@ fn make_snapshot(is_git_repo: bool, entries: Vec<GitConfigEntry>) -> GitConfigSn
 /// スナップショットを読み込み済みのテスト用 `GitConfigView` を生成します。
 fn make_view(is_git_repo: bool, entries: Vec<GitConfigEntry>) -> GitConfigView {
     let (mut view, _) = GitConfigView::new(PathBuf::from("/tmp/sample-repo"));
-    let _ = view.update(Message::Loaded(Ok(make_snapshot(is_git_repo, entries))));
+    let request_id = view.request_id;
+    let _ = view.update(Message::Loaded {
+        request_id,
+        result: Ok(make_snapshot(is_git_repo, entries)),
+    });
     view
 }
 
@@ -496,4 +500,66 @@ fn test_scope_entries_local_includes_worktree() {
     let locals = snapshot.scope_entries(ConfigScope::Local);
     let keys: Vec<&str> = locals.iter().map(|e| e.key.as_str()).collect();
     assert_eq!(keys, vec!["core.bare", "core.worktreeOption"]);
+}
+
+/// 古い `request_id` の `Message::Loaded` が無視され、`is_loading == true` の間は `Message::Refresh` が無視されることを検証します。
+#[test]
+fn test_refresh_guard_and_stale_loaded_ignored() {
+    let (mut view, _) = GitConfigView::new(PathBuf::from("/tmp/sample-repo"));
+    assert!(view.is_loading);
+    let initial_id = view.request_id;
+
+    // 読み込み中の Refresh は無視される
+    let _ = view.update(Message::Refresh);
+    assert_eq!(view.request_id, initial_id);
+    assert!(view.is_loading);
+
+    // 古い request_id の Loaded は無視される
+    let stale_id = initial_id.saturating_sub(1);
+    let _ = view.update(Message::Loaded {
+        request_id: stale_id,
+        result: Ok(make_snapshot(
+            true,
+            vec![make_entry(
+                ConfigScope::Local,
+                "local",
+                "file:.git/config",
+                "stale.key",
+                Some("stale"),
+            )],
+        )),
+    });
+    assert!(view.is_loading);
+    assert!(view.snapshot.is_none());
+
+    // 現在の request_id の Loaded は反映される
+    let _ = view.update(Message::Loaded {
+        request_id: initial_id,
+        result: Ok(make_snapshot(
+            true,
+            vec![make_entry(
+                ConfigScope::Local,
+                "local",
+                "file:.git/config",
+                "fresh.key",
+                Some("fresh"),
+            )],
+        )),
+    });
+    assert!(!view.is_loading);
+    assert_eq!(view.filtered_local.len(), 1);
+    assert_eq!(view.filtered_local[0].key, "fresh.key");
+
+    // 読み込み完了後の Refresh は request_id を進めて is_loading を true にする
+    let _ = view.update(Message::Refresh);
+    assert!(view.is_loading);
+    assert_eq!(view.request_id, initial_id + 1);
+}
+
+/// エラーモーダル表示時に `view()` がパニックせず描画できることを検証します。
+#[test]
+fn test_view_smoke_error_modal() {
+    let mut view = make_view(true, vec![]);
+    view.error_message = Some("Sample git config error".to_string());
+    let _ = view.view();
 }

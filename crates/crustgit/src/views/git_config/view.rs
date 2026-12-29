@@ -60,9 +60,13 @@ impl GitConfigView {
 
     /// タイトルバー・フィルタ入力欄・タブ切替行を含むヘッダー領域を描画します。
     fn view_header(&self) -> Element<'_, Message> {
+        let resolved_theme = theme::current_resolved_theme();
         let mut title_row = row![
-            text(icons::GIT_CONFIG.to_string()).font(ICON_FONT).size(15),
-            text("Git Config").size(14),
+            text(icons::GIT_CONFIG.to_string())
+                .font(ICON_FONT)
+                .size(16)
+                .color(theme::color(resolved_theme, ColorKey::HeaderIcon)),
+            text("Git Config").size(16),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -164,6 +168,7 @@ impl GitConfigView {
                 }))
                 .width(Length::Fixed(value_w))
                 .padding([0, 6]),
+                col_resize_handle(Message::ColResizePressed(ConfigColTarget::Value)),
             ]
             .spacing(4)
             .align_y(Alignment::Center),
@@ -195,6 +200,8 @@ impl GitConfigView {
         } else if entries.is_empty() {
             let empty_msg = if !self.is_git_repo && self.active_tab == ConfigTab::Local {
                 tr(self.lang, TextKey::GitConfigNotGitRepo)
+            } else if !self.filter_text.trim().is_empty() {
+                tr(self.lang, TextKey::NoMatchingItems)
             } else {
                 tr(self.lang, TextKey::GitConfigEmpty)
             };
@@ -301,10 +308,15 @@ impl GitConfigView {
             .width(Length::Fixed(value_w))
             .padding([0, 6]);
 
-        let row_content = row![key_cell, Space::new().width(Length::Fixed(6.0)), value_cell,]
-            .spacing(4)
-            .align_y(Alignment::Center)
-            .height(Length::Fixed(ROW_HEIGHT));
+        let row_content = row![
+            key_cell,
+            Space::new().width(Length::Fixed(6.0)),
+            value_cell,
+            Space::new().width(Length::Fixed(6.0)),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .height(Length::Fixed(ROW_HEIGHT));
 
         let is_even = index.is_multiple_of(2);
         let row_btn = button(row_content)
@@ -432,7 +444,8 @@ impl GitConfigView {
                 .width(Length::Fill)
                 .height(Length::Fill),
         )
-        .on_press(Message::CloseContextMenu);
+        .on_press(Message::CloseContextMenu)
+        .on_right_press(Message::CloseContextMenu);
 
         let positioned = column![
             Space::new().height(Length::Fixed(y)),
@@ -445,7 +458,7 @@ impl GitConfigView {
     /// エラーメッセージ表示用のモーダルダイアログを描画します。
     fn view_error_modal<'a>(&'a self, err: &'a str) -> Element<'a, Message> {
         let body = container(text(err).size(13)).width(Length::Fill);
-        let ok_btn = button(text("OK").size(13))
+        let ok_btn = button(text(tr(self.lang, TextKey::CloseButton)).size(13))
             .padding([5, 14])
             .on_press(Message::DismissError);
         message_modal(
@@ -454,7 +467,7 @@ impl GitConfigView {
             body,
             460.0,
             Some(ModalCopy {
-                tooltip_label: "Copy",
+                tooltip_label: tr(self.lang, TextKey::CopyButton),
                 on_press: Message::CopyError(err.to_string()),
             }),
             vec![ok_btn.into()],

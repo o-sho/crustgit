@@ -26,6 +26,7 @@ impl GitConfigView {
             working_dir: working_dir.clone(),
             is_git_repo: false,
             is_loading: true,
+            request_id: 1,
             active_tab: ConfigTab::Active,
             filter_text: String::new(),
             snapshot: None,
@@ -42,9 +43,10 @@ impl GitConfigView {
             viewport_height: (DEFAULT_WINDOW_HEIGHT - 140.0).max(120.0),
             window_size: Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
         };
+        let request_id = view.request_id;
         let task = Task::perform(
             async move { load_git_config(&working_dir) },
-            Message::Loaded,
+            move |result| Message::Loaded { request_id, result },
         );
         (view, task)
     }
@@ -52,7 +54,10 @@ impl GitConfigView {
     /// メッセージに応じて状態を更新し、必要な非同期タスクを返します。
     pub fn update(&mut self, msg: Message) -> Task<Message> {
         match msg {
-            Message::Loaded(result) => {
+            Message::Loaded { request_id, result } => {
+                if request_id != self.request_id {
+                    return Task::none();
+                }
                 self.is_loading = false;
                 match result {
                     Ok(snapshot) => {
@@ -72,11 +77,18 @@ impl GitConfigView {
                 Task::none()
             }
             Message::Refresh => {
+                if self.is_loading {
+                    return Task::none();
+                }
                 self.is_loading = true;
+                self.request_id += 1;
+                let request_id = self.request_id;
                 self.context_menu = None;
                 self.error_message = None;
                 let dir = self.working_dir.clone();
-                Task::perform(async move { load_git_config(&dir) }, Message::Loaded)
+                Task::perform(async move { load_git_config(&dir) }, move |result| {
+                    Message::Loaded { request_id, result }
+                })
             }
             Message::FilterChanged(text) => {
                 self.filter_text = text;

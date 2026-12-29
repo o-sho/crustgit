@@ -54,7 +54,6 @@ impl ConfigTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigColTarget {
     Key,
-    #[allow(dead_code)]
     Value,
 }
 
@@ -108,8 +107,8 @@ impl ConfigTableColumns {
     /// ビューポート幅とカスタム幅設定から `(key_w, value_w)` の確定ピクセル幅を返します。
     pub fn effective_widths(&self, window_width: f32) -> (f32, f32) {
         let vp_w = self.viewport_width.max(window_width - 16.0).max(240.0);
-        // ハンドル 6px + spacing 4px*2 + 左右 padding 16px + スクロールバー余白 16px = 46px
-        let avail = (vp_w - 46.0).max(200.0);
+        // ハンドル 6px*2 + spacing 4px*3 + 左右 padding 16px + スクロールバー余白 16px = 56px
+        let avail = (vp_w - 56.0).max(200.0);
         let key_w = self.key_col_width.unwrap_or_else(|| {
             if let Some(vw) = self.value_col_width {
                 (avail - vw).clamp(160.0, 260.0)
@@ -126,7 +125,8 @@ impl ConfigTableColumns {
     /// テーブル行・ヘッダー全体の確定幅（px）を返します。
     pub fn row_total_width(&self, window_width: f32) -> f32 {
         let (key_w, value_w) = self.effective_widths(window_width);
-        let total_content_w = key_w + value_w + 6.0 + 8.0 + 16.0;
+        // ハンドル 6px*2 + spacing 4px*3 + 左右 padding 8px*2
+        let total_content_w = key_w + value_w + 12.0 + 12.0 + 16.0;
         if self.key_col_width.is_some() || self.value_col_width.is_some() {
             let vp_w = self.viewport_width.max(window_width - 16.0).max(240.0);
             total_content_w.max(vp_w - 2.0)
@@ -231,7 +231,10 @@ pub struct ContextMenuState {
 /// Git Config 閲覧画面の UI イベント・非同期完了メッセージ。
 #[derive(Debug, Clone)]
 pub enum Message {
-    Loaded(Result<GitConfigSnapshot, String>),
+    Loaded {
+        request_id: u64,
+        result: Result<GitConfigSnapshot, String>,
+    },
     Refresh,
     FilterChanged(String),
     ClearFilter,
@@ -259,6 +262,7 @@ pub struct GitConfigView {
     pub working_dir: PathBuf,
     pub is_git_repo: bool,
     pub is_loading: bool,
+    pub request_id: u64,
     pub active_tab: ConfigTab,
     pub filter_text: String,
     pub snapshot: Option<GitConfigSnapshot>,
