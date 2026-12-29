@@ -20,7 +20,7 @@ use windows::Win32::Graphics::Direct2D::{
     ID2D1RenderTarget,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FACE_TYPE_TRUETYPE, DWRITE_FONT_METRICS,
+    DWRITE_FACTORY_TYPE_ISOLATED, DWRITE_FONT_FACE_TYPE_TRUETYPE, DWRITE_FONT_METRICS,
     DWRITE_FONT_SIMULATIONS_NONE, DWRITE_GLYPH_METRICS, DWRITE_GLYPH_RUN,
     DWRITE_MEASURING_MODE_NATURAL, DWriteCreateFactory, IDWriteFactory5, IDWriteFontFace,
     IDWriteFontFile, IDWriteInMemoryFontFileLoader,
@@ -65,7 +65,7 @@ impl IconRenderer {
         let d2d_factory: ID2D1Factory =
             unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
         let dwrite_factory: IDWriteFactory5 =
-            unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+            unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)? };
 
         let loader: IDWriteInMemoryFontFileLoader =
             unsafe { dwrite_factory.CreateInMemoryFontFileLoader()? };
