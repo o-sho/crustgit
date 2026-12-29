@@ -141,11 +141,13 @@ pub fn normalize_path(path: &Path) -> PathBuf {
     for comp in path.components() {
         match comp {
             Component::CurDir => {}
-            Component::ParentDir => {
-                if !result.pop() {
-                    result.push(comp);
+            Component::ParentDir => match result.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    result.pop();
                 }
-            }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => result.push(comp),
+            },
             other => result.push(other),
         }
     }
@@ -694,5 +696,19 @@ mod tests {
                 warning: None,
             }
         );
+    }
+
+    #[test]
+    fn test_normalize_path_parent_dir_handling() {
+        assert_eq!(
+            normalize_path(Path::new("../../foo/bar")),
+            PathBuf::from("../../foo/bar")
+        );
+        assert_eq!(normalize_path(Path::new("a/../../b")), PathBuf::from("../b"));
+        assert_eq!(
+            normalize_path(Path::new("a/b/../c/./d")),
+            PathBuf::from("a/c/d")
+        );
+        assert_eq!(normalize_path(Path::new("/a/../../b")), PathBuf::from("/b"));
     }
 }
