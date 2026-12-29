@@ -180,6 +180,9 @@ fn main() {
             Action::StashManager => {
                 views::stash::run_stash_manager_view(working_dir);
             }
+            Action::GitConfig => {
+                views::git_config::run_git_config_view(working_dir);
+            }
         },
         // GIT_ASKPASS / SSH_ASKPASS 認証プロンプトモード
         LaunchMode::Askpass { prompt } => {

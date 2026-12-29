@@ -35,6 +35,8 @@ pub enum Action {
     DeleteRemoteBranch,
     #[value(name = "stash-manager")]
     StashManager,
+    #[value(name = "git-config")]
+    GitConfig,
 }
 
 /// CrustGit CLI コマンドライン引数構造体。

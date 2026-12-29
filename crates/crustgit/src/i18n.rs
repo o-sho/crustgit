@@ -303,6 +303,15 @@ pub enum TextKey {
     ExportResultTitle,
     StepCreateLocalTag,
     StepPushTagToRemote,
+    // Git Config
+    GitConfigFilterPlaceholder,
+    GitConfigEmpty,
+    GitConfigNotGitRepo,
+    GitConfigFileNotFound,
+    GitConfigCopyKey,
+    GitConfigCopyValue,
+    GitConfigCopyEntry,
+    GitConfigOpenOriginFile,
 }
 
 pub fn tr(lang: Lang, key: TextKey) -> &'static str {
@@ -1061,6 +1070,27 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::UninitializedSubmoduleResolveCurrentError) => {
             "Uninitialized submodule(s) cannot be resolved with Resolve Current. Use Resolve Ours or Resolve Theirs instead."
         }
+        // Git Config
+        (Lang::Ja, TextKey::GitConfigFilterPlaceholder) => "キーまたは値で絞り込み...",
+        (Lang::En, TextKey::GitConfigFilterPlaceholder) => "Filter by key or value...",
+        (Lang::Ja, TextKey::GitConfigEmpty) => "このスコープに設定項目はありません。",
+        (Lang::En, TextKey::GitConfigEmpty) => "No configuration entries in this scope.",
+        (Lang::Ja, TextKey::GitConfigNotGitRepo) => {
+            "このフォルダは Git リポジトリではないため、Local 設定はありません。"
+        }
+        (Lang::En, TextKey::GitConfigNotGitRepo) => {
+            "Not a Git repository. Local configuration is unavailable."
+        }
+        (Lang::Ja, TextKey::GitConfigFileNotFound) => "設定ファイルが見つかりません。",
+        (Lang::En, TextKey::GitConfigFileNotFound) => "Configuration file not found.",
+        (Lang::Ja, TextKey::GitConfigCopyKey) => "キーをコピー",
+        (Lang::En, TextKey::GitConfigCopyKey) => "Copy Key",
+        (Lang::Ja, TextKey::GitConfigCopyValue) => "値をコピー",
+        (Lang::En, TextKey::GitConfigCopyValue) => "Copy Value",
+        (Lang::Ja, TextKey::GitConfigCopyEntry) => "キー=値をコピー",
+        (Lang::En, TextKey::GitConfigCopyEntry) => "Copy Key=Value",
+        (Lang::Ja, TextKey::GitConfigOpenOriginFile) => "Explorer で設定ファイルを開く",
+        (Lang::En, TextKey::GitConfigOpenOriginFile) => "Open Config File in Explorer",
     }
 }
 

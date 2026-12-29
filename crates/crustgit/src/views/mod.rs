@@ -7,6 +7,7 @@ pub mod changes;
 pub mod components;
 pub mod console;
 pub mod diff_view;
+pub mod git_config;
 pub mod logs;
 pub mod merge_view;
 pub mod rename;
