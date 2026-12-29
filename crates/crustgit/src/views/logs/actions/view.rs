@@ -1,8 +1,8 @@
 //! Logs 画面アクション用モーダルダイアログ描画モジュール。
 
 use iced::widget::{
-    Column, button, checkbox, column, container, radio, row, scrollable, space, text, text_editor,
-    text_input,
+    Column, button, checkbox, column, container, radio, rich_text, row, scrollable, space, span,
+    text, text_editor, text_input,
 };
 use iced::{Alignment, Element, Length};
 
@@ -287,14 +287,12 @@ fn view_restore_files_modal<'a>(
     let mut col = Column::new().spacing(10).width(500);
     col = col.push(text(tr(lang, TextKey::RestoreFilesTitle)).size(16));
     col = col.push(
-        row![
-            text(desc_prefix).size(13),
-            text(newest_short_hash)
-                .font(crate::fonts::mono_font())
-                .size(13),
-            text(desc_suffix).size(13),
-        ]
-        .align_y(Alignment::Center),
+        rich_text([
+            span::<(), iced::Font>(desc_prefix),
+            span::<(), iced::Font>(newest_short_hash).font(crate::fonts::mono_font()),
+            span::<(), iced::Font>(desc_suffix),
+        ])
+        .size(13),
     );
     let mut list = Column::new().spacing(2);
     for p in paths.iter().take(10) {
