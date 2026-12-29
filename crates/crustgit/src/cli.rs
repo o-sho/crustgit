@@ -266,16 +266,15 @@ where
                 .clone()
                 .unwrap_or_else(|| working_dir.clone());
             let mut paths = cli.paths.clone();
-            if let Some(pf) = &cli.paths_file {
-                if let Ok(content) = std::fs::read_to_string(pf) {
-                    for line in content.lines() {
-                        let trimmed = line.trim();
-                        if !trimmed.is_empty() {
-                            paths.push(trimmed.to_string());
-                        }
+            if let Some(pf) = &cli.paths_file
+                && let Ok(content) = std::fs::read_to_string(pf)
+            {
+                for line in content.lines() {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        paths.push(trimmed.to_string());
                     }
                 }
-                let _ = std::fs::remove_file(pf);
             }
             return Ok(LaunchMode::Action {
                 action,
@@ -447,5 +446,47 @@ mod tests {
         )
         .expect("should parse askpass");
         assert!(matches!(askpass, LaunchMode::Askpass { .. }));
+    }
+
+    #[test]
+    fn test_paths_file_is_read_and_not_deleted() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "crustgit_cli_paths_file_test_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("should create temp dir");
+        let paths_file = tmp_dir.join("paths.txt");
+        std::fs::write(&paths_file, "src/main.rs\n\n  crates/core  \n")
+            .expect("should write paths file");
+
+        let mode = parse_launch_mode_from(
+            [
+                std::ffi::OsStr::new("crustgit"),
+                std::ffi::OsStr::new("sparse-checkout"),
+                std::ffi::OsStr::new("/tmp/repo"),
+                std::ffi::OsStr::new("--paths-file"),
+                paths_file.as_os_str(),
+            ],
+            false,
+        )
+        .expect("should parse sparse-checkout with --paths-file");
+
+        match mode {
+            LaunchMode::Action { action, paths, .. } => {
+                assert_eq!(action, Action::SparseCheckout);
+                assert_eq!(
+                    paths,
+                    vec!["src/main.rs".to_string(), "crates/core".to_string()]
+                );
+            }
+            other => panic!("unexpected launch mode: {other:?}"),
+        }
+
+        assert!(
+            paths_file.exists(),
+            "--paths-file should not be deleted by parse_launch_mode_from"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }
