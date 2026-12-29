@@ -26,7 +26,7 @@
 
 | 起動モード | 起動コマンド / 引数 | 環境変数・前提条件 | 役割 |
 |---|---|---|---|
-| **通常起動 / ディスパッチ** | `crustgit.exe <Action> <WorkingDirectory> [AnchorPath] [--target <Ref>] [--exec]` | — | DLL からの通常起動（例: `crustgit.exe changes "C:\Projects\my-repo" "C:\Projects\my-repo\src\main.rs"`）および UI 間ディスパッチ（例: `crustgit.exe switch "C:\Projects\my-repo" --target "feature/login" --exec`） |
+| **通常起動 / ディスパッチ** | `crustgit.exe <Action> <WorkingDirectory> [AnchorPath] [--target <Ref>] [--exec]` | — | DLL からの通常起動（例: `crustgit.exe changes "C:\Projects\my-repo" "C:\Projects\my-repo\src\main.rs"`、`crustgit.exe git-config "C:\Projects\my-repo"`）および UI 間ディスパッチ（例: `crustgit.exe switch "C:\Projects\my-repo" --target "feature/login" --exec`） |
 | **Askpass 起動** | `crustgit.exe "<prompt>"`（`args.len() == 2`） | `CRUSTGIT_ASKPASS=1` | `--internal-*` および正規サブコマンドに一致しない場合のみ発火。`argv[1]` を文面とする単一認証ダイアログを描画し、入力結果を `stdout` へ出力して終了（`--internal-*` 起動時は誤起動防止のため `CRUSTGIT_ASKPASS` を除去） |
 | **ヘッドレス Reword Todo** | `crustgit.exe --internal-reword-todo <todo_file>` | `GIT_SEQUENCE_EDITOR` 経由 | 先頭有効行の `pick ` を `reword ` に置換して即終了（exit 0） |
 | **ヘッドレス Msg 適用** | `crustgit.exe --internal-apply-msg <target_msg_file>` | `GIT_EDITOR` 経由 / `CRUSTGIT_EDIT_MSG_FILE` | `CRUSTGIT_EDIT_MSG_FILE` の内容を `COMMIT_EDITMSG`（`<target_msg_file>`）へ上書きコピーして即終了（exit 0） |
@@ -674,6 +674,29 @@ pub struct FileFormat {
   - `[Apply]` 押下時: `git sparse-checkout set [--cone|--no-cone] -- <paths...>` をコンソール付き実行画面（`--exec`）へ別プロセスディスパッチする。
   - `[Disable]` 押下時: `git sparse-checkout disable` を同画面へ別プロセスディスパッチする。
   - いずれも完了後に自動 Refresh する。
+
+### 3.8. Git Config 画面
+
+- **起動・CLI アクション**:
+  - `crustgit.exe git-config <WorkingDirectory>` で起動する。
+  - 非 Git フォルダ・Git フォルダ（リポジトリルート / サブフォルダ / 背景）の双方から起動可能とし、Git フォルダ時はリポジトリルートをヘッダーに表示する。
+- **データ取得とパース (`git config --list --show-origin --show-scope -z`)**:
+  - NUL 区切り（`-z`）出力から、各エントリの `scope`（`worktree` / `local` / `global` / `system`）・`origin`（設定元ファイルパス）・`key`・`value` をパースする。
+  - 非 Git フォルダ時も同コマンドをそのまま実行し、`local` を除く `system` / `global` 設定を取得する。
+- **`Active` スコープ解決**:
+  - 優先順（`worktree` / `local` > `global` > `system`）に基づき、同一キー（`key`）で最も優先度の高いスコープのエントリを採用する。
+  - 同一キーが同じ最優先スコープ内に複数回定義されている場合（`safe.directory`、`remote.*.fetch` 等）は上書きせず複数行のまま保持する。
+- **ソート順**:
+  - `user.name` を 1 番目、`user.email` を 2 番目に固定する。
+  - それ以外のキーはキー名昇順（大文字・小文字非区別）でソートする。
+- **URL 認証情報マスキング**:
+  - `remote.*.url` や `http.*.proxy` 等、値に含まれる認証情報（`scheme://user:pass@host` / `scheme://token@host`）は `logger::mask_url_credentials` でマスキングし、UI 表示および `Copy Value` / `Copy "key=value"` のクリップボード出力の双方でマスク済みの値を使用する。
+- **補助操作・右クリック連携**:
+  - 行の右クリックメニューから `Copy Key` / `Copy Value` / `Copy "key=value"` / `Open Config File in Explorer` を提供する。
+  - `Open Config File in Explorer` は `--show-origin` で取得した設定元ファイルパスをエクスプローラーで選択して開く。
+- **UI 構成・テーマ連携**:
+  - `Active` タブの由来バッジは `theme.rs` の既存トークン（`BadgeSuccessBg` / `BadgeWarningBg` / `BadgeNeutralBg` / `BadgeInfoBg`＋白文字 `TextOnBadge`）を使用する。
+  - 仮想スクロールテーブルで左右スクロールバー・カラム幅ドラッグ調整（ダブルクリック自動フィット含む）・ソート不可を採用する。
 
 ---
 

@@ -133,6 +133,7 @@
 |---|---|---|---|
 | `repo-clone` (`\u{eb3e}`) | `Clone here...` | コンソール付き実行画面 | ・実行前ダイアログを表示し、`git clone --progress ... -- <url> [dir]` で実行する。<br>・URL 自動入力: クリップボードに安全な Git URL（`http` / `https` / `ssh` / `git` / `user@host:path` かつ先頭 `-` や制御文字なし）があれば自動入力する。<br>・オプション:<br>  - フォルダ指定（既定: リポジトリ名）<br>  - ブランチ／タグ指定（既定: 未指定 / ON かつ入力あり時は `--branch <ref> --single-branch` を付与、空欄時は省略）<br>  - Depth 指定（既定: Full）<br>  - サブモジュール取得（既定: No / Depth はメインに合わせ `--shallow-submodules`）<br>  - Sparse checkout（既定: No / ON 時は `--filter=blob:none --sparse` を付与し、完了後に Sparse Checkout 管理画面を起動可能） |
 | `repo` (`\u{ea62}`) | `Init repository...` | コンソール付き実行画面 | アンカーディレクトリで `git init` を実行する。 |
+| `terminal-git-bash` (`\u{ec71}`) | `Git Config` | 専用 UI | 読み取り専用の Git Config 閲覧画面を開く（`global` / `system` 設定を表示、`Local` タブ非表示）。 |
 | `settings-gear` (`\u{eb51}`) | `Settings` | 専用 UI | アプリケーション設定画面を開く。 |
 | `info` (`\u{ea74}`) | `About` | 専用 UI | バージョン・システム Git・ログフォルダ案内画面を開く。 |
 
@@ -165,6 +166,7 @@
 | `checklist` (`\u{eab3}`) | `Sparse Checkout` | 専用 UI | Sparse Checkout 対象パス（フォルダ・ファイルツリー）の管理画面を開く。 |
 | `layers` (`\u{ebd2}`) | `Logs` | 専用 UI | 選択パスの履歴画面を開く。 |
 | `edit` (`\u{ea73}`) | `Rename...` | 専用 UI | ・**サブフォルダ単一選択時のみ表示**（リポジトリルート・背景右クリック時は非表示）。<br>・新パス入力後、移動先既存時は上書き確認を行う（Windows のケースリネーム時はスキップ）。<br>・追跡済みは `git mv -f`、未追跡は `fs::rename` を実行する。 |
+| `terminal-git-bash` (`\u{ec71}`) | `Git Config` | 専用 UI | 読み取り専用の Git Config 閲覧画面を開く（`Active` / `Local` / `Global` / `System`）。Git 管理下のファイル単一選択時は表示しない。 |
 | `settings-gear` (`\u{eb51}`) | `Settings` | 専用 UI | Diff / Merge ツールおよび言語設定画面を開く。 |
 | `info` (`\u{ea74}`) | `About` | 専用 UI | About 画面を開く。 |
 
@@ -652,6 +654,45 @@
     - `--filter=blob:none` 環境でのオンデマンド Blob ダウンロードや認証プロンプト委譲に対応するため。
   - `[Disable]` ボタン: `git sparse-checkout disable` をコンソール付き実行画面へディスパッチし、全ファイルをチェックアウト状態に戻す。
   - 適用・無効化完了後は自動 Refresh を行う（`pull` のやり直しは不要）。
+
+### 4.10. Git Config 画面 (専用 UI)
+
+- **起動導線・CLI アクション**:
+  - COM DLL 右クリックメニュー項目名: `Git Config`（アイコン: Microsoft Codicons `terminal-git-bash` `\u{ec71}`）。
+  - 表示対象: 非 Git フォルダ（および背景）・Git フォルダ（リポジトリルート / サブフォルダ / 背景）の両方。配置は `Settings` の直上とする。
+  - Git 管理下のファイル単一選択時は表示しない。
+  - CLI アクション名: `git-config`（`crustgit.exe git-config <WorkingDirectory>`）。
+- **画面の基本方針**:
+  - **読み取り専用**（`git config` の閲覧・検索・コピー・設定ファイルを開く操作のみ。画面内での設定変更は行わない）。
+  - ウィンドウサイズ: 初期 `760 x 480` px / 最小 `560 x 360` px、ウィンドウタイトル: `CrustGit - Git Config`。
+  - 独立ウィンドウのためフッターに `[Close]` ボタンは配置せず、左下に現在の表示件数（例: `Active: 42`）のみ表示する（`Branch / Tag` 画面と統一）。
+- **ヘッダー・タブ構成**:
+  - **1 行目**:
+    - Git フォルダ時: `[icon] Git Config | <repo_root>` と右端に `[↻]`（Refresh）ボタン。
+    - 非 Git フォルダ時: `<path>` を省略し `[icon] Git Config` と右端に `[↻]`（Refresh）ボタン。
+  - **2 行目**: `Filter:` 入力欄（クリア用 `x` ボタン付き）。`Key` / `Value`（および必要に応じて設定元パス）を大文字・小文字非区別でインクリメンタル絞り込みする。
+  - **3 行目（タブバー）**:
+    - Git フォルダ時: `[Active (N)]` | `[Local (N)]` `[Global (N)]` `[System (N)]`（Worktree 固有設定が存在する場合の由来表示も考慮）。
+    - 非 Git フォルダ時: `Local` タブを非表示とし、`[Active (N)]` | `[Global (N)]` `[System (N)]` の 3 タブとする。
+    - 各タブの件数はフィルタ後の表示件数に連動する。
+- **テーブル・表示・ソート仕様**:
+  - カラム構成: `Key` / `Value` の 2 カラム。
+  - Logs 画面の変更ファイル一覧と同様に、**左右スクロールバー付き**・**カラム幅ドラッグ調整可（ダブルクリック自動フィット含む）**・**ソート不可**とする。仮想スクロール対応。
+  - 並び順: **`user.name` を最上位（1 番目）、`user.email` を 2 番目に固定**し、それ以外のキーはキー名昇順（大文字・小文字非区別）でソートする。
+  - **`Active` タブの由来バッジ**:
+    - `Value` セルの先頭に固定幅（等幅フォント・中央揃え）の由来バッジを表示し、全行で値の開始インデントを揃える。
+    - 配色は `theme.rs` の既存バッジトークン（白文字 `TextOnBadge` 前提・Dark/Light 両テーマで WCAG AA 4.5:1 以上）を使用する:
+      - `L` (Local): `BadgeSuccessBg`（緑）
+      - `G` (Global): `BadgeWarningBg`（アンバー／オレンジ）
+      - `S` (System): `BadgeNeutralBg`（灰）
+      - `W` (Worktree): `BadgeInfoBg`（青）
+    - バッジまたは行のホバーツールチップで設定元ファイルパス（`--show-origin` の結果）を表示する。
+  - `Local` / `Global` / `System` タブでは由来バッジは表示せず、`Key` と `Value` のみを表示する。
+- **データ取得・セキュリティ・補助操作**:
+  - 取得コマンド: `git config --list --show-origin --show-scope -z`（非 Git フォルダ時もそのまま実行可能で、`local` を除く `system` / `global` を取得）。
+  - `Active` 解決ルール: 優先順（`worktree` / `local` > `global` > `system`）に基づき、同一キーで最も優先度の高いスコープのエントリを採用する。同一キーが同じ最優先スコープ内に複数回定義されている場合（`safe.directory`、`remote.*.fetch` 等）は複数行のまま保持する。
+  - URL 認証情報マスク: `remote.*.url` や `http.*.proxy` 等に含まれる認証情報は `logger::mask_url_credentials` でマスキングして表示・コピーする。
+  - 行の右クリックメニュー: `Copy Key` / `Copy Value` / `Copy "key=value"` / `Open Config File in Explorer`（`--show-origin` のファイルを選択して開く）。
 
 ---
 

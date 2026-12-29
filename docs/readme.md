@@ -24,8 +24,8 @@ OS にインストールされた `git.exe` を直接駆動する、軽量な Wi
 ## 主な機能・画面
 
 - **右クリックメニュー**:
-  - 非 Git フォルダ: `Clone here...` / `Init repository...` / `Settings` / `About`
-  - Git フォルダ・背景: `Branch/Tag` / `Fetch` / `Pull` / `Push` / `Cleanup` / `Changes` / `Submodules` / `Sparse Checkout` / `Logs` / `Rename...` / `Settings` / `About`
+  - 非 Git フォルダ: `Clone here...` / `Init repository...` / `Git Config` / `Settings` / `About`
+  - Git フォルダ・背景: `Branch/Tag` / `Fetch` / `Pull` / `Push` / `Cleanup` / `Changes` / `Submodules` / `Sparse Checkout` / `Logs` / `Rename...` / `Git Config` / `Settings` / `About`
     - ※ 特殊状態時は最上部に警告を表示します。
   - Git 内ファイル: `Log` / `Blame`（`git gui blame` 連携） / `Rename...`
 - **Changes 画面**:
@@ -39,9 +39,10 @@ OS にインストールされた `git.exe` を直接駆動する、軽量な Wi
 - **Branch / Tag 画面**:
   - ローカル・リモート・タグの一覧管理
   - 操作: `Switch` / `Merge` / `Fast-forward pull` / `Rename` / `Delete` 等
-- **Submodules / Sparse Checkout 画面**:
+- **Submodules / Sparse Checkout / Git Config 画面**:
   - Submodules: サブモジュールの状態確認、`Init` / `Update`
   - Sparse Checkout: `Cone` / `Non-cone` のツリー設定
+  - Git Config: 読み取り専用の `Active` / `Local` / `Global` / `System` 設定閲覧・検索・コピー・設定ファイルを開く操作
 - **コンソール付き実行画面**:
   - `Clone` / `Fetch` / `Pull` / `Push` / `Merge` / `Cleanup` 等の ANSI カラーログ表示
   - `index.lock` 検知

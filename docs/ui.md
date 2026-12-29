@@ -23,6 +23,7 @@
 | 専用ダイアログ（標準） | — | `560 x 400` | `420 x 260` |
 | 専用ダイアログ（個別） | Submodules | `760 x 460` | `560 x 360` |
 | 専用ダイアログ（個別） | Sparse Checkout | `760 x 560` | `560 x 400` |
+| 専用ダイアログ（個別） | Git Config | `760 x 480` | `560 x 360` |
 | 専用ダイアログ（個別） | Stash Manager | `780 x 520` | `520 x 360` |
 | 専用ダイアログ（個別） | Edit Message | `520 x 300` | `400 x 240` |
 | 専用ダイアログ（個別） | Settings | `500 x 300` | 固定 |
@@ -149,6 +150,7 @@
 | `history` | `\u{ea82}` | Message History ボタン | Changes |
 | `checklist` | `\u{eab3}` | Sparse Checkout | Shell / Sparse Checkout |
 | `type-hierarchy-sub` | `\u{ebba}` | Submodules | Shell / Submodules |
+| `terminal-git-bash` | `\u{ec71}` | Git Config（設定閲覧） | Shell / Git Config |
 | `settings-gear` | `\u{eb51}` | Settings（設定） | Shell / Settings |
 | `info` | `\u{ea74}` | Info ツールチップ・About | 全画面共通 |
 | `circle-large-filled` | `\u{ebb4}` | 本流通常コミット | Logs |
@@ -1163,6 +1165,60 @@ Select Date Range画面
 +---------------------------------------------------------------+
 | 2 paths selected            [Disable]   [Apply]     [Close]   |
 +---------------------------------------------------------------+
+```
+
+## 8.3. Git Config 画面 (専用 UI)
+
+- **ウィンドウタイトル**: `CrustGit - Git Config`
+- **基本サイズ**: 初期 `760 x 480` px / 最小 `560 x 360` px
+- **基本方針**: 読み取り専用（閲覧・検索・コピー・設定ファイルを開く操作のみ。画面内での設定変更は行わない）。
+- **3 層パネル構成**:
+  1. **上部固定 (`Length::Shrink`)**:
+     - **1 行目**:
+       - Git フォルダ時: `[icon] Git Config | <repo_root>` と右端に `[↻]`（Refresh）ボタン。
+       - 非 Git フォルダ時: `<path>` を省略し `[icon] Git Config` と右端に `[↻]`（Refresh）ボタン。
+     - **2 行目**: `Filter:` 入力欄（クリア用 `x` ボタン付き）。`Key` / `Value`（および必要に応じて設定元パス）を大文字・小文字非区別でインクリメンタル絞り込み。
+     - **3 行目（タブバー）**:
+       - Git フォルダ時: `[Active (N)]` | `[Local (N)]` `[Global (N)]` `[System (N)]`（Worktree 固有設定が存在する場合の由来表示も考慮）。
+       - 非 Git フォルダ時: `Local` タブを非表示とし、`[Active (N)]` | `[Global (N)]` `[System (N)]` の 3 タブ。
+       - 各タブの件数はフィルタ後の表示件数に連動する。
+  2. **中央可変 (`Length::Fill`)**:
+     - 仮想スクロールテーブル（`Key` / `Value` の 2 カラム）。
+     - Logs 画面の変更ファイル一覧と同様に、**左右スクロールバー付き**・**カラム幅ドラッグ調整可（ダブルクリック自動フィット含む）**・**ソート不可**とする。
+     - 並び順: `user.name` を 1 番目、`user.email` を 2 番目に固定し、その他はキー名昇順（大文字・小文字非区別）。
+     - **`Active` タブの由来バッジ**: `Value` セル先頭に固定幅（等幅フォント・中央揃え）の由来バッジを表示し、全行で値の開始インデントを揃える。バッジまたは行のホバーツールチップで設定元ファイルパスを表示する。
+     - `Local` / `Global` / `System` タブでは由来バッジは表示せず、`Key` と `Value` のみを表示する。
+     - 行の右クリックメニュー: `Copy Key` / `Copy Value` / `Copy "key=value"` / `Open Config File in Explorer`。
+  3. **下部固定 (`Length::Shrink`)**:
+     - 独立ウィンドウのため `[Close]` ボタンは配置せず、左下に現在の表示件数（例: `Active: 42`）のみ表示する（`Branch / Tag` 画面と統一）。
+
+#### `Active` タブ由来バッジ配色表（`theme.rs` 既存トークン / 白文字 `TextOnBadge`）
+
+| バッジ | スコープ | `theme.rs` トークン | 色系 |
+|---|---|---|---|
+| `L` | Local | `BadgeSuccessBg` | 緑 |
+| `G` | Global | `BadgeWarningBg` | アンバー／オレンジ |
+| `S` | System | `BadgeNeutralBg` | 灰 |
+| `W` | Worktree | `BadgeInfoBg` | 青 |
+
+```
++-----------------------------------------------------------------+
+| CrustGit - Git Config                                 [_][ ][X] |
++-----------------------------------------------------------------+
+| [icon] Git Config | C:\Projects\crustgit                   [↻] |
+| [ Filter keys / values...                                 ] [x] |
+| [ Active (42) ]  |  [ Local (8) ] [ Global (18) ] [ System (16) ]
++-----------------------------------------------------------------+
+| Key                 | Value                                     |
+|---------------------+-------------------------------------------|
+| user.name           | [G] hoge                                  |
+| user.email          | [L] foo@example.com                       |
+| core.autocrlf       | [S] true                                  |
+| core.editor         | [G] code --wait                           |
+| (左右スクロールバー・カラム幅ドラッグ可・仮想スクロール)        |
++-----------------------------------------------------------------+
+| Active: 42                                                      |
++-----------------------------------------------------------------+
 ```
 
 ---
