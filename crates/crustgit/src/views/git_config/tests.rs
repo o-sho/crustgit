@@ -275,7 +275,7 @@ fn test_parse_git_config_z_basic_and_edge_cases() {
     assert_eq!(entries[2].display_value, "テスト");
     assert_eq!(entries[3].key, "core.comment");
     assert_eq!(entries[3].value.as_deref(), Some("line1\n\tline2"));
-    assert_eq!(entries[3].display_value, "line1\n    line2");
+    assert_eq!(entries[3].display_value, "line1     line2");
 }
 
 /// Active スコープ解決の優先順位と、同一スコープ内の複数値キー保持を検証します。
@@ -435,4 +435,65 @@ fn test_load_git_config_real_repo() {
             .iter()
             .any(|e| e.key == "custom.sample" && e.value.as_deref() == Some("hello world"))
     );
+    for entry in locals {
+        let origin_path = entry
+            .origin_path
+            .as_ref()
+            .expect("local entry should have origin_path");
+        assert!(origin_path.is_absolute());
+        assert!(origin_path.exists());
+    }
+}
+
+/// 複数行の値（`\n` を含む）が `display_value` では単一行化され、`value` では元の改行が保持されることを検証します。
+#[test]
+fn test_parse_git_config_z_multiline_display_value() {
+    let raw = make_z_record(
+        b"global",
+        b"file:/home/user/.gitconfig",
+        b"alias.multi\n!f() {\n  echo hello\n}; f",
+    );
+    let entries = parse_git_config_z(&raw);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].value.as_deref(),
+        Some("!f() {\n  echo hello\n}; f")
+    );
+    assert_eq!(entries[0].display_value, "!f() {   echo hello }; f");
+    assert!(!entries[0].display_value.contains('\n'));
+}
+
+/// `ConfigScope::Worktree` エントリが `scope_entries(ConfigScope::Local)` に含まれることを検証します。
+#[test]
+fn test_scope_entries_local_includes_worktree() {
+    let snapshot = make_snapshot(
+        true,
+        vec![
+            make_entry(
+                ConfigScope::Worktree,
+                "worktree",
+                "file:.git/config.worktree",
+                "core.worktreeOption",
+                Some("enabled"),
+            ),
+            make_entry(
+                ConfigScope::Local,
+                "local",
+                "file:.git/config",
+                "core.bare",
+                Some("false"),
+            ),
+            make_entry(
+                ConfigScope::Global,
+                "global",
+                "file:/home/user/.gitconfig",
+                "user.name",
+                Some("Taro"),
+            ),
+        ],
+    );
+
+    let locals = snapshot.scope_entries(ConfigScope::Local);
+    let keys: Vec<&str> = locals.iter().map(|e| e.key.as_str()).collect();
+    assert_eq!(keys, vec!["core.bare", "core.worktreeOption"]);
 }

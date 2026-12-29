@@ -73,11 +73,18 @@ impl GitConfigSnapshot {
     }
 
     /// 指定スコープに属するソート済みのエントリ一覧を返します。
+    /// `ConfigScope::Local` の場合は `ConfigScope::Worktree` も含めます。
     pub fn scope_entries(&self, scope: ConfigScope) -> Vec<&GitConfigEntry> {
         let mut items: Vec<&GitConfigEntry> = self
             .entries
             .iter()
-            .filter(|entry| entry.scope == scope)
+            .filter(|entry| {
+                if scope == ConfigScope::Local {
+                    matches!(entry.scope, ConfigScope::Local | ConfigScope::Worktree)
+                } else {
+                    entry.scope == scope
+                }
+            })
             .collect();
         sort_entries(&mut items);
         items
@@ -101,7 +108,14 @@ pub fn load_git_config(working_dir: &Path) -> Result<GitConfigSnapshot, String> 
         return Err(format_git_command_error(&output, "git config --list"));
     }
 
-    let entries = parse_git_config_z(&output.stdout);
+    let mut entries = parse_git_config_z(&output.stdout);
+    for entry in &mut entries {
+        if let Some(p) = &entry.origin_path
+            && !p.is_absolute()
+        {
+            entry.origin_path = Some(normalized_dir.join(p));
+        }
+    }
     Ok(GitConfigSnapshot {
         working_dir: normalized_dir,
         is_git_repo,
@@ -146,7 +160,7 @@ pub fn parse_git_config_z(bytes: &[u8]) -> Vec<GitConfigEntry> {
         let (key, value, display_value) = match kv.split_once('\n') {
             Some((k, v)) => {
                 let masked = mask_url_credentials(v);
-                let display = sanitize_display_text(&masked);
+                let display = sanitize_display_text(&masked).replace('\n', " ");
                 (k.to_string(), Some(masked), display)
             }
             None => (kv, None, String::new()),
