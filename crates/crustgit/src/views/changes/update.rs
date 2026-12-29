@@ -1361,7 +1361,11 @@ where
     let mut plan = ResolvePlan::default();
     match mode {
         ResolveMode::Ours | ResolveMode::Theirs => {
-            let target_stage = if mode == ResolveMode::Ours { 2 } else { 3 };
+            let (target_stage, side_flag) = if mode == ResolveMode::Ours {
+                (2, "--ours")
+            } else {
+                (3, "--theirs")
+            };
             let mut rm_paths = Vec::new();
             let mut co_paths = Vec::new();
             for p in paths {
@@ -1398,11 +1402,6 @@ where
                     .extend(build_chunked_git_commands(&["rm", "-f", "--"], &rm_paths));
             }
             if !co_paths.is_empty() {
-                let side_flag = match mode {
-                    ResolveMode::Ours => "--ours",
-                    ResolveMode::Theirs => "--theirs",
-                    ResolveMode::Current => unreachable!(),
-                };
                 plan.commands.extend(build_chunked_git_commands(
                     &["checkout", side_flag, "--"],
                     &co_paths,

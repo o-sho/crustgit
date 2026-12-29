@@ -588,26 +588,26 @@ impl ConsoleView {
                 remote_url,
                 target_ref,
             } => {
-                if let Some(PushTarget::Tag(tag)) = target_ref {
-                    let r_name = remote_name.trim();
-                    if validate_remote_name(r_name).is_err() {
-                        return Err(tr(self.lang, TextKey::InvalidRemoteName).to_string());
-                    }
-                    if validate_git_ref_name(tag).is_err() {
-                        return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
-                    }
-                    let mut push_args = vec!["push".to_string(), "--progress".to_string()];
-                    if *force_with_lease {
-                        push_args.push("--force-with-lease".to_string());
-                    }
-                    push_args.extend([
-                        "--".to_string(),
-                        r_name.to_string(),
-                        format!("refs/tags/{tag}"),
-                    ]);
-                    return Ok(vec![push_args]);
-                }
                 let refspec = match target_ref {
+                    Some(PushTarget::Tag(tag)) => {
+                        let r_name = remote_name.trim();
+                        if validate_remote_name(r_name).is_err() {
+                            return Err(tr(self.lang, TextKey::InvalidRemoteName).to_string());
+                        }
+                        if validate_git_ref_name(tag).is_err() {
+                            return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
+                        }
+                        let mut push_args = vec!["push".to_string(), "--progress".to_string()];
+                        if *force_with_lease {
+                            push_args.push("--force-with-lease".to_string());
+                        }
+                        push_args.extend([
+                            "--".to_string(),
+                            r_name.to_string(),
+                            format!("refs/tags/{tag}"),
+                        ]);
+                        return Ok(vec![push_args]);
+                    }
                     Some(PushTarget::Branch(branch)) => {
                         if validate_git_ref_name(branch).is_err() {
                             return Err(tr(self.lang, TextKey::InvalidRefName).to_string());
@@ -615,7 +615,6 @@ impl ConsoleView {
                         format!("refs/heads/{branch}")
                     }
                     None => "HEAD".to_string(),
-                    Some(PushTarget::Tag(_)) => unreachable!(),
                 };
                 let mut cmds = Vec::new();
                 let mut push_args = vec!["push".to_string(), "--progress".to_string()];
