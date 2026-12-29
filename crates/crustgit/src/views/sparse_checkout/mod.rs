@@ -76,7 +76,10 @@ pub struct DispatchResult {
 #[derive(Debug, Clone)]
 pub enum Message {
     Refresh,
-    LoadFinished(SparseLoadResult),
+    LoadFinished {
+        request_id: u64,
+        result: SparseLoadResult,
+    },
     DispatchFinished(DispatchResult),
     ModeChanged(bool),
     FilterChanged(String),
@@ -105,6 +108,7 @@ pub struct SparseCheckoutView {
     pub(super) viewport_height: f32,
     pub(super) is_loading: bool,
     pub(super) is_dispatching: bool,
+    pub(super) request_id: u64,
     pub(super) error_message: Option<String>,
 }
 
@@ -136,6 +140,7 @@ impl SparseCheckoutView {
             viewport_height: 400.0,
             is_loading: false,
             is_dispatching: false,
+            request_id: 0,
             error_message: None,
         };
         let task = view.trigger_refresh();
@@ -145,12 +150,14 @@ impl SparseCheckoutView {
     /// 別スレッドでリポジトリの Sparse Checkout 状態とファイルツリーを再読み込みする。
     pub(super) fn trigger_refresh(&mut self) -> Task<Message> {
         self.is_loading = true;
+        self.request_id = self.request_id.wrapping_add(1);
+        let request_id = self.request_id;
         self.error_message = None;
         let working_dir = self.working_dir.clone();
 
         Task::perform(
             async move { load_sparse_state(&working_dir) },
-            Message::LoadFinished,
+            move |result| Message::LoadFinished { request_id, result },
         )
     }
 

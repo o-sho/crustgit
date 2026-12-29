@@ -7,15 +7,23 @@ use super::{Message, SparseCheckoutView};
 impl SparseCheckoutView {
     pub(super) fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Refresh => self.trigger_refresh(),
-            Message::LoadFinished(res) => {
+            Message::Refresh => {
+                if self.is_loading || self.is_dispatching {
+                    return Task::none();
+                }
+                self.trigger_refresh()
+            }
+            Message::LoadFinished { request_id, result } => {
+                if request_id != self.request_id {
+                    return Task::none();
+                }
                 self.is_loading = false;
-                self.enabled = res.enabled;
-                self.repo_is_cone = res.is_cone;
-                self.is_cone = res.is_cone;
-                self.has_custom_patterns = res.has_custom_patterns;
-                self.nodes = res.nodes;
-                self.error_message = res.error;
+                self.enabled = result.enabled;
+                self.repo_is_cone = result.is_cone;
+                self.is_cone = result.is_cone;
+                self.has_custom_patterns = result.has_custom_patterns;
+                self.nodes = result.nodes;
+                self.error_message = result.error;
                 self.rebuild_cached_rows();
                 self.clamp_scroll_offset()
             }

@@ -108,3 +108,81 @@ fn format_submodule_commit_tooltip_truncates_long_message() {
         format!("Author: Bob\nHash: deadbeef\nDate: 2026/12/27 10:20:30\nMessage: {expected_msg}")
     );
 }
+
+fn make_view() -> super::SubmodulesView {
+    use iced::Size;
+    use iced::keyboard::Modifiers;
+    use std::path::PathBuf;
+
+    use crate::i18n::Lang;
+    use crate::selection::SelectionState;
+
+    super::SubmodulesView {
+        working_dir: PathBuf::from("/tmp/repo"),
+        lang: Lang::En,
+        entries: Vec::new(),
+        loading: false,
+        request_id: 0,
+        recursive: true,
+        sel: SelectionState::default(),
+        modifiers: Modifiers::empty(),
+        window_size: Size::new(super::DEFAULT_WINDOW_WIDTH, super::DEFAULT_WINDOW_HEIGHT),
+        context_menu: None,
+        error_dialog: None,
+        last_click: None,
+    }
+}
+
+/// 古い `request_id` の `Message::Loaded` が受信された場合に破棄され、状態が更新されないことを検証する。
+#[test]
+fn stale_loaded_message_is_ignored() {
+    let mut view = make_view();
+    view.loading = true;
+    view.request_id = 2;
+
+    let stale_entry = super::SubmoduleEntry {
+        status: SubmoduleStatus::Synced,
+        path: "libs/stale".to_string(),
+        short_hash: "1234567".to_string(),
+        branch: None,
+        commit_tooltip: None,
+    };
+    let _ = view.update(super::Message::Loaded {
+        request_id: 1,
+        result: Ok(vec![stale_entry]),
+    });
+
+    assert!(view.loading);
+    assert!(view.entries.is_empty());
+    assert!(view.error_dialog.is_none());
+
+    // 最新の request_id は反映される
+    let current_entry = super::SubmoduleEntry {
+        status: SubmoduleStatus::Synced,
+        path: "libs/current".to_string(),
+        short_hash: "abcdef0".to_string(),
+        branch: None,
+        commit_tooltip: None,
+    };
+    let _ = view.update(super::Message::Loaded {
+        request_id: 2,
+        result: Ok(vec![current_entry]),
+    });
+
+    assert!(!view.loading);
+    assert_eq!(view.entries.len(), 1);
+    assert_eq!(view.entries[0].path, "libs/current");
+}
+
+/// 読み込み中の `Message::Refresh` が無視され、`request_id` が進まないことを検証する。
+#[test]
+fn refresh_is_ignored_while_loading() {
+    let mut view = make_view();
+    view.loading = true;
+    view.request_id = 3;
+
+    let _ = view.update(super::Message::Refresh);
+
+    assert!(view.loading);
+    assert_eq!(view.request_id, 3);
+}

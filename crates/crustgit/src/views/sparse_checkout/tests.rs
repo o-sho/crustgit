@@ -29,6 +29,7 @@ fn make_view(nodes: Vec<SparseTreeNode>, is_cone: bool) -> SparseCheckoutView {
         viewport_height: 220.0,
         is_loading: false,
         is_dispatching: false,
+        request_id: 0,
         error_message: None,
     };
     view.rebuild_cached_rows();
@@ -219,4 +220,64 @@ fn test_toggle_check_indeterminate_dir_checks_all() {
     let src_node = view.nodes.iter().find(|n| n.full_path == "src").unwrap();
     assert!(src_node.checked);
     assert!(src_node.children.iter().all(|c| c.checked));
+}
+
+/// 古い `request_id` の `Message::LoadFinished` が破棄され、状態が更新されないことを検証する。
+#[test]
+fn test_stale_load_finished_is_ignored() {
+    let mut view = make_view(Vec::new(), true);
+    view.is_loading = true;
+    view.request_id = 2;
+
+    let stale_result = super::SparseLoadResult {
+        enabled: true,
+        is_cone: false,
+        has_custom_patterns: true,
+        nodes: build_tree(sample_entries(), &HashSet::new()),
+        error: Some("stale error".to_string()),
+    };
+    let _ = view.update(Message::LoadFinished {
+        request_id: 1,
+        result: stale_result,
+    });
+
+    assert!(view.is_loading);
+    assert!(view.is_cone);
+    assert!(!view.has_custom_patterns);
+    assert!(view.nodes.is_empty());
+    assert!(view.error_message.is_none());
+
+    // 最新の request_id は反映される
+    let current_result = super::SparseLoadResult {
+        enabled: true,
+        is_cone: false,
+        has_custom_patterns: false,
+        nodes: build_tree(sample_entries(), &HashSet::new()),
+        error: None,
+    };
+    let _ = view.update(Message::LoadFinished {
+        request_id: 2,
+        result: current_result,
+    });
+
+    assert!(!view.is_loading);
+    assert!(!view.is_cone);
+    assert!(!view.nodes.is_empty());
+}
+
+/// 読み込み中またはディスパッチ中の `Message::Refresh` が無視され、`request_id` が進まないことを検証する。
+#[test]
+fn test_refresh_is_ignored_while_loading_or_dispatching() {
+    let mut view = make_view(Vec::new(), true);
+    view.is_loading = true;
+    view.request_id = 5;
+    let _ = view.update(Message::Refresh);
+    assert_eq!(view.request_id, 5);
+    assert!(view.is_loading);
+
+    view.is_loading = false;
+    view.is_dispatching = true;
+    let _ = view.update(Message::Refresh);
+    assert_eq!(view.request_id, 5);
+    assert!(!view.is_loading);
 }

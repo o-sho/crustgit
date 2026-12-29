@@ -75,7 +75,10 @@ pub enum Message {
     /// サブモジュール一覧の再読み込みを要求する（Refresh ボタン押下時）。
     Refresh,
     /// バックグラウンドでのサブモジュール一覧読み込み完了通知。
-    Loaded(Result<Vec<SubmoduleEntry>, String>),
+    Loaded {
+        request_id: u64,
+        result: Result<Vec<SubmoduleEntry>, String>,
+    },
     /// 待機していたサブアプリ（`submodule-update` 等）のプロセス終了通知。
     DispatchExited,
     /// 「再帰的に実行（--recursive）」チェックボックスの切り替え。
@@ -124,6 +127,8 @@ pub struct SubmodulesView {
     pub(super) entries: Vec<SubmoduleEntry>,
     /// 一覧のバックグラウンド読み込み中フラグ。
     pub(super) loading: bool,
+    /// 非同期読み込みリクエストの世代 ID（古いレスポンス破棄用）。
+    pub(super) request_id: u64,
     /// `Init` / `Update` 実行時に `--recursive` を有効にするかどうか。
     pub(super) recursive: bool,
     /// 行の選択状態管理（単一・Ctrl/Shift 複数選択対応）。
@@ -150,6 +155,7 @@ impl SubmodulesView {
             lang: settings.language,
             entries: Vec::new(),
             loading: false,
+            request_id: 0,
             recursive: true,
             sel: SelectionState::default(),
             modifiers: Modifiers::empty(),

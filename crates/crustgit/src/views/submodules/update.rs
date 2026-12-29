@@ -12,9 +12,13 @@ impl SubmodulesView {
     /// バックグラウンドでサブモジュール一覧の再読み込みを開始します。
     pub(super) fn trigger_refresh(&mut self) -> Task<Message> {
         self.loading = true;
+        self.request_id = self.request_id.wrapping_add(1);
+        let request_id = self.request_id;
         let dir = self.working_dir.clone();
         // 別スレッドで `load_submodules` を実行し、完了後に `Message::Loaded` を発火
-        Task::perform(async move { load_submodules(&dir) }, Message::Loaded)
+        Task::perform(async move { load_submodules(&dir) }, move |result| {
+            Message::Loaded { request_id, result }
+        })
     }
 
     /// 自身の実行ファイルをサブアプリ（`submodule-update` / `changes` / `logs` 等）として起動します。
@@ -86,9 +90,12 @@ impl SubmodulesView {
                 return self.trigger_refresh();
             }
             // サブモジュール一覧の読み込み完了：成功時は選択状態をクリアして一覧を更新、失敗時はエラーダイアログ表示
-            Message::Loaded(res) => {
+            Message::Loaded { request_id, result } => {
+                if request_id != self.request_id {
+                    return Task::none();
+                }
                 self.loading = false;
-                match res {
+                match result {
                     Ok(list) => {
                         self.sel.clear();
                         self.entries = list;
