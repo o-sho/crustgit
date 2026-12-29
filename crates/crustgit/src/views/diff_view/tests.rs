@@ -452,3 +452,34 @@ fn test_resolve_external_diff_panes_working_tree_preserves_writable_file() {
         "working tree file must remain writable"
     );
 }
+
+/// ワーキングツリー読み込み時にパストラバーサルや絶対パスが拒否されてエラーになることを検証する。
+#[test]
+fn test_load_and_compute_diff_rejects_unsafe_working_tree_paths() {
+    let base = crate::test_support::TestTempDir::new("crustgit_diff_unsafe_wt_path");
+    let repo_dir = base.join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let secret_file = base.join("secret.txt");
+    std::fs::write(&secret_file, "top-secret").unwrap();
+    let abs_path = secret_file.to_string_lossy().to_string();
+
+    for bad_path in ["../secret.txt", abs_path.as_str()] {
+        let req = DiffRequest {
+            working_dir: repo_dir.clone(),
+            path: bad_path.to_string(),
+            old_path: None,
+            left_rev: WORKING_TREE_REV.to_string(),
+            right_rev: WORKING_TREE_REV.to_string(),
+            left_label: "Working Tree".to_string(),
+            right_label: "Working Tree".to_string(),
+            remerge_diff: false,
+        };
+
+        match load_and_compute_diff(&req) {
+            DiffLoadResult::Error(msg) => {
+                assert!(!msg.is_empty(), "error message must not be empty");
+            }
+            other => panic!("expected Error for {bad_path:?}, got {other:?}"),
+        }
+    }
+}

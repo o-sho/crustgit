@@ -282,8 +282,9 @@ fn fetch_revision_bytes(working_dir: &Path, rev: &str, rel_path: &str) -> Result
         return Ok(Vec::new());
     }
     if rev == WORKING_TREE_REV {
+        let safe_rel = crate::temp_files::validate_safe_rel_path(rel_path)?;
         let clean_dir = strip_unc_prefix(working_dir);
-        let full = clean_dir.join(rel_path);
+        let full = clean_dir.join(safe_rel);
         if !full.exists() {
             return Ok(Vec::new());
         }

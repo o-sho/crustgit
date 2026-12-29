@@ -492,3 +492,85 @@ fn test_parse_utf16le_no_bom() {
         _ => panic!("expected Conflict chunk"),
     }
 }
+
+/// 不正な相対パス（パストラバーサル・絶対パス）で `reload_file` / `reload_with_zdiff3` / `save_and_stage` が拒否されることを検証する。
+#[test]
+fn test_merge_view_rejects_unsafe_rel_paths() {
+    let base = crate::test_support::TestTempDir::new("crustgit_test_merge_unsafe_path");
+    let repo_dir = base.join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let secret_file = base.join("secret.txt");
+    std::fs::write(&secret_file, "top-secret").unwrap();
+
+    let abs_path = secret_file.to_string_lossy().to_string();
+    let fmt = FileFormat {
+        encoding: UTF_8,
+        has_bom: false,
+        line_ending: LineEnding::Lf,
+        dominant_line_ending: LineEnding::Lf,
+        has_trailing_newline: true,
+        is_binary: false,
+        is_lossy: false,
+    };
+
+    for bad_path in ["../secret.txt", abs_path.as_str()] {
+        let mut app = MergeViewApp {
+            working_dir: repo_dir.clone(),
+            rel_path: bad_path.to_string(),
+            lang: Lang::En,
+            format: Some(fmt.clone()),
+            encoding_badge: String::new(),
+            chunks: vec![MergeChunk::Normal {
+                start_line: 1,
+                lines: vec!["overwritten".to_string()],
+            }],
+            conflict_display_cache: HashMap::new(),
+            manual_editors: HashMap::new(),
+            load_error: None,
+            action_error: None,
+            has_malformed_conflict: false,
+            is_large_file: false,
+            confirm_zdiff3: false,
+            active_conflict_cursor: 0,
+            scroll_id: Id::new("test_unsafe_scroll"),
+            scroll_offset_y: 0.0,
+            viewport_height: 600.0,
+            window_width: 900.0,
+            visual_items: Vec::new(),
+            conflict_y_map: HashMap::new(),
+            total_content_height: 0.0,
+            total_conflicts: 0,
+            unresolved_indices: Vec::new(),
+            has_missing_base: false,
+        };
+
+        app.reload_file();
+        assert!(
+            app.load_error.is_some(),
+            "reload_file should reject {bad_path:?}"
+        );
+
+        app.action_error = None;
+        app.reload_with_zdiff3();
+        assert!(
+            app.action_error.is_some(),
+            "reload_with_zdiff3 should reject {bad_path:?}"
+        );
+
+        app.action_error = None;
+        assert!(
+            !app.save_and_stage(),
+            "save_and_stage should reject {bad_path:?}"
+        );
+        assert!(
+            app.action_error.is_some(),
+            "save_and_stage should set action_error for {bad_path:?}"
+        );
+    }
+
+    assert_eq!(
+        std::fs::read_to_string(&secret_file).unwrap(),
+        "top-secret",
+        "secret file outside repo must not be modified"
+    );
+}

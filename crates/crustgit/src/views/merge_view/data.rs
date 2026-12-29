@@ -16,8 +16,15 @@ use super::{ConflictResolution, MAX_FILE_BYTES, MergeChunk, MergeViewApp};
 impl MergeViewApp {
     /// ディスク上の対象ファイルを再読込し、エンコード判定とコンフリクトパースを行います。
     pub(super) fn reload_file(&mut self) {
+        let safe_rel = match crate::temp_files::validate_safe_rel_path(&self.rel_path) {
+            Ok(p) => p,
+            Err(e) => {
+                self.load_error = Some(format!("Rejected unsafe path: {e}"));
+                return;
+            }
+        };
         let clean_dir = strip_unc_prefix(&self.working_dir);
-        let full_path = clean_dir.join(&self.rel_path);
+        let full_path = clean_dir.join(safe_rel);
         match fs::read(&full_path) {
             Ok(bytes) => {
                 if bytes.len() > MAX_FILE_BYTES {
@@ -54,6 +61,10 @@ impl MergeViewApp {
 
     /// `git checkout --conflict=zdiff3 -- <rel_path>` を実行して Base 付きで再読込します。
     pub(super) fn reload_with_zdiff3(&mut self) {
+        if let Err(e) = crate::temp_files::validate_safe_rel_path(&self.rel_path) {
+            self.action_error = Some(format!("Rejected unsafe path: {e}"));
+            return;
+        }
         let mut cmd = GitRepo::new(&self.working_dir).command(false);
         cmd.args(["checkout", "--conflict=zdiff3", "--", &self.rel_path])
             .stdin(Stdio::null());
@@ -87,8 +98,15 @@ impl MergeViewApp {
             }
         };
 
+        let safe_rel = match crate::temp_files::validate_safe_rel_path(&self.rel_path) {
+            Ok(p) => p,
+            Err(e) => {
+                self.action_error = Some(format!("Rejected unsafe path: {e}"));
+                return false;
+            }
+        };
         let clean_dir = strip_unc_prefix(&self.working_dir);
-        let full_path = clean_dir.join(&self.rel_path);
+        let full_path = clean_dir.join(safe_rel);
         if let Err(e) = fs::write(&full_path, &bytes) {
             self.action_error = Some(format!("Failed to write {}: {e}", full_path.display()));
             return false;
