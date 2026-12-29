@@ -2121,6 +2121,13 @@ fn test_create_stash_loading_guards_cancel_and_window_close() {
         Some(ActiveModal::CreateStash(s)) if s.is_loading()
     ));
 
+    // loading 中の EscapePressed でもモーダルは閉じない（is_busy_for_close が true）
+    let _ = app.update(Message::EscapePressed);
+    assert!(matches!(
+        &app.active_modal,
+        Some(ActiveModal::CreateStash(s)) if s.is_loading()
+    ));
+
     // loading 中の WindowCloseRequested でも閉じられない（is_busy_for_close が true）
     let _ = app.update(Message::WindowCloseRequested(iced::window::Id::unique()));
     assert!(app.is_busy_for_close());

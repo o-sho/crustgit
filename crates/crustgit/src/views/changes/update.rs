@@ -42,7 +42,7 @@ impl ChangesApp {
                 return self.trigger_refresh();
             }
             Message::EscapePressed => {
-                if self.busy {
+                if self.is_busy_for_close() {
                     return Task::none();
                 }
                 if self.active_modal.is_some() {
