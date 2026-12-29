@@ -121,10 +121,7 @@ pub fn parse_git_config_z(bytes: &[u8]) -> Vec<GitConfigEntry> {
     let mut entries = Vec::new();
     let mut tokens = bytes.split(|&b| b == 0);
 
-    loop {
-        let Some(scope_bytes) = tokens.next() else {
-            break;
-        };
+    while let Some(scope_bytes) = tokens.next() {
         if scope_bytes.is_empty() {
             // 末尾の NUL による空トークン等
             break;
