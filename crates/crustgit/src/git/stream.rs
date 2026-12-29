@@ -100,6 +100,17 @@ where
     let handle_for_thread = cancel_handle.clone();
 
     thread::spawn(move || {
+        if commands.is_empty() {
+            emit_event(
+                &emit,
+                GitStreamEvent::Finished {
+                    exit_code: 0,
+                    has_warning: false,
+                },
+            );
+            return;
+        }
+
         let mut any_warning = false;
         let total = commands.len();
         let mut stdin_opt = stdin_data;
@@ -272,6 +283,7 @@ fn pump_stream<R: Read, F: FnMut(GitStreamEvent) + Send>(
                     }
                 }
             }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
     }
@@ -486,5 +498,73 @@ mod tests {
         cloned.cancel();
         assert!(handle.is_cancelled());
         assert!(cloned.is_cancelled());
+    }
+
+    #[test]
+    fn test_spawn_streaming_git_sequence_empty_commands_emits_finished() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _handle =
+            spawn_streaming_git_sequence_with_stdin(Path::new("."), Vec::new(), None, false, move |ev| {
+                let _ = tx.send(ev);
+            });
+
+        let ev = rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("expected Finished event for empty commands");
+        assert!(matches!(
+            ev,
+            GitStreamEvent::Finished {
+                exit_code: 0,
+                has_warning: false
+            }
+        ));
+    }
+
+    struct InterruptedReader<'a> {
+        data: &'a [u8],
+        pos: usize,
+        interrupt_next: bool,
+    }
+
+    impl Read for InterruptedReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.pos >= self.data.len() {
+                return Ok(0);
+            }
+            if self.interrupt_next {
+                self.interrupt_next = false;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "interrupted",
+                ));
+            }
+            self.interrupt_next = true;
+            let n = (self.data.len() - self.pos).min(5).min(buf.len());
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn test_pump_stream_retries_on_interrupted() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let events_for_cb = Arc::clone(&events);
+        let emit_cb = Arc::new(Mutex::new(move |ev: GitStreamEvent| {
+            events_for_cb.lock().unwrap().push(ev);
+        }));
+        pump_stream(
+            InterruptedReader {
+                data: b"line1\nline2\n",
+                pos: 0,
+                interrupt_next: true,
+            },
+            emit_cb,
+        );
+        let guard = events.lock().unwrap();
+        assert_eq!(
+            event_labels(&guard),
+            vec![("append", "line1"), ("append", "line2")]
+        );
     }
 }

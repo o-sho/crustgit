@@ -528,6 +528,10 @@ fn extract_anchor_from_data_object(dtobj: &IDataObject) -> Option<(PathBuf, bool
     };
 
     let mut medium: STGMEDIUM = unsafe { dtobj.GetData(&format).ok()? };
+    if medium.tymed != TYMED_HGLOBAL.0 as u32 {
+        unsafe { ReleaseStgMedium(&mut medium) };
+        return None;
+    }
     let hglobal = unsafe { medium.u.hGlobal };
     let ptr = unsafe { GlobalLock(hglobal) };
     if ptr.is_null() {
@@ -643,7 +647,7 @@ fn create_crustgit_menu_bitmap() -> windows::Win32::Graphics::Gdi::HBITMAP {
                 ICO_BYTES[base + 14],
                 ICO_BYTES[base + 15],
             ]) as usize;
-            if offset + size <= ICO_BYTES.len() {
+            if offset.checked_add(size).is_some_and(|end| end <= ICO_BYTES.len()) {
                 let diff = (w - cx).abs();
                 if diff < best_diff {
                     best_diff = diff;

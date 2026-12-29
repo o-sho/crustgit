@@ -4,6 +4,7 @@
 //! HEAD ブランチ/タグ名/コミットハッシュのパース、特殊状態（マージ中・リベース中等）を軽量に検査します。
 
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Component, Path, PathBuf};
 
 /// リポジトリの特殊な進行中状態（メニュー最上部に警告ヘッダーとして表示）。
@@ -241,8 +242,11 @@ fn find_loose_tag_recursive(
         }
         *remaining_entries -= 1;
 
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
-        if path.is_dir() {
+        if file_type.is_dir() {
             if let Some(found) = find_loose_tag_recursive(
                 base_dir,
                 &path,
@@ -252,7 +256,7 @@ fn find_loose_tag_recursive(
             ) {
                 return Some(found);
             }
-        } else if path.is_file()
+        } else if file_type.is_file()
             && let Ok(content) = fs::read_to_string(&path)
                 && content.trim() == target_hash {
                     // `base_dir` からの相対パスを `/` 区切りで結合してタグ名とする
@@ -269,13 +273,32 @@ fn find_loose_tag_recursive(
     None
 }
 
+/// `packed-refs` の逐次走査における最大行数（Explorer 応答性保護）。
+const MAX_PACKED_REFS_LINES: usize = 20_000;
+
+/// `packed-refs` の逐次走査における最大読み取りバイト数（Explorer 応答性保護）。
+const MAX_PACKED_REFS_BYTES: u64 = 4 * 1024 * 1024;
+
 /// `packed-refs` ファイルから、指定されたコミットハッシュを指すタグ名（軽量タグおよび注釈付きタグ）を検索します。
 fn find_packed_tag(packed_refs_path: &Path, target_hash: &str) -> Option<String> {
-    let content = fs::read_to_string(packed_refs_path).ok()?;
+    let file = fs::File::open(packed_refs_path).ok()?;
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
+    let mut lines_read = 0usize;
+    let mut bytes_read = 0u64;
     let mut last_tag_name: Option<String> = None;
     let mut last_tag_hash: Option<String> = None;
 
-    for line in content.lines() {
+    while lines_read < MAX_PACKED_REFS_LINES && bytes_read < MAX_PACKED_REFS_BYTES {
+        line.clear();
+        let n = match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => break,
+        };
+        lines_read += 1;
+        bytes_read = bytes_read.saturating_add(n as u64);
+
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
@@ -572,5 +595,44 @@ mod tests {
             None
         );
         assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn test_find_packed_tag_line_limit() {
+        use std::io::Write;
+        let tmp = TempDir::new("packed_tag_limit");
+        let packed_path = tmp.path.join("packed-refs");
+        let target_hash = "deadbeef00000000000000000000000000000099";
+
+        // 上限を超える位置にあるタグは検出されないこと
+        {
+            let mut file = fs::File::create(&packed_path).unwrap();
+            for i in 0..MAX_PACKED_REFS_LINES {
+                writeln!(
+                    file,
+                    "0000000000000000000000000000000000000000 refs/tags/dummy-{i}"
+                )
+                .unwrap();
+            }
+            writeln!(file, "{target_hash} refs/tags/beyond-limit").unwrap();
+        }
+        assert_eq!(find_packed_tag(&packed_path, target_hash), None);
+
+        // 上限内の位置にあるタグは検出されること
+        {
+            let mut file = fs::File::create(&packed_path).unwrap();
+            for i in 0..10 {
+                writeln!(
+                    file,
+                    "0000000000000000000000000000000000000000 refs/tags/dummy-{i}"
+                )
+                .unwrap();
+            }
+            writeln!(file, "{target_hash} refs/tags/within-limit").unwrap();
+        }
+        assert_eq!(
+            find_packed_tag(&packed_path, target_hash),
+            Some("within-limit".to_string())
+        );
     }
 }
