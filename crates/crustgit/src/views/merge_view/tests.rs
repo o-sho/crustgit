@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use encoding_rs::{SHIFT_JIS, UTF_8};
+use encoding_rs::{SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE};
 use iced::widget::Id;
 
 use crate::encoding::{FileFormat, LineEnding};
@@ -364,4 +364,131 @@ fn test_rebuild_conflict_display_cache() {
     assert_eq!(cached.ours.get(0, "\tours_tab"), "    ours_tab");
     assert!(cached.base.as_ref().unwrap().overrides.is_empty());
     assert!(cached.theirs.overrides.is_empty());
+}
+
+/// 文字列を UTF-16LE / UTF-16BE バイト列へ変換するテスト用ヘルパー。
+fn encode_utf16_bytes(text: &str, big_endian: bool, with_bom: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    if with_bom {
+        if big_endian {
+            out.extend_from_slice(&[0xFE, 0xFF]);
+        } else {
+            out.extend_from_slice(&[0xFF, 0xFE]);
+        }
+    }
+    for u in text.encode_utf16() {
+        if big_endian {
+            out.extend_from_slice(&u.to_be_bytes());
+        } else {
+            out.extend_from_slice(&u.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// UTF-16LE (BOM あり・CRLF) のコンフリクト解析 → 解決 → `assemble_merged_text` → `encode_with_format` の往復を検証する。
+#[test]
+fn test_parse_and_roundtrip_utf16le_bom_crlf() {
+    let content = concat!(
+        "共通行\r\n",
+        "<<<<<<< HEAD\r\n",
+        "ours日本語\r\n",
+        "||||||| base\r\n",
+        "base日本語\r\n",
+        "=======\r\n",
+        "theirs日本語\r\n",
+        ">>>>>>> feature\r\n",
+        "末尾行\r\n",
+    );
+    let raw = encode_utf16_bytes(content, false, true);
+
+    let (mut chunks, malformed, format) = parse_conflict_bytes(&raw);
+    assert!(!malformed);
+    assert_eq!(format.encoding, UTF_16LE);
+    assert!(format.has_bom);
+    assert_eq!(format.line_ending, LineEnding::CrLf);
+    assert!(format.has_trailing_newline);
+    assert!(!format.is_lossy);
+    assert_eq!(chunks.len(), 3);
+
+    match &mut chunks[1] {
+        MergeChunk::Conflict {
+            ours_label,
+            theirs_label,
+            ours,
+            base,
+            theirs,
+            resolution,
+            ..
+        } => {
+            assert_eq!(ours_label, "HEAD");
+            assert_eq!(theirs_label, "feature");
+            assert_eq!(ours, &vec!["ours日本語".to_string()]);
+            assert_eq!(base.as_ref(), Some(&vec!["base日本語".to_string()]));
+            assert_eq!(theirs, &vec!["theirs日本語".to_string()]);
+            *resolution = Some(ConflictResolution::Both);
+        }
+        _ => panic!("expected Conflict chunk"),
+    }
+
+    let merged = assemble_merged_text(&chunks, &format);
+    assert_eq!(merged, "共通行\r\nours日本語\r\ntheirs日本語\r\n末尾行\r\n");
+    let reencoded = encode_with_format(&merged, &format).unwrap();
+    assert_eq!(reencoded, encode_utf16_bytes(&merged, false, true));
+}
+
+/// UTF-16BE (BOM あり・LF) のコンフリクトマーカーが正しく解析されることを検証する。
+#[test]
+fn test_parse_utf16be_bom_lf() {
+    let content = "header\n<<<<<<< HEAD\nours_be\n=======\ntheirs_be\n>>>>>>> branch\nfooter\n";
+    let raw = encode_utf16_bytes(content, true, true);
+
+    let (chunks, malformed, format) = parse_conflict_bytes(&raw);
+    assert!(!malformed);
+    assert_eq!(format.encoding, UTF_16BE);
+    assert!(format.has_bom);
+    assert_eq!(format.line_ending, LineEnding::Lf);
+    assert!(format.has_trailing_newline);
+    assert!(!format.is_lossy);
+    assert_eq!(chunks.len(), 3);
+
+    match &chunks[1] {
+        MergeChunk::Conflict {
+            ours,
+            theirs,
+            ours_label,
+            theirs_label,
+            ..
+        } => {
+            assert_eq!(ours_label, "HEAD");
+            assert_eq!(theirs_label, "branch");
+            assert_eq!(ours, &vec!["ours_be".to_string()]);
+            assert_eq!(theirs, &vec!["theirs_be".to_string()]);
+        }
+        _ => panic!("expected Conflict chunk"),
+    }
+}
+
+/// UTF-16LE (BOM なし) のコンフリクトマーカーが正しく解析されることを検証する。
+#[test]
+fn test_parse_utf16le_no_bom() {
+    let content = "top\n<<<<<<< HEAD\nleft_val\n=======\nright_val\n>>>>>>> other\n";
+    let raw = encode_utf16_bytes(content, false, false);
+
+    let (chunks, malformed, format) = parse_conflict_bytes(&raw);
+    assert!(!malformed);
+    assert_eq!(format.encoding, UTF_16LE);
+    assert!(!format.has_bom);
+    assert_eq!(format.line_ending, LineEnding::Lf);
+    assert!(format.has_trailing_newline);
+    assert!(!format.is_lossy);
+    assert_eq!(chunks.len(), 2);
+
+    match &chunks[1] {
+        MergeChunk::Conflict { ours, theirs, .. } => {
+            assert_eq!(ours, &vec!["left_val".to_string()]);
+            assert_eq!(theirs, &vec!["right_val".to_string()]);
+        }
+        _ => panic!("expected Conflict chunk"),
+    }
 }

@@ -152,8 +152,143 @@ fn decode_section_lines(lines: &[&[u8]]) -> (Vec<String>, Option<FileFormat>, bo
     (decoded_lines, Some(dec.format), is_lossy)
 }
 
+/// 行途中に連結された `>>>>>>>` マーカー（後ろがスペースまたは行末）を文字列から検出します。
+fn find_inline_theirs_marker_str(line: &str) -> Option<(&str, &str)> {
+    let marker = ">>>>>>>";
+    let mut pos = line.chars().next().map_or(0, char::len_utf8);
+    while pos + marker.len() <= line.len() {
+        if let Some(rel) = line[pos..].find(marker) {
+            let idx = pos + rel;
+            let after = &line[idx + marker.len()..];
+            if after.is_empty() || after.starts_with(' ') {
+                return Some((&line[..idx], after));
+            }
+            pos = idx + 1;
+        } else {
+            break;
+        }
+    }
+    None
+}
+
+/// デコード済みテキスト（UTF-16 経路）からコンフリクトマーカーを分割し、
+/// 元の `FileFormat` を保持したまま `(Vec<MergeChunk>, has_malformed, FileFormat)` を返します。
+fn parse_conflict_text(text: &str, format: FileFormat) -> (Vec<MergeChunk>, bool, FileFormat) {
+    let mut chunks = Vec::new();
+    let mut normal_lines: Vec<String> = Vec::new();
+    let mut normal_start = 1usize;
+    let mut conflict_idx = 0usize;
+    let mut has_malformed = false;
+
+    let mut raw_lines: Vec<&str> = text.split('\n').collect();
+    if text.ends_with('\n') {
+        raw_lines.pop();
+    }
+    let lines: Vec<&str> = raw_lines
+        .into_iter()
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .collect();
+
+    let mut i = 0usize;
+    while i < lines.len() {
+        let line = lines[i];
+        if let Some(rest) = line.strip_prefix("<<<<<<<") {
+            if !normal_lines.is_empty() {
+                chunks.push(MergeChunk::Normal {
+                    start_line: normal_start,
+                    lines: std::mem::take(&mut normal_lines),
+                });
+            }
+            let ours_label = rest.trim().to_string();
+            let mut ours: Vec<String> = Vec::new();
+            let mut base: Option<Vec<String>> = None;
+            let mut theirs: Vec<String> = Vec::new();
+            let mut theirs_label = String::new();
+            let mut section = 0u8; // 0: ours, 1: base, 2: theirs
+            let mut found_end = false;
+            i += 1;
+
+            while i < lines.len() {
+                let cur = lines[i];
+                if cur.starts_with("|||||||") && section == 0 {
+                    base = Some(Vec::new());
+                    section = 1;
+                } else if cur.starts_with("=======") && section != 2 {
+                    section = 2;
+                } else if let Some(t_rest) = cur.strip_prefix(">>>>>>>") {
+                    theirs_label = t_rest.trim().to_string();
+                    found_end = true;
+                    i += 1;
+                    break;
+                } else if section == 2 {
+                    if let Some((before, t_rest)) = find_inline_theirs_marker_str(cur) {
+                        theirs.push(before.to_string());
+                        theirs_label = t_rest.trim().to_string();
+                        found_end = true;
+                        i += 1;
+                        break;
+                    }
+                    theirs.push(cur.to_string());
+                } else {
+                    match section {
+                        0 => ours.push(cur.to_string()),
+                        1 => {
+                            if let Some(b) = base.as_mut() {
+                                b.push(cur.to_string());
+                            }
+                        }
+                        _ => theirs.push(cur.to_string()),
+                    }
+                }
+                i += 1;
+            }
+
+            if !found_end {
+                has_malformed = true;
+            }
+
+            conflict_idx += 1;
+            chunks.push(MergeChunk::Conflict {
+                index: conflict_idx,
+                ours_label,
+                theirs_label,
+                ours,
+                base,
+                theirs,
+                resolution: None,
+            });
+            normal_start = i + 1;
+        } else {
+            if normal_lines.is_empty() {
+                normal_start = i + 1;
+            }
+            normal_lines.push(line.to_string());
+            i += 1;
+        }
+    }
+
+    if !normal_lines.is_empty() {
+        chunks.push(MergeChunk::Normal {
+            start_line: normal_start,
+            lines: normal_lines,
+        });
+    }
+
+    (chunks, has_malformed, format)
+}
+
 /// 生バイト列からコンフリクトマーカーを分割し、セクション別にデコードして `(Vec<MergeChunk>, has_malformed, FileFormat)` を返します。
 pub fn parse_conflict_bytes(bytes: &[u8]) -> (Vec<MergeChunk>, bool, FileFormat) {
+    let is_utf16_bom = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
+    if is_utf16_bom || bytes.contains(&0) {
+        let decoded = detect_and_decode(bytes);
+        if (decoded.format.encoding == UTF_16LE || decoded.format.encoding == UTF_16BE)
+            && !decoded.format.is_binary
+        {
+            return parse_conflict_text(&decoded.text, decoded.format);
+        }
+    }
+
     let mut chunks = Vec::new();
     let mut normal_lines: Vec<&[u8]> = Vec::new();
     let mut normal_start = 1usize;
