@@ -9,6 +9,7 @@ mod tests;
 mod update;
 mod view;
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -248,6 +249,32 @@ pub(super) enum PullRejectSuggestion {
     Merge,
 }
 
+/// コンソール画面に保持する最大ログ行数（超過時は古い行から破棄）。
+pub(super) const MAX_LOG_LINES: usize = 10_000;
+
+/// ANSI パース結果とフォールバック色をキャッシュしたコンソールログ 1 行分。
+#[derive(Debug, Clone)]
+pub(super) struct ConsoleLogLine {
+    /// 生のログ行（ANSI エスケープシーケンス含む）。
+    pub(super) raw: String,
+    /// 先頭キーワード等から推論されたフォールバック色。
+    pub(super) fallback_color: Option<iced::Color>,
+    /// ANSI エスケープ解析済みのスパン一覧。
+    pub(super) spans: Vec<crate::views::components::ansi::AnsiSpan>,
+}
+
+impl ConsoleLogLine {
+    fn from_raw(raw: String) -> Self {
+        let fallback_color = crate::views::components::ansi::infer_line_fallback_color(&raw);
+        let spans = crate::views::components::ansi::parse_ansi_line(&raw);
+        Self {
+            raw,
+            fallback_color,
+            spans,
+        }
+    }
+}
+
 /// コンソールビュー構造体。
 pub struct ConsoleView {
     /// 作業ディレクトリパス。
@@ -268,8 +295,8 @@ pub struct ConsoleView {
     pub(super) pull_reject_suggestion: PullRejectSuggestion,
     /// Pull 実行時にコンフリクトを検知したかどうか。
     pub(super) pull_conflict_detected: bool,
-    /// コンソールログ出力行のリスト（ANSI エスケープ含む）。
-    pub(super) logs: Vec<String>,
+    /// コンソールログ出力行のリングバッファ（最大 `MAX_LOG_LINES` 行、パース結果キャッシュ付き）。
+    pub(super) logs: VecDeque<ConsoleLogLine>,
     /// ストリーミング出力受信用レシーバ。
     stream_rx: Option<Arc<Mutex<Option<UnboundedReceiver<GitStreamEvent>>>>>,
     /// 実行中コマンド列のキャンセル制御ハンドル。
@@ -397,7 +424,7 @@ impl ConsoleView {
             confirm_dialog: None,
             pull_reject_suggestion: PullRejectSuggestion::None,
             pull_conflict_detected: false,
-            logs: Vec::new(),
+            logs: VecDeque::new(),
             stream_rx: None,
             cancel_handle: None,
             cancelling: false,
@@ -910,12 +937,28 @@ impl ConsoleView {
         (self, task)
     }
 
+    pub(super) fn push_log(&mut self, line: String) {
+        if self.logs.len() >= MAX_LOG_LINES {
+            self.logs.pop_front();
+        }
+        self.logs.push_back(ConsoleLogLine::from_raw(line));
+    }
+
+    fn replace_last_log(&mut self, line: String) {
+        let parsed = ConsoleLogLine::from_raw(line);
+        if let Some(last) = self.logs.back_mut() {
+            *last = parsed;
+        } else {
+            self.logs.push_back(parsed);
+        }
+    }
+
     pub(super) fn start_execution(&mut self, skip_force_confirm: bool, remove_lock: bool) {
         // コマンド引数の組み立てに失敗した場合はエラーログを出力して中断
         let cmds = match self.build_git_commands() {
             Ok(c) => c,
             Err(msg) => {
-                self.logs.push(format!("\x1b[31m{msg}\x1b[0m"));
+                self.push_log(format!("\x1b[31m{msg}\x1b[0m"));
                 return;
             }
         };
@@ -939,7 +982,7 @@ impl ConsoleView {
             if remove_lock {
                 if let Err(e) = std::fs::remove_file(&lock_path) {
                     let msg = tr_failed_remove_index_lock(self.lang, &e.to_string());
-                    self.logs.push(format!("\x1b[31m{msg}\x1b[0m"));
+                    self.push_log(format!("\x1b[31m{msg}\x1b[0m"));
                     return;
                 }
             } else {
@@ -999,7 +1042,7 @@ impl ConsoleView {
             handle.cancel();
         }
         self.stream_rx = None;
-        self.logs.push("\x1b[33mCancelled\x1b[0m".to_string());
+        self.push_log("\x1b[33mCancelled\x1b[0m".to_string());
         self.phase = ExecPhase::Finished {
             exit_code: -1,
             has_warning: false,
@@ -1012,15 +1055,9 @@ impl ConsoleView {
         let mut finished = false;
         match ev {
             // 通常の行追記
-            GitStreamEvent::AppendLine(line) => self.logs.push(line),
+            GitStreamEvent::AppendLine(line) => self.push_log(line),
             // プログレスバー等の \r による末尾行上書き
-            GitStreamEvent::ReplaceLastLine(line) => {
-                if let Some(last) = self.logs.last_mut() {
-                    *last = line;
-                } else {
-                    self.logs.push(line);
-                }
-            }
+            GitStreamEvent::ReplaceLastLine(line) => self.replace_last_log(line),
             // プロセス正常終了・警告検知・Push 拒否検知
             GitStreamEvent::Finished {
                 exit_code,
@@ -1033,7 +1070,7 @@ impl ConsoleView {
                 } else {
                     format!("\x1b[31mFailed (exit code: {exit_code})\x1b[0m")
                 };
-                self.logs.push(result_line);
+                self.push_log(result_line);
                 self.phase = ExecPhase::Finished {
                     exit_code,
                     has_warning,
@@ -1046,7 +1083,7 @@ impl ConsoleView {
                             ..
                         }
                     )
-                    && detect_push_rejected(&self.logs)
+                    && detect_push_rejected(self.logs.iter().map(|l| l.raw.as_str()))
                 {
                     self.pull_reject_suggestion =
                         if GitRepo::new(&self.working_dir).has_unpushed_merge_commits() {
@@ -1056,7 +1093,7 @@ impl ConsoleView {
                         };
                 }
                 if matches!(self.mode, ConsoleMode::Pull { .. })
-                    && detect_pull_conflict(&self.logs)
+                    && detect_pull_conflict(self.logs.iter().map(|l| l.raw.as_str()))
                 {
                     self.pull_conflict_detected = true;
                 }
@@ -1064,7 +1101,7 @@ impl ConsoleView {
             }
             // プロセス起動失敗
             GitStreamEvent::SpawnError(msg) => {
-                self.logs.push(format!("\x1b[31m{msg}\x1b[0m"));
+                self.push_log(format!("\x1b[31m{msg}\x1b[0m"));
                 self.phase = ExecPhase::Finished {
                     exit_code: -1,
                     has_warning: false,

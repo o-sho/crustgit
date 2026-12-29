@@ -1021,12 +1021,15 @@ impl LogsViewApp {
             Message::OpenActionReset => {
                 self.context_menu = None;
                 if let Some(entry) = self.selected_commits_oldest_to_newest().first().copied().cloned() {
-                    self.action_ctrl.open_reset(
-                        &self.working_dir,
-                        &entry,
-                        &self.header.current_branch,
-                        self.lang,
-                    );
+                    return self
+                        .action_ctrl
+                        .open_reset(
+                            &self.working_dir,
+                            &entry,
+                            &self.header.current_branch,
+                            self.lang,
+                        )
+                        .map(Message::ActionMsg);
                 }
             }
             Message::OpenActionCherryPick => {
@@ -1051,8 +1054,10 @@ impl LogsViewApp {
             Message::OpenActionEditMessage => {
                 self.context_menu = None;
                 if let Some(entry) = self.selected_commits_oldest_to_newest().first().copied().cloned() {
-                    self.action_ctrl
-                        .open_edit_message(&self.working_dir, &entry, self.lang);
+                    return self
+                        .action_ctrl
+                        .open_edit_message(&self.working_dir, &entry, self.lang)
+                        .map(Message::ActionMsg);
                 }
             }
             Message::FileRightClicked(idx) => {

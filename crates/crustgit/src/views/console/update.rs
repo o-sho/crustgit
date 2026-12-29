@@ -321,7 +321,7 @@ impl ConsoleView {
                 let plain = self
                     .logs
                     .iter()
-                    .map(|l| strip_ansi(l))
+                    .map(|l| strip_ansi(&l.raw))
                     .collect::<Vec<_>>()
                     .join("\n");
                 return iced::clipboard::write(plain);

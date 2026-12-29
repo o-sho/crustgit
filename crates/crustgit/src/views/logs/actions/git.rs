@@ -812,9 +812,7 @@ pub(in crate::views::logs) fn run_edit_message_sync(
     lang: Lang,
 ) -> Result<String, (String, Option<String>)> {
     // 1. 現在の HEAD ハッシュを取得し、対象が HEAD 自身なら `commit --amend` で即座に更新する
-    let head_hash = resolve_head_hash(working_dir).unwrap_or_default();
-
-    if head_hash == full_hash {
+    if resolve_head_hash(working_dir).as_deref() == Some(full_hash) {
         let cmd_desc = "git commit --amend --only -F <msg>";
         let out = GitRepo::new(working_dir)
             .command(false)
@@ -853,6 +851,12 @@ pub(in crate::views::logs) fn run_edit_message_sync(
                 Some(format_command_spawn_error(status_cmd_desc, &e)),
             )
         })?;
+    if !status_out.status.success() {
+        return Err((
+            summarize_git_error(&status_out, "git status"),
+            Some(format_command_output(status_cmd_desc, &status_out)),
+        ));
+    }
     if !String::from_utf8_lossy(&status_out.stdout)
         .trim()
         .is_empty()
@@ -875,6 +879,12 @@ pub(in crate::views::logs) fn run_edit_message_sync(
                 Some(format_command_spawn_error(&merges_cmd_desc, &e)),
             )
         })?;
+    if !merges_out.status.success() {
+        return Err((
+            summarize_git_error(&merges_out, "git rev-list --merges"),
+            Some(format_command_output(&merges_cmd_desc, &merges_out)),
+        ));
+    }
     if !String::from_utf8_lossy(&merges_out.stdout)
         .trim()
         .is_empty()
@@ -1079,5 +1089,37 @@ mod tests {
         };
         assert_eq!(multi_summary.status, ActionResultStatus::Success);
         assert_eq!(multi_summary.steps.len(), 2);
+    }
+
+    #[test]
+    fn test_run_edit_message_sync_returns_error_on_rev_list_failure() {
+        let dir = crate::test_support::TestTempDir::new("crustgit_edit_msg_rev_list_fail");
+        let run = |args: &[&str]| {
+            let out = GitRepo::new(&dir)
+                .command(false)
+                .args(args)
+                .output()
+                .expect("git command failed");
+            assert!(out.status.success(), "git {:?} failed", args);
+        };
+        run(&["init"]);
+        run(&["config", "user.name", "Test User"]);
+        run(&["config", "user.email", "test@example.com"]);
+        std::fs::write(dir.join("a.txt"), "hello").unwrap();
+        run(&["add", "a.txt"]);
+        run(&["commit", "-m", "initial"]);
+
+        let msg_path = dir.join("msg.txt");
+        std::fs::write(&msg_path, "updated").unwrap();
+
+        let err = run_edit_message_sync(
+            &dir,
+            "0000000000000000000000000000000000000000",
+            &msg_path,
+            Lang::En,
+        )
+        .expect_err("expected error when rev-list --merges fails");
+        assert!(!err.0.is_empty());
+        assert!(err.1.is_some());
     }
 }

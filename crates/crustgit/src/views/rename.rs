@@ -40,6 +40,8 @@ pub enum Message {
     ConfirmOverwrite,
     /// 上書き確認ダイアログをキャンセル。
     CancelOverwrite,
+    /// 非同期リネーム処理が完了。
+    RenameFinished(Result<(), String>),
     /// ダイアログをキャンセルして閉じる。
     Cancel,
 }
@@ -58,6 +60,8 @@ pub struct RenameView {
     error_msg: Option<String>,
     /// 移動先に既存ファイルが存在する場合の上書き確認対象パス。
     confirm_overwrite_target: Option<String>,
+    /// 非同期リネーム実行中フラグ（二重実行防止）。
+    is_busy: bool,
     /// UI 表示言語（`AppSettings` から読み込み）。
     lang: crate::i18n::Lang,
 }
@@ -88,6 +92,7 @@ impl RenameView {
             input_id: Id::unique(),
             error_msg: None,
             confirm_overwrite_target: None,
+            is_busy: false,
             lang: crate::settings::AppSettings::load().language,
         }
     }
@@ -95,9 +100,11 @@ impl RenameView {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::NewPathChanged(val) => {
-                self.new_path = val;
-                self.error_msg = None;
-                self.confirm_overwrite_target = None;
+                if !self.is_busy {
+                    self.new_path = val;
+                    self.error_msg = None;
+                    self.confirm_overwrite_target = None;
+                }
                 Task::none()
             }
             Message::Execute => self.execute_rename(false),
@@ -106,8 +113,20 @@ impl RenameView {
                 self.confirm_overwrite_target = None;
                 Task::none()
             }
+            Message::RenameFinished(res) => {
+                self.is_busy = false;
+                match res {
+                    Ok(()) => iced::window::latest().and_then(iced::window::close),
+                    Err(e) => {
+                        self.error_msg = Some(e);
+                        Task::none()
+                    }
+                }
+            }
             Message::Cancel => {
-                if self.confirm_overwrite_target.is_some() {
+                if self.is_busy {
+                    Task::none()
+                } else if self.confirm_overwrite_target.is_some() {
                     self.confirm_overwrite_target = None;
                     Task::none()
                 } else {
@@ -127,20 +146,14 @@ impl RenameView {
         })
     }
 
-    /// 入力された新しいパスへリネームを実行し、成功時はウィンドウを閉じます。
-    fn execute_rename(&mut self, confirmed_overwrite: bool) -> Task<Message> {
-        if self.execute_rename_inner(confirmed_overwrite) {
-            iced::window::latest().and_then(iced::window::close)
-        } else {
-            Task::none()
-        }
-    }
-
-    /// リネームの検証と実処理を行います。ウィンドウを閉じるべき場合は `true` を返します。
-    fn execute_rename_inner(&mut self, confirmed_overwrite: bool) -> bool {
+    /// リネーム前の同期バリデーションを行います。
+    /// - 変更不要（空または同一パス）なら `Ok(None)`
+    /// - 実行可能なら `Ok(Some((target, is_case_rename)))`
+    /// - エラーまたは上書き確認待ちなら `Err(())`
+    fn validate_rename_target(&mut self, confirmed_overwrite: bool) -> Result<Option<(String, bool)>, ()> {
         let target = self.new_path.trim().replace('\\', "/");
         if target.is_empty() || target == self.old_rel_path {
-            return true;
+            return Ok(None);
         }
 
         if Path::new(&target).is_absolute()
@@ -154,64 +167,58 @@ impl RenameView {
             })
         {
             self.error_msg = Some(tr(self.lang, TextKey::RenameTargetOutsideRepo).to_string());
-            return false;
+            return Err(());
         }
 
         let dest_abs = self.working_dir.join(&target);
         let is_case_rename = target.to_lowercase() == self.old_rel_path.to_lowercase();
         if !is_case_rename && dest_abs.is_dir() {
             self.error_msg = Some(crate::i18n::tr_rename_dest_is_dir(self.lang, &target));
-            return false;
+            return Err(());
         }
         if !confirmed_overwrite && !is_case_rename && dest_abs.exists() {
             self.confirm_overwrite_target = Some(target);
-            return false;
+            return Err(());
         }
         self.confirm_overwrite_target = None;
+        Ok(Some((target, is_case_rename)))
+    }
 
-        if let Some(parent) = dest_abs.parent()
-            && let Err(e) = std::fs::create_dir_all(parent) {
-                self.error_msg = Some(format!("Failed to create parent directory: {e}"));
-                return false;
+    /// 入力された新しいパスへリネームを非同期実行し、完了時にウィンドウを閉じます。
+    fn execute_rename(&mut self, confirmed_overwrite: bool) -> Task<Message> {
+        if self.is_busy {
+            return Task::none();
+        }
+        match self.validate_rename_target(confirmed_overwrite) {
+            Ok(None) => iced::window::latest().and_then(iced::window::close),
+            Err(()) => Task::none(),
+            Ok(Some((target, is_case_rename))) => {
+                self.is_busy = true;
+                self.error_msg = None;
+                let wd = self.working_dir.clone();
+                let old_rel = self.old_rel_path.clone();
+                Task::perform(
+                    async move { perform_rename_sync(&wd, &old_rel, &target, is_case_rename) },
+                    Message::RenameFinished,
+                )
             }
+        }
+    }
 
-        let is_tracked = is_path_tracked(&self.working_dir, &self.old_rel_path);
-        let res = if is_tracked {
-            let mut cmd = GitRepo::new(&self.working_dir).command(false);
-            cmd.args(["mv", "-f", "--", &self.old_rel_path, &target])
-                .stdin(Stdio::null());
-            match cmd.output() {
-                Ok(out) if out.status.success() => Ok(()),
-                Ok(out) => Err(crate::git::output::format_git_command_error(&out, "git mv")),
-                Err(e) => Err(format!("Failed to run git mv: {e}")),
-            }
-        } else {
-            let src_abs = self.working_dir.join(&self.old_rel_path);
-            if is_case_rename {
-                let tmp_abs = src_abs.with_file_name(format!(
-                    ".crustgit_tmp_rename_{}",
-                    std::process::id()
-                ));
-                match std::fs::rename(&src_abs, &tmp_abs) {
-                    Ok(()) => match std::fs::rename(&tmp_abs, &dest_abs) {
-                        Ok(()) => Ok(()),
-                        Err(e) => {
-                            let _ = std::fs::rename(&tmp_abs, &src_abs);
-                            Err(format!("Failed to rename: {e}"))
-                        }
-                    },
-                    Err(e) => Err(format!("Failed to rename: {e}")),
+    /// リネームの検証と実処理を同期実行します（テスト用）。ウィンドウを閉じるべき場合は `true` を返します。
+    #[cfg(test)]
+    fn execute_rename_inner(&mut self, confirmed_overwrite: bool) -> bool {
+        match self.validate_rename_target(confirmed_overwrite) {
+            Ok(None) => true,
+            Err(()) => false,
+            Ok(Some((target, is_case_rename))) => {
+                match perform_rename_sync(&self.working_dir, &self.old_rel_path, &target, is_case_rename) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        self.error_msg = Some(e);
+                        false
+                    }
                 }
-            } else {
-                std::fs::rename(&src_abs, &dest_abs).map_err(|e| format!("Failed to rename: {e}"))
-            }
-        };
-
-        match res {
-            Ok(()) => true,
-            Err(e) => {
-                self.error_msg = Some(e);
-                false
             }
         }
     }
@@ -328,6 +335,66 @@ fn truncate_middle(s: &str, max_chars: usize) -> String {
         .rev()
         .collect();
     format!("{head}...{tail}")
+}
+
+/// 大文字・小文字のみのリネーム時に既存ファイルと衝突しない一時退避パスを生成します。
+fn find_unique_temp_rename_path(src_abs: &Path, pid: u32) -> PathBuf {
+    let base = format!(".crustgit_tmp_rename_{pid}");
+    let candidate = src_abs.with_file_name(&base);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let mut seq = 1u32;
+    loop {
+        let candidate = src_abs.with_file_name(format!("{base}_{seq}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+        seq = seq.saturating_add(1);
+    }
+}
+
+/// 検証済みのリネーム処理（親ディレクトリ作成・`git mv` または `std::fs::rename`）を実行します。
+fn perform_rename_sync(
+    working_dir: &Path,
+    old_rel_path: &str,
+    target: &str,
+    is_case_rename: bool,
+) -> Result<(), String> {
+    let dest_abs = working_dir.join(target);
+    if let Some(parent) = dest_abs.parent()
+        && let Err(e) = std::fs::create_dir_all(parent)
+    {
+        return Err(format!("Failed to create parent directory: {e}"));
+    }
+
+    if is_path_tracked(working_dir, old_rel_path) {
+        let mut cmd = GitRepo::new(working_dir).command(false);
+        cmd.args(["mv", "-f", "--", old_rel_path, target])
+            .stdin(Stdio::null());
+        match cmd.output() {
+            Ok(out) if out.status.success() => Ok(()),
+            Ok(out) => Err(crate::git::output::format_git_command_error(&out, "git mv")),
+            Err(e) => Err(format!("Failed to run git mv: {e}")),
+        }
+    } else {
+        let src_abs = working_dir.join(old_rel_path);
+        if is_case_rename {
+            let tmp_abs = find_unique_temp_rename_path(&src_abs, std::process::id());
+            match std::fs::rename(&src_abs, &tmp_abs) {
+                Ok(()) => match std::fs::rename(&tmp_abs, &dest_abs) {
+                    Ok(()) => Ok(()),
+                    Err(e) => {
+                        let _ = std::fs::rename(&tmp_abs, &src_abs);
+                        Err(format!("Failed to rename: {e}"))
+                    }
+                },
+                Err(e) => Err(format!("Failed to rename: {e}")),
+            }
+        } else {
+            std::fs::rename(&src_abs, &dest_abs).map_err(|e| format!("Failed to rename: {e}"))
+        }
+    }
 }
 
 /// 指定パスが Git のインデックスで追跡されているかを `git ls-files --error-unmatch` で判定します。
@@ -468,7 +535,7 @@ mod tests {
         // 再度 Execute → ConfirmOverwrite で上書き完了
         let _ = view.update(Message::Execute);
         assert_eq!(view.confirm_overwrite_target.as_deref(), Some("dst.txt"));
-        let _ = view.update(Message::ConfirmOverwrite);
+        assert!(view.execute_rename_inner(true));
         assert!(view.confirm_overwrite_target.is_none());
         assert!(view.error_msg.is_none());
         assert!(!src.exists());
@@ -541,5 +608,25 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&dst).unwrap(), "tracked content");
         assert!(is_path_tracked(&dir, "sub/renamed.txt"));
         assert!(!is_path_tracked(&dir, "tracked.txt"));
+    }
+
+    /// 一時退避パス生成が既存ファイルと衝突した場合に連番を付与して未使用名を選ぶことを検証する。
+    #[test]
+    fn test_find_unique_temp_rename_path_avoids_collisions() {
+        let dir = TestTempDir::new("crustgit_rename_tmp_collision");
+        let src = dir.join("foo.txt");
+        std::fs::write(&src, "data").unwrap();
+
+        let pid = 12345;
+        let first = find_unique_temp_rename_path(&src, pid);
+        assert_eq!(first.file_name().unwrap(), ".crustgit_tmp_rename_12345");
+
+        std::fs::write(&first, "occupied").unwrap();
+        let second = find_unique_temp_rename_path(&src, pid);
+        assert_eq!(second.file_name().unwrap(), ".crustgit_tmp_rename_12345_1");
+
+        std::fs::write(&second, "occupied").unwrap();
+        let third = find_unique_temp_rename_path(&src, pid);
+        assert_eq!(third.file_name().unwrap(), ".crustgit_tmp_rename_12345_2");
     }
 }

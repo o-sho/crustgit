@@ -8,7 +8,6 @@ use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use crate::fonts::{icons, ICON_FONT};
 use crate::i18n::{tr, tr_pull_unpushed_banner, tr_push_no_upstream, TextKey};
-use crate::views::components::ansi::{infer_line_fallback_color, parse_ansi_line};
 
 use super::{
     CleanupMode, ConfirmDialog, ConsoleMode, ConsoleView, ExecPhase, Message, PullRejectSuggestion,
@@ -530,23 +529,22 @@ impl ConsoleView {
 
     fn view_central_panel(&self) -> Element<'_, Message> {
         let mut log_col = column![].spacing(2).width(Length::Fill);
+        let console_font = crate::fonts::mono_font();
+        let default_color = crate::theme::color(
+            crate::theme::ResolvedTheme::Dark,
+            crate::theme::ColorKey::ConsoleDefaultText,
+        );
         for line in &self.logs {
-            let fallback = infer_line_fallback_color(line);
-            let spans_data = parse_ansi_line(line);
-            let mut spans = Vec::with_capacity(spans_data.len().max(1));
-            if spans_data.is_empty() {
+            let mut spans = Vec::with_capacity(line.spans.len().max(1));
+            if line.spans.is_empty() {
                 spans.push(span::<(), iced::Font>(" ").size(13));
             } else {
-                for s in spans_data {
-                    let color = s
-                        .color
-                        .or(fallback)
-                        .unwrap_or_else(|| crate::theme::color(crate::theme::ResolvedTheme::Dark, crate::theme::ColorKey::ConsoleDefaultText));
-                    let sp = span::<(), iced::Font>(s.text).color(color).size(13);
+                for s in &line.spans {
+                    let color = s.color.or(line.fallback_color).unwrap_or(default_color);
+                    let sp = span::<(), iced::Font>(s.text.as_str()).color(color).size(13);
                     spans.push(sp);
                 }
             }
-            let console_font = crate::fonts::mono_font();
             log_col = log_col.push(rich_text(spans).font(console_font));
         }
 

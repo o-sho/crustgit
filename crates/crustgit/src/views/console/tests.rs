@@ -830,3 +830,30 @@ fn test_push_target_branch_and_tag_build_commands() {
         vec![vec!["push", "--progress", "--", "origin", "refs/tags/v1.0.0"]]
     );
 }
+
+/// ログ行数が `MAX_LOG_LINES` を超えた際に古い行が破棄され、パース結果がキャッシュされることを検証する。
+#[test]
+fn test_console_log_limit_and_span_cache() {
+    let mut view = ConsoleView::new(
+        Action::Init,
+        PathBuf::from("/tmp"),
+        PathBuf::from("/tmp"),
+        None,
+        false,
+    );
+    for i in 0..(MAX_LOG_LINES + 5) {
+        view.push_log(format!("line {i}"));
+    }
+    assert_eq!(view.logs.len(), MAX_LOG_LINES);
+    assert_eq!(view.logs.front().unwrap().raw, "line 5");
+    assert_eq!(
+        view.logs.back().unwrap().raw,
+        format!("line {}", MAX_LOG_LINES + 4)
+    );
+
+    view.push_log("fatal: cached error".to_string());
+    let last = view.logs.back().unwrap();
+    assert!(last.fallback_color.is_some());
+    assert_eq!(last.spans.len(), 1);
+    assert_eq!(last.spans[0].text, "fatal: cached error");
+}

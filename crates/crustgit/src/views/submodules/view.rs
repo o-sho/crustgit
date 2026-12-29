@@ -220,7 +220,7 @@ impl SubmodulesView {
         };
 
         // 3. ボトムバー：選択件数表示と操作ボタン（Init / Update / Close）
-        let selected_count = self.sel.sorted_indices().len();
+        let selected_count = self.sel.selected.len();
         let can_run = selected_count > 0 && !self.loading;
 
         let mut init_btn = button(text(tr(self.lang, TextKey::InitButton)).size(13)).padding([6, 14]);

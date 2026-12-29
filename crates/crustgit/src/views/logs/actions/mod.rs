@@ -172,25 +172,35 @@ impl LogsActionController {
         });
     }
 
-    /// Reset 確認・モード選択モーダルを開きます。
+    /// Reset 確認・モード選択モーダルを即座に開き、Push 済み警告判定を非同期で取得します。
     pub fn open_reset(
         &mut self,
         working_dir: &Path,
         entry: &CommitEntry,
         current_branch: &str,
         lang: Lang,
-    ) {
-        // 過去方向（HEAD の祖先）へ戻す場合のみ履歴改変となり得るため Push 済み警告を判定する。
-        // 分岐していない前方（HEAD の子孫）への Reset は履歴を巻き戻さないため改変警告は不要。
-        let is_pushed = is_ancestor_of_head(working_dir, &entry.full_hash)
-            && is_pushed_to_remote(working_dir, &entry.full_hash);
+    ) -> Task<LogsActionMessage> {
+        let full_hash = entry.full_hash.clone();
         self.modal = Some(LogsActionModal::Reset {
-            full_hash: entry.full_hash.clone(),
+            full_hash: full_hash.clone(),
             short_hash: entry.short_hash.clone(),
             title_prefix: tr_reset_branch_title(lang, current_branch),
             mode: ResetMode::Mixed,
-            is_pushed,
+            is_pushed: false,
         });
+        let wd = working_dir.to_path_buf();
+        Task::perform(
+            async move {
+                // 過去方向（HEAD の祖先）へ戻す場合のみ履歴改変となり得るため Push 済み警告を判定する。
+                let is_pushed = is_ancestor_of_head(&wd, &full_hash)
+                    && is_pushed_to_remote(&wd, &full_hash);
+                (full_hash, is_pushed)
+            },
+            |(full_hash, is_pushed)| LogsActionMessage::ResetPushedLoaded {
+                full_hash,
+                is_pushed,
+            },
+        )
     }
 
     /// Cherry-pick 確認モーダルを開きます。
@@ -223,26 +233,46 @@ impl LogsActionController {
         });
     }
 
-    /// コミットメッセージ編集モーダルを開きます。
-    pub fn open_edit_message(&mut self, working_dir: &Path, entry: &CommitEntry, lang: Lang) {
-        let is_pushed = is_pushed_to_remote(working_dir, &entry.full_hash);
+    /// コミットメッセージ編集モーダルを即座に開き、Push 済み・別作成者警告判定を非同期で取得します。
+    pub fn open_edit_message(
+        &mut self,
+        working_dir: &Path,
+        entry: &CommitEntry,
+        lang: Lang,
+    ) -> Task<LogsActionMessage> {
         // 件名と本文を空行で結合してエディタの初期テキストを構築する
         let full_msg = if entry.body.trim().is_empty() {
             entry.subject.clone()
         } else {
             format!("{}\n\n{}", entry.subject, entry.body.trim_end())
         };
-        let other_author_warning = check_other_author(working_dir, entry).map(|author| {
-            tr(lang, TextKey::EditMessageOtherAuthorWarning).replace("{author}", &author)
-        });
+        let full_hash = entry.full_hash.clone();
         self.modal = Some(LogsActionModal::EditMessage {
-            full_hash: entry.full_hash.clone(),
+            full_hash: full_hash.clone(),
             short_hash: entry.short_hash.clone(),
             title: format!("Edit Message ({})", entry.short_hash),
             message: text_editor::Content::with_text(&full_msg),
-            is_pushed,
-            other_author_warning,
+            is_pushed: false,
+            other_author_warning: None,
         });
+        let wd = working_dir.to_path_buf();
+        let entry_clone = entry.clone();
+        Task::perform(
+            async move {
+                let is_pushed = is_pushed_to_remote(&wd, &full_hash);
+                let other_author_warning = check_other_author(&wd, &entry_clone).map(|author| {
+                    tr(lang, TextKey::EditMessageOtherAuthorWarning).replace("{author}", &author)
+                });
+                (full_hash, is_pushed, other_author_warning)
+            },
+            |(full_hash, is_pushed, other_author_warning)| {
+                LogsActionMessage::EditMessageChecksLoaded {
+                    full_hash,
+                    is_pushed,
+                    other_author_warning,
+                }
+            },
+        )
     }
 
     /// タグ作成モーダルを開きます。
@@ -320,6 +350,41 @@ impl LogsActionController {
             LogsActionMessage::ActionCompleted(outcome) => {
                 self.is_busy = false;
                 (Task::none(), Some(outcome))
+            }
+            // Reset モーダル向けの非同期 Push 済み判定反映
+            LogsActionMessage::ResetPushedLoaded {
+                full_hash,
+                is_pushed,
+            } => {
+                if let Some(LogsActionModal::Reset {
+                    full_hash: cur,
+                    is_pushed: flag,
+                    ..
+                }) = &mut self.modal
+                    && *cur == full_hash
+                {
+                    *flag = is_pushed;
+                }
+                (Task::none(), None)
+            }
+            // Edit Message モーダル向けの非同期事前チェック反映
+            LogsActionMessage::EditMessageChecksLoaded {
+                full_hash,
+                is_pushed,
+                other_author_warning,
+            } => {
+                if let Some(LogsActionModal::EditMessage {
+                    full_hash: cur,
+                    is_pushed: flag,
+                    other_author_warning: warn,
+                    ..
+                }) = &mut self.modal
+                    && *cur == full_hash
+                {
+                    *flag = is_pushed;
+                    *warn = other_author_warning;
+                }
+                (Task::none(), None)
             }
             // --- Revert モーダル ---
             LogsActionMessage::ConfirmRevert => {

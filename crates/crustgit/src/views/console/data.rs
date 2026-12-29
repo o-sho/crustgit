@@ -45,18 +45,18 @@ pub(super) fn cleanup_target_arg(working_dir: &Path, anchor_path: &Path) -> Opti
     None
 }
 
-pub(super) fn detect_push_rejected(logs: &[String]) -> bool {
-    logs.iter().any(|l| {
-        let plain = strip_ansi(l);
+pub(super) fn detect_push_rejected<S: AsRef<str>>(logs: impl IntoIterator<Item = S>) -> bool {
+    logs.into_iter().any(|l| {
+        let plain = strip_ansi(l.as_ref());
         plain.contains("[rejected]")
             || plain.contains("fetch first")
             || plain.contains("non-fast-forward")
     })
 }
 
-pub(super) fn detect_pull_conflict(logs: &[String]) -> bool {
-    logs.iter().any(|l| {
-        let plain = strip_ansi(l);
+pub(super) fn detect_pull_conflict<S: AsRef<str>>(logs: impl IntoIterator<Item = S>) -> bool {
+    logs.into_iter().any(|l| {
+        let plain = strip_ansi(l.as_ref());
         plain.contains("CONFLICT")
             || plain.contains("Applying autostash resulted in conflicts")
             || plain.contains("Merge conflict")
