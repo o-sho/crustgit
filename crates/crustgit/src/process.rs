@@ -133,7 +133,7 @@ where
 fn try_sh_open_folder_and_select_item(normalized: &str) -> bool {
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
-    use std::ptr::{null, null_mut};
+    use std::ptr::null_mut;
 
     const COINIT_APARTMENTTHREADED: u32 = 0x2;
     const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
@@ -150,6 +150,7 @@ fn try_sh_open_folder_and_select_item(normalized: &str) -> bool {
     #[link(name = "shell32")]
     unsafe extern "system" {
         fn ILCreateFromPathW(psz_path: *const u16) -> *mut c_void;
+        fn ILFindLastID(pidl: *const c_void) -> *const c_void;
         fn ILFree(pidl: *mut c_void);
         fn SHOpenFolderAndSelectItems(
             pidl_folder: *const c_void,
@@ -159,7 +160,19 @@ fn try_sh_open_folder_and_select_item(normalized: &str) -> bool {
         ) -> i32;
     }
 
-    let wide: Vec<u16> = OsStr::new(normalized)
+    let Some(parent) = Path::new(normalized)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+    else {
+        return false;
+    };
+
+    let parent_wide: Vec<u16> = parent
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let file_wide: Vec<u16> = OsStr::new(normalized)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
@@ -169,6 +182,15 @@ fn try_sh_open_folder_and_select_item(normalized: &str) -> bool {
         fn drop(&mut self) {
             if self.0 {
                 unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    struct PidlGuard(*mut c_void);
+    impl Drop for PidlGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { ILFree(self.0) };
             }
         }
     }
@@ -186,45 +208,71 @@ fn try_sh_open_folder_and_select_item(normalized: &str) -> bool {
     };
     let _com_guard = ComGuard(need_uninit);
 
-    let pidl = unsafe { ILCreateFromPathW(wide.as_ptr()) };
-    if pidl.is_null() {
+    let parent_pidl = PidlGuard(unsafe { ILCreateFromPathW(parent_wide.as_ptr()) });
+    if parent_pidl.0.is_null() {
+        return false;
+    }
+    let file_pidl = PidlGuard(unsafe { ILCreateFromPathW(file_wide.as_ptr()) });
+    if file_pidl.0.is_null() {
         return false;
     }
 
-    let hr = unsafe { SHOpenFolderAndSelectItems(pidl, 0, null(), 0) };
-    unsafe { ILFree(pidl) };
+    let child_pidl = unsafe { ILFindLastID(file_pidl.0) };
+    if child_pidl.is_null() {
+        return false;
+    }
+
+    let items = [child_pidl];
+    let hr = unsafe { SHOpenFolderAndSelectItems(parent_pidl.0, 1, items.as_ptr(), 0) };
     hr >= 0
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_explorer_exe(normalized: &str, select_file: bool) -> std::io::Result<()> {
+    let Some(root) =
+        std::env::var_os("SystemRoot").filter(|r| !r.is_empty() && Path::new(r).is_absolute())
+    else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "SystemRoot environment variable is not set",
+        ));
+    };
+    let explorer_path = Path::new(&root).join("explorer.exe");
+    let mut cmd = Command::new(explorer_path);
+    if select_file {
+        cmd.arg(format!("/select,{normalized}"));
+    } else {
+        cmd.arg(normalized);
+    }
+    cmd.spawn()?;
+    Ok(())
 }
 
 /// 指定されたパスを OS のファイラ（Windows: Shell API / `explorer.exe` / 非 Windows: `xdg-open`）で開きます。
 ///
-/// `select_file` が `true` の場合、Windows ではまず `SHOpenFolderAndSelectItems` でファイルを選択表示し、
-/// 失敗した場合は `/select,<path>` 付きの `explorer.exe` 起動へフォールバックします。
+/// `select_file` が `true` の場合、Windows では GUI スレッドのブロックや COM 干渉を避けるため別スレッドで
+/// `SHOpenFolderAndSelectItems` によるファイル選択表示を試み、失敗した場合は `/select,<path>` 付きの
+/// `explorer.exe` 起動へフォールバックします。
 /// 非 Windows では親ディレクトリを開きます。
 pub fn open_in_explorer(path: &Path, select_file: bool) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
         let clean = strip_unc_prefix(path);
         let normalized = clean.to_string_lossy().replace('/', "\\");
-        if select_file && try_sh_open_folder_and_select_item(&normalized) {
+        if select_file {
+            std::thread::spawn(move || {
+                if !try_sh_open_folder_and_select_item(&normalized)
+                    && let Err(e) = spawn_explorer_exe(&normalized, true)
+                {
+                    crate::logger::log_line(
+                        "ERROR",
+                        &format!("Failed to open explorer for {normalized}: {e}"),
+                    );
+                }
+            });
             return Ok(());
         }
-        let Some(root) =
-            std::env::var_os("SystemRoot").filter(|r| !r.is_empty() && Path::new(r).is_absolute())
-        else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "SystemRoot environment variable is not set",
-            ));
-        };
-        let explorer_path = Path::new(&root).join("explorer.exe");
-        let mut cmd = Command::new(explorer_path);
-        if select_file {
-            cmd.arg(format!("/select,{normalized}"));
-        } else {
-            cmd.arg(normalized);
-        }
-        cmd.spawn()?;
+        spawn_explorer_exe(&normalized, false)?;
     }
     #[cfg(not(target_os = "windows"))]
     {
