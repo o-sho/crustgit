@@ -4,7 +4,13 @@
 //! 上部固定ヘッダー・検索・日付フィルタ・各種履歴改変アクションを提供します。
 
 mod actions;
+mod context_menu;
 mod data;
+mod date_modal;
+mod diff_files;
+mod export;
+mod result_modal;
+mod search;
 #[cfg(test)]
 mod tests;
 mod update;

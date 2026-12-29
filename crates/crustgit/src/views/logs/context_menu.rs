@@ -1,0 +1,319 @@
+//! Logs 画面の右クリックコンテキストメニュー描画。
+
+use iced::widget::{Column, Space, column, container, mouse_area, row, rule};
+use iced::{Background, Border, Element, Length};
+
+use crate::fonts::icons;
+use crate::settings::DiffMergeToolKind;
+use crate::views::components::styles::icon_menu_button;
+
+use super::data::{LogFileChange, RefBadge};
+use super::{ContextMenuState, LogsViewApp, Message};
+
+impl LogsViewApp {
+    /// コミット行またはファイル行の右クリック時に表示するコンテキストメニューを構築します。
+    ///
+    /// 選択数・マージコミット有無・ロック状態（リベース中等）に応じて表示項目を動的に切り替えます。
+    /// メニュー外をクリックすると `Message::CloseContextMenu` で閉じます。
+    pub(super) fn view_context_menu(&self, menu: &ContextMenuState) -> Element<'_, Message> {
+        let mut items = Column::new().spacing(2).width(270);
+        let pos = match menu {
+            ContextMenuState::Commit { pos } => {
+                let selected = self.selected_commits_oldest_to_newest();
+                let is_single = selected.len() == 1;
+                let busy = self.action_ctrl.is_busy();
+                let locked = self.header.special_status.is_some() || busy;
+                let is_head_branch =
+                    self.target_ref == "HEAD" || self.target_ref == self.header.current_branch;
+                let can_cherry_pick = !locked
+                    && !selected.iter().any(|c| c.is_merge())
+                    && self.action_ctrl.is_ancestor_cache_ready()
+                    && !self.action_ctrl.cached_any_ancestor();
+
+                if is_single {
+                    let c = selected[0];
+                    let mut has_git_ops = false;
+                    if !locked {
+                        has_git_ops = true;
+                        if can_cherry_pick {
+                            items = items.push(icon_menu_button(
+                                icons::GIT_COMMIT,
+                                "Cherry-pick",
+                                Message::OpenActionCherryPick,
+                            ));
+                        }
+                        items = items.push(icon_menu_button(
+                            icons::GIT_BRANCH,
+                            "Create new branch...",
+                            Message::OpenActionCreateBranch,
+                        ));
+                        if is_head_branch && self.action_ctrl.cached_all_ancestors() {
+                            items = items.push(icon_menu_button(
+                                icons::REVERT,
+                                "Revert",
+                                Message::OpenActionRevert,
+                            ));
+                        }
+                        if is_head_branch && self.action_ctrl.cached_single_on_first_parent() {
+                            items = items.push(icon_menu_button(
+                                icons::BACKUP_RESTORE,
+                                "Reset",
+                                Message::OpenActionReset,
+                            ));
+                        }
+                        if is_head_branch
+                            && self.action_ctrl.cached_all_ancestors()
+                            && self.action_ctrl.cached_single_on_first_parent()
+                            && !c.is_merge()
+                        {
+                            items = items.push(icon_menu_button(
+                                icons::PENCIL,
+                                "Edit Message",
+                                Message::OpenActionEditMessage,
+                            ));
+                        }
+                    }
+                    if !busy {
+                        has_git_ops = true;
+                        items = items.push(icon_menu_button(
+                            icons::TAG,
+                            "Create Tag",
+                            Message::OpenActionCreateTag,
+                        ));
+                        if c.refs.iter().any(|r| matches!(r, RefBadge::Tag(_))) {
+                            items = items.push(icon_menu_button(
+                                icons::TRASH,
+                                "Delete Tag",
+                                Message::OpenActionDeleteTag,
+                            ));
+                        }
+                    }
+
+                    if has_git_ops {
+                        items = items.push(rule::horizontal(1));
+                    }
+
+                    items = items.push(icon_menu_button(
+                        icons::LOG,
+                        "Show surrounding commits",
+                        Message::ShowSurrounding(c.full_hash.clone()),
+                    ));
+                    if c.is_merge() {
+                        items = items.push(icon_menu_button(
+                            icons::MERGE,
+                            "Show merged commits",
+                            Message::ShowMergedCommits(c.full_hash.clone()),
+                        ));
+                    }
+                    if c.parents.len() == 1 {
+                        let p = &c.parents[0];
+                        let short: String = p.chars().take(7).collect();
+                        items = items.push(icon_menu_button(
+                            icons::ARROW_LEFT,
+                            format!("Move to Parent ({short})"),
+                            Message::MoveToParentCommit(p.clone()),
+                        ));
+                    } else {
+                        for (idx, p) in c.parents.iter().enumerate() {
+                            let short: String = p.chars().take(7).collect();
+                            let label = if idx == 0 {
+                                format!("Move to Mainline Parent ({short})")
+                            } else if idx == 1 && c.parents.len() == 2 {
+                                format!("Move to Merged Parent ({short})")
+                            } else {
+                                format!("Move to Merged Parent {idx} ({short})")
+                            };
+                            items = items.push(icon_menu_button(
+                                icons::ARROW_LEFT,
+                                label,
+                                Message::MoveToParentCommit(p.clone()),
+                            ));
+                        }
+                    }
+
+                    items = items.push(rule::horizontal(1));
+
+                    items = items.push(icon_menu_button(
+                        icons::CONTENT_COPY,
+                        "Copy Hash",
+                        Message::CopyHash(c.full_hash.clone()),
+                    ));
+                    items = items.push(icon_menu_button(
+                        icons::CONTENT_COPY,
+                        "Copy Details",
+                        Message::CopyDetailsSelected,
+                    ));
+                } else if !selected.is_empty() {
+                    let mut has_git_ops = false;
+                    if can_cherry_pick {
+                        has_git_ops = true;
+                        items = items.push(icon_menu_button(
+                            icons::GIT_COMMIT,
+                            "Cherry-pick",
+                            Message::OpenActionCherryPick,
+                        ));
+                    }
+                    if !locked
+                        && is_head_branch
+                        && self.action_ctrl.cached_all_ancestors()
+                        && !selected.iter().any(|c| c.is_merge())
+                    {
+                        has_git_ops = true;
+                        items = items.push(icon_menu_button(
+                            icons::REVERT,
+                            "Revert",
+                            Message::OpenActionRevert,
+                        ));
+                    }
+                    if has_git_ops {
+                        items = items.push(rule::horizontal(1));
+                    }
+                    let hashes: Vec<&str> = selected.iter().map(|c| c.full_hash.as_str()).collect();
+                    items = items.push(icon_menu_button(
+                        icons::CONTENT_COPY,
+                        "Copy Hash",
+                        Message::CopyHash(hashes.join("\n")),
+                    ));
+                    items = items.push(icon_menu_button(
+                        icons::CONTENT_COPY,
+                        "Copy Details",
+                        Message::CopyDetailsSelected,
+                    ));
+                }
+                *pos
+            }
+            ContextMenuState::File { pos } => {
+                let locked = self.header.special_status.is_some() || self.action_ctrl.is_busy();
+                let selected_files: Vec<(usize, &LogFileChange)> = self
+                    .file_selection
+                    .selected
+                    .iter()
+                    .filter_map(|&idx| self.commit_files.get(idx).map(|f| (idx, f)))
+                    .collect();
+
+                if !selected_files.is_empty() {
+                    let is_single = selected_files.len() == 1;
+                    let is_builtin = self.settings.tool_kind == DiffMergeToolKind::BuiltIn;
+                    let can_diff = is_single && (!is_builtin || !selected_files[0].1.is_binary);
+                    let can_blame = is_single
+                        && !selected_files[0].1.is_deleted()
+                        && !selected_files[0].1.is_submodule;
+                    let has_restorable_file = selected_files
+                        .iter()
+                        .any(|(_, f)| !f.is_deleted() && !f.is_submodule);
+
+                    let mut has_primary_group = false;
+                    if can_diff {
+                        has_primary_group = true;
+                        items = items.push(icon_menu_button(
+                            icons::DIFF,
+                            "Diff",
+                            Message::FileDoubleClicked(selected_files[0].0),
+                        ));
+                    }
+                    if !locked && has_restorable_file {
+                        has_primary_group = true;
+                        items = items.push(icon_menu_button(
+                            icons::BACKUP_RESTORE,
+                            "Restore",
+                            Message::OpenActionRestoreFiles,
+                        ));
+                    }
+                    if has_restorable_file {
+                        has_primary_group = true;
+                        items = items.push(icon_menu_button(
+                            icons::EXPORT,
+                            "Export...",
+                            Message::ExportSelectedFiles,
+                        ));
+                    }
+
+                    let has_secondary_group = is_single;
+                    if has_primary_group && has_secondary_group {
+                        items = items.push(rule::horizontal(1));
+                    }
+
+                    if is_single {
+                        items = items.push(icon_menu_button(
+                            icons::LOG,
+                            "Log",
+                            Message::OpenFileHistory(selected_files[0].1.path.clone()),
+                        ));
+                    }
+                    if can_blame {
+                        items = items.push(icon_menu_button(
+                            icons::BLAME,
+                            "Blame",
+                            Message::BlameSelectedFile(selected_files[0].1.path.clone()),
+                        ));
+                    }
+                    if is_single {
+                        items = items.push(icon_menu_button(
+                            icons::FILE_DIRECTORY,
+                            "Open in Explorer",
+                            Message::OpenContainingFolder,
+                        ));
+                    }
+
+                    if has_primary_group || has_secondary_group {
+                        items = items.push(rule::horizontal(1));
+                    }
+
+                    let rel_paths: Vec<&str> = selected_files
+                        .iter()
+                        .map(|(_, f)| f.path.as_str())
+                        .collect();
+                    items = items.push(icon_menu_button(
+                        icons::CONTENT_COPY,
+                        "Copy Relative Path",
+                        Message::CopyHash(rel_paths.join("\n")),
+                    ));
+                    let full_paths: Vec<String> = selected_files
+                        .iter()
+                        .map(|(_, f)| {
+                            self.working_dir
+                                .join(&f.path)
+                                .to_string_lossy()
+                                .into_owned()
+                        })
+                        .collect();
+                    items = items.push(icon_menu_button(
+                        icons::CONTENT_COPY,
+                        "Copy Full Path",
+                        Message::CopyHash(full_paths.join("\n")),
+                    ));
+                }
+                *pos
+            }
+        };
+
+        let menu_box = container(items).padding(4).style(|theme| container::Style {
+            background: Some(Background::Color(
+                crate::theme::ColorKey::MenuBg.from_iced(theme),
+            )),
+            border: Border {
+                color: crate::theme::ColorKey::MenuBorder.from_iced(theme),
+                width: 1.0,
+                radius: 4.0.into(),
+            },
+            ..Default::default()
+        });
+
+        let positioned = column![
+            Space::new().height(Length::Fixed(pos.y.min(440.0))),
+            row![
+                Space::new().width(Length::Fixed(
+                    pos.x.min((self.window_width - 236.0).max(0.0))
+                )),
+                menu_box
+            ],
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+        mouse_area(positioned)
+            .on_press(Message::CloseContextMenu)
+            .on_right_press(Message::CloseContextMenu)
+            .into()
+    }
+}
