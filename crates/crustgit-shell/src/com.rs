@@ -152,6 +152,9 @@ impl IClassFactory_Impl for CrustGitClassFactory_Impl {
         unsafe {
             *ppvobject = core::ptr::null_mut();
         }
+        if riid.is_null() {
+            return Err(Error::from(E_INVALIDARG));
+        }
         if punkouter.is_some() {
             return Err(Error::from(
                 windows::Win32::Foundation::CLASS_E_NOAGGREGATION,
@@ -375,6 +378,13 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                         }
                     }
                 }
+            }
+
+            if max_id_offset.is_none() {
+                unsafe {
+                    let _ = DestroyMenu(h_submenu);
+                }
+                return Ok(());
             }
 
             // トップレベルの "CrustGit" サブメニュー項目を上下セパレータ付きで親メニューへ挿入
@@ -688,6 +698,10 @@ fn create_crustgit_menu_bitmap() -> windows::Win32::Graphics::Gdi::HBITMAP {
 
         let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
         let hdc = CreateCompatibleDC(None);
+        if hdc.is_invalid() {
+            let _ = DestroyIcon(hicon);
+            return HBITMAP::default();
+        }
         let Ok(hbmp) = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
             let _ = DeleteDC(hdc);
             let _ = DestroyIcon(hicon);

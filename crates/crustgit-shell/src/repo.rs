@@ -95,7 +95,7 @@ pub fn inspect_path(anchor_path: &Path, is_dir: bool) -> RepoState {
 fn resolve_gitdir_file(dot_git_file: &Path, repo_root: &Path) -> Option<PathBuf> {
     let content = fs::read_to_string(dot_git_file).ok()?;
     for line in content.lines() {
-        let trimmed = line.trim();
+        let trimmed = line.strip_prefix('\u{feff}').unwrap_or(line).trim();
         if let Some(rest) = trimmed.strip_prefix("gitdir:") {
             let raw_path = rest.trim();
             if raw_path.is_empty() {
@@ -107,7 +107,11 @@ fn resolve_gitdir_file(dot_git_file: &Path, repo_root: &Path) -> Option<PathBuf>
             } else {
                 repo_root.join(p)
             };
-            return Some(normalize_path(&joined));
+            let resolved = normalize_path(&joined);
+            if !resolved.is_dir() {
+                return None;
+            }
+            return Some(resolved);
         }
     }
     None
@@ -282,15 +286,15 @@ const MAX_PACKED_REFS_BYTES: u64 = 4 * 1024 * 1024;
 fn find_packed_tag(packed_refs_path: &Path, target_hash: &str) -> Option<String> {
     let file = fs::File::open(packed_refs_path).ok()?;
     let mut reader = BufReader::new(file);
-    let mut line = String::new();
+    let mut buf = Vec::new();
     let mut lines_read = 0usize;
     let mut bytes_read = 0u64;
     let mut last_tag_name: Option<String> = None;
     let mut last_tag_hash: Option<String> = None;
 
     while lines_read < MAX_PACKED_REFS_LINES && bytes_read < MAX_PACKED_REFS_BYTES {
-        line.clear();
-        let n = match reader.read_line(&mut line) {
+        buf.clear();
+        let n = match reader.read_until(b'\n', &mut buf) {
             Ok(0) => break,
             Ok(n) => n,
             Err(_) => break,
@@ -298,6 +302,7 @@ fn find_packed_tag(packed_refs_path: &Path, target_hash: &str) -> Option<String>
         lines_read += 1;
         bytes_read = bytes_read.saturating_add(n as u64);
 
+        let line = String::from_utf8_lossy(&buf);
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
@@ -636,6 +641,58 @@ mod tests {
         assert_eq!(
             find_packed_tag(&packed_path, target_hash),
             Some("within-limit".to_string())
+        );
+    }
+
+    #[test]
+    fn test_find_packed_tag_non_utf8_line() {
+        let tmp = TempDir::new("packed_tag_non_utf8");
+        let packed_path = tmp.path.join("packed-refs");
+        let target_hash = "1234567890abcdef1234567890abcdef12345678";
+
+        let mut content = Vec::new();
+        content.extend_from_slice(b"# pack-refs with: peeled:fully-peeled sorted\n");
+        content.extend_from_slice(
+            b"0000000000000000000000000000000000000000 refs/tags/bad-\xff\xfe\n",
+        );
+        content.extend_from_slice(format!("{target_hash} refs/tags/after-non-utf8\n").as_bytes());
+        fs::write(&packed_path, content).unwrap();
+
+        assert_eq!(
+            find_packed_tag(&packed_path, target_hash),
+            Some("after-non-utf8".to_string())
+        );
+    }
+
+    #[test]
+    fn test_broken_gitdir_file_returns_not_git() {
+        let tmp = TempDir::new("broken_gitdir");
+        let repo_dir = tmp.path.join("repo");
+        fs::create_dir_all(&repo_dir).unwrap();
+        fs::write(repo_dir.join(".git"), "gitdir: ../missing-git-dir\n").unwrap();
+
+        assert_eq!(inspect_path(&repo_dir, true), RepoState::NotGit);
+    }
+
+    #[test]
+    fn test_gitdir_file_with_utf8_bom() {
+        let tmp = TempDir::new("bom_gitdir");
+        let actual_git = tmp.path.join("actual.git");
+        fs::create_dir_all(&actual_git).unwrap();
+        fs::write(actual_git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+
+        let repo_dir = tmp.path.join("repo");
+        fs::create_dir_all(&repo_dir).unwrap();
+        fs::write(repo_dir.join(".git"), "\u{feff}gitdir: ../actual.git\n").unwrap();
+
+        assert_eq!(
+            inspect_path(&repo_dir, true),
+            RepoState::Git {
+                repo_root: repo_dir,
+                git_dir: actual_git,
+                head_label: "main".to_string(),
+                warning: None,
+            }
         );
     }
 }
