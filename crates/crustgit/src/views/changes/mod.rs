@@ -3,7 +3,11 @@
 //! ステージ/アンステージ/競合ファイル一覧、コミットメッセージ入力、
 //! コンテキストメニュー（Diff, Log, Stage, Unstage, Revert, Delete等）を統合画面として描画します。
 
+mod context_menu;
 mod data;
+mod external;
+mod modals;
+mod resolve;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -137,7 +141,7 @@ pub enum ActiveTab {
 
 /// 右クリックコンテキストメニュー状態。
 #[derive(Debug, Clone)]
-struct ContextMenuState {
+pub(super) struct ContextMenuState {
     position: Point,
     section: ContextSection,
     paths: Vec<String>,
@@ -534,7 +538,7 @@ impl ChangesApp {
     }
 
     /// 指定セクションとパスに一致する `FileChange` を検索します。
-    fn find_file(&self, section: ContextSection, path: &str) -> Option<&FileChange> {
+    pub(super) fn find_file(&self, section: ContextSection, path: &str) -> Option<&FileChange> {
         let list = match section {
             ContextSection::Unmerged => &self.snapshot.unmerged,
             ContextSection::Staged => &self.snapshot.staged,
