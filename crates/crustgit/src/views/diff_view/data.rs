@@ -627,7 +627,7 @@ pub(super) fn resolve_external_diff_panes(
         if let Some(wt) = wt_opt {
             (None, wt, false)
         } else {
-            let p = write_temp_diff_file_with_fallback(
+            let p = crate::temp_files::write_bounded_readonly_temp_file(
                 tmp_dir, &req.path, "right", pid, seq, "right", b"",
             )?;
             (Some(Vec::new()), p, true)
@@ -635,7 +635,7 @@ pub(super) fn resolve_external_diff_panes(
     } else {
         let bytes =
             fetch_revision_bytes(&req.working_dir, &req.right_rev, &req.path).unwrap_or_default();
-        let p = write_temp_diff_file_with_fallback(
+        let p = crate::temp_files::write_bounded_readonly_temp_file(
             tmp_dir, &req.path, "right", pid, seq, "right", &bytes,
         )?;
         (Some(bytes), p, true)
@@ -650,7 +650,7 @@ pub(super) fn resolve_external_diff_panes(
             req.old_path.as_deref(),
             &right_bytes,
         )?;
-        let p = write_temp_diff_file_with_fallback(
+        let p = crate::temp_files::write_bounded_readonly_temp_file(
             tmp_dir, left_rel, "left", pid, seq, "left", &bytes,
         )?;
         (p, true)
@@ -662,7 +662,7 @@ pub(super) fn resolve_external_diff_panes(
         if let Some(wt) = wt_opt {
             (wt, false)
         } else {
-            let p = write_temp_diff_file_with_fallback(
+            let p = crate::temp_files::write_bounded_readonly_temp_file(
                 tmp_dir, left_rel, "left", pid, seq, "left", b"",
             )?;
             (p, true)
@@ -670,7 +670,7 @@ pub(super) fn resolve_external_diff_panes(
     } else {
         let bytes =
             fetch_revision_bytes(&req.working_dir, &req.left_rev, left_rel).unwrap_or_default();
-        let p = write_temp_diff_file_with_fallback(
+        let p = crate::temp_files::write_bounded_readonly_temp_file(
             tmp_dir, left_rel, "left", pid, seq, "left", &bytes,
         )?;
         (p, true)
@@ -715,75 +715,4 @@ pub(super) fn build_winmerge_diff_args(
     args.push("/dr".to_string());
     args.push(dr.to_string());
     args
-}
-
-/// 外部 Diff 用の一時ファイルを書き込み、読み取り専用属性を付与します。
-///
-/// Primary パス（ファイル名先頭 + `MAX_PATH` 制限内）で失敗した場合は最短フォールバック名で1回リトライします。
-pub(super) fn write_temp_diff_file_with_fallback(
-    tmp_dir: &Path,
-    raw_rel_path: &str,
-    side: &str,
-    pid: u32,
-    seq: usize,
-    fallback_stem: &str,
-    bytes: &[u8],
-) -> Result<PathBuf, String> {
-    let primary = crate::temp_files::build_bounded_diff_temp_path(
-        tmp_dir,
-        raw_rel_path,
-        side,
-        pid,
-        seq,
-        fallback_stem,
-    );
-    let written = match std::fs::write(&primary, bytes) {
-        Ok(()) => primary,
-        Err(primary_err) => {
-            crate::logger::log_line(
-                "WARN",
-                &format!(
-                    "Primary temp diff file write failed ({}): {primary_err}; retrying with fallback name",
-                    primary.display()
-                ),
-            );
-            let fallback = crate::temp_files::fallback_diff_temp_path(tmp_dir, side, pid, seq);
-            std::fs::write(&fallback, bytes)
-                .map(|()| fallback.clone())
-                .map_err(|fallback_err| {
-                    format!(
-                        "Failed to write temp diff file ({}) and fallback ({}): {primary_err} / {fallback_err}",
-                        primary.display(),
-                        fallback.display()
-                    )
-                })?
-        }
-    };
-
-    match std::fs::metadata(&written) {
-        Ok(meta) => {
-            let mut perms = meta.permissions();
-            perms.set_readonly(true);
-            if let Err(e) = std::fs::set_permissions(&written, perms) {
-                crate::logger::log_line(
-                    "WARN",
-                    &format!(
-                        "Failed to set readonly on temp diff file ({}): {e}",
-                        written.display()
-                    ),
-                );
-            }
-        }
-        Err(e) => {
-            crate::logger::log_line(
-                "WARN",
-                &format!(
-                    "Failed to read metadata for temp diff file ({}): {e}",
-                    written.display()
-                ),
-            );
-        }
-    }
-
-    Ok(written)
 }

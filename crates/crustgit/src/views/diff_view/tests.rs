@@ -9,7 +9,6 @@ use super::data::{
     apply_reverse_unified_patch, apply_reverse_unified_patch_for_path, build_diff_rows,
     build_winmerge_diff_args, compute_pane_format_badges, format_winmerge_pane_label,
     has_oversized_line, load_and_compute_diff, resolve_external_diff_panes, sanitize_diff_line,
-    write_temp_diff_file_with_fallback,
 };
 use super::view::{LineNumberCache, format_line_no};
 use super::{
@@ -386,7 +385,7 @@ fn test_build_winmerge_diff_args() {
 fn test_write_temp_diff_file_with_fallback_writes_primary() {
     let base = crate::test_support::TestTempDir::new("crustgit_diff_write_test");
 
-    let written = write_temp_diff_file_with_fallback(
+    let written = crate::temp_files::write_bounded_readonly_temp_file(
         &base,
         "src/views/diff_view.rs",
         "left",

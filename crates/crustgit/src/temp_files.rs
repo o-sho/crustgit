@@ -188,6 +188,71 @@ pub fn fallback_diff_temp_path(tmp_dir: &Path, side: &str, pid: u32, seq: usize)
     tmp_dir.join(format!("{side}_{pid}_{seq}.tmp"))
 }
 
+/// 外部 Diff / Merge 用の一時ファイルを書き込み、読み取り専用属性を付与します。
+///
+/// Primary パス（ファイル名先頭 + `MAX_PATH` 制限内）で失敗した場合は最短フォールバック名で1回リトライします。
+pub fn write_bounded_readonly_temp_file(
+    tmp_dir: &Path,
+    raw_rel_path: &str,
+    side: &str,
+    pid: u32,
+    seq: usize,
+    fallback_stem: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    let primary =
+        build_bounded_diff_temp_path(tmp_dir, raw_rel_path, side, pid, seq, fallback_stem);
+    let written = match fs::write(&primary, bytes) {
+        Ok(()) => primary,
+        Err(primary_err) => {
+            crate::logger::log_line(
+                "WARN",
+                &format!(
+                    "Primary temp file write failed ({}): {primary_err}; retrying with fallback name",
+                    primary.display()
+                ),
+            );
+            let fallback = fallback_diff_temp_path(tmp_dir, side, pid, seq);
+            fs::write(&fallback, bytes)
+                .map(|()| fallback.clone())
+                .map_err(|fallback_err| {
+                    format!(
+                        "Failed to write temp file ({}) and fallback ({}): {primary_err} / {fallback_err}",
+                        primary.display(),
+                        fallback.display()
+                    )
+                })?
+        }
+    };
+
+    match fs::metadata(&written) {
+        Ok(meta) => {
+            let mut perms = meta.permissions();
+            perms.set_readonly(true);
+            if let Err(e) = fs::set_permissions(&written, perms) {
+                crate::logger::log_line(
+                    "WARN",
+                    &format!(
+                        "Failed to set readonly on temp file ({}): {e}",
+                        written.display()
+                    ),
+                );
+            }
+        }
+        Err(e) => {
+            crate::logger::log_line(
+                "WARN",
+                &format!(
+                    "Failed to read metadata for temp file ({}): {e}",
+                    written.display()
+                ),
+            );
+        }
+    }
+
+    Ok(written)
+}
+
 /// 指定ファイルを削除します。Windows 等で読み取り専用属性により削除に失敗した場合は、
 /// `readonly` を解除してから1回リトライします。
 pub fn remove_file_force(path: &Path) -> std::io::Result<()> {

@@ -334,8 +334,9 @@ fn write_external_merge_temp_files(
         ("ours", local_bytes),
         ("theirs", remote_bytes),
     ] {
-        match write_temp_merge_file_with_fallback(tmp_dir, rel_path, side, pid, seq, "merge", bytes)
-        {
+        match crate::temp_files::write_bounded_readonly_temp_file(
+            tmp_dir, rel_path, side, pid, seq, "merge", bytes,
+        ) {
             Ok(path) => created.push(path),
             Err(e) => {
                 for p in &created {
@@ -351,77 +352,6 @@ fn write_external_merge_temp_files(
         iter.next().expect("ours temp path"),
         iter.next().expect("theirs temp path"),
     ))
-}
-
-/// 外部 Merge 用の一時ファイルを書き込み、読み取り専用属性を付与します。
-///
-/// Primary パス（ファイル名先頭 + `MAX_PATH` 制限内）で失敗した場合は最短フォールバック名で1回リトライします。
-fn write_temp_merge_file_with_fallback(
-    tmp_dir: &Path,
-    raw_rel_path: &str,
-    side: &str,
-    pid: u32,
-    seq: usize,
-    fallback_stem: &str,
-    bytes: &[u8],
-) -> Result<PathBuf, String> {
-    let primary = crate::temp_files::build_bounded_diff_temp_path(
-        tmp_dir,
-        raw_rel_path,
-        side,
-        pid,
-        seq,
-        fallback_stem,
-    );
-    let written = match fs::write(&primary, bytes) {
-        Ok(()) => primary,
-        Err(primary_err) => {
-            logger::log_line(
-                "WARN",
-                &format!(
-                    "Primary temp merge file write failed ({}): {primary_err}; retrying with fallback name",
-                    primary.display()
-                ),
-            );
-            let fallback = crate::temp_files::fallback_diff_temp_path(tmp_dir, side, pid, seq);
-            fs::write(&fallback, bytes)
-                .map(|()| fallback.clone())
-                .map_err(|fallback_err| {
-                    format!(
-                        "Failed to write temp merge file ({}) and fallback ({}): {primary_err} / {fallback_err}",
-                        primary.display(),
-                        fallback.display()
-                    )
-                })?
-        }
-    };
-
-    match fs::metadata(&written) {
-        Ok(meta) => {
-            let mut perms = meta.permissions();
-            perms.set_readonly(true);
-            if let Err(e) = fs::set_permissions(&written, perms) {
-                logger::log_line(
-                    "WARN",
-                    &format!(
-                        "Failed to set readonly on temp merge file ({}): {e}",
-                        written.display()
-                    ),
-                );
-            }
-        }
-        Err(e) => {
-            logger::log_line(
-                "WARN",
-                &format!(
-                    "Failed to read metadata for temp merge file ({}): {e}",
-                    written.display()
-                ),
-            );
-        }
-    }
-
-    Ok(written)
 }
 
 #[cfg(test)]
