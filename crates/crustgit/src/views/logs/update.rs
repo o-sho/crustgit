@@ -107,10 +107,15 @@ impl LogsViewApp {
         self.rebuild_target_options_cache();
         self.ancestor_request_id += 1;
         self.action_ctrl.invalidate_cache();
+        self.header_req_id += 1;
+        let header_req_id = self.header_req_id;
         let wd = self.working_dir.clone();
         let header_task = Task::perform(
             async move { fetch_logs_header_snapshot(&wd) },
-            Message::HeaderLoaded,
+            move |snap| Message::HeaderLoaded {
+                req_id: header_req_id,
+                snap,
+            },
         );
         let logs_task = self.trigger_fetch_logs(true);
         Task::batch([header_task, logs_task])
@@ -406,7 +411,11 @@ impl LogsViewApp {
                 self.context_menu = None;
                 return self.trigger_refresh_all();
             }
-            Message::HeaderLoaded(snap) => {
+            Message::HeaderLoaded { req_id, snap } => {
+                // 古いリクエストの結果は無視する
+                if req_id != self.header_req_id {
+                    return Task::none();
+                }
                 // 初回起動時（target_ref == "HEAD"）は非 Detached 時のみ現在のブランチ名へ自動解決する
                 if self.target_ref == "HEAD" && !snap.is_detached && !snap.current_branch.is_empty()
                 {
@@ -688,14 +697,17 @@ impl LogsViewApp {
                 ]);
             }
             Message::CommitRightClicked(idx) => {
+                let selection_changed = !self.commit_selection.is_selected(idx);
                 self.commit_selection.handle_right_click(idx);
                 self.context_menu = Some(ContextMenuState::Commit {
                     pos: load_last_cursor().unwrap_or(Point::ORIGIN),
                 });
-                return Task::batch([
-                    self.trigger_fetch_selected_files(),
-                    self.trigger_refresh_ancestor_cache(),
-                ]);
+                if selection_changed {
+                    return Task::batch([
+                        self.trigger_fetch_selected_files(),
+                        self.trigger_refresh_ancestor_cache(),
+                    ]);
+                }
             }
             Message::FileClicked(idx) => {
                 if self.is_loading_files {
@@ -1182,6 +1194,7 @@ impl LogsViewApp {
                         let initial_dir = crate::git::command::strip_unc_prefix(&self.working_dir);
                         let title = tr(self.lang, TextKey::ExportSelectFolderTitle).to_string();
                         let full_hash = newest.full_hash.clone();
+                        self.is_picking_export_folder = true;
                         return Task::perform(
                             async move { pick_export_folder(&initial_dir, &title) },
                             move |dest_dir| Message::ExportFolderPicked {
@@ -1198,6 +1211,7 @@ impl LogsViewApp {
                 paths,
                 dest_dir,
             } => {
+                self.is_picking_export_folder = false;
                 let Some(dest_dir) = dest_dir else {
                     return Task::none();
                 };
@@ -1323,6 +1337,7 @@ impl LogsViewApp {
                     match out {
                         LogsActionOutcome::SwitchBranchAndRefresh { branch, result } => {
                             self.target_ref = branch;
+                            self.saved_filters = None;
                             self.result_modal = Some(ResultModalState::new(result));
                             tasks.push(self.trigger_refresh_all());
                         }

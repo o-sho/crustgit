@@ -218,7 +218,10 @@ pub enum Message {
     /// ヘッダー情報とコミットログを強制再読み込みする（F5 / 更新ボタン）。
     Refresh,
     /// ヘッダースナップショット（現在ブランチ・ブランチ一覧等）の非同期取得完了。
-    HeaderLoaded(LogsHeaderSnapshot),
+    HeaderLoaded {
+        req_id: u64,
+        snap: LogsHeaderSnapshot,
+    },
     /// コミットログ一覧および同期状態の非同期取得完了。
     LogsLoaded {
         req_id: u64,
@@ -484,10 +487,14 @@ pub struct LogsViewApp {
     is_loading_logs: bool,
     /// 変更ファイル一覧の非同期読み込み中フラグ。
     is_loading_files: bool,
+    /// エクスポート先フォルダ選択ダイアログ表示中フラグ。
+    is_picking_export_folder: bool,
     /// 非同期エクスポート処理の実行中フラグ。
     is_exporting: bool,
     /// `Copy Details` の非同期一括取得処理の実行中フラグ。
     is_copying_details: bool,
+    /// ヘッダー取得リクエストの世代 ID（古いレスポンス破棄用）。
+    header_req_id: u64,
     /// コミットログ取得リクエストの世代 ID（古いレスポンス破棄用）。
     logs_req_id: u64,
     /// 変更ファイル取得リクエストの世代 ID（古いレスポンス破棄用）。
@@ -591,8 +598,10 @@ impl LogsViewApp {
             multi_include_parent: false,
             is_loading_logs: true,
             is_loading_files: false,
+            is_picking_export_folder: false,
             is_exporting: false,
             is_copying_details: false,
+            header_req_id: 0,
             logs_req_id: 0,
             files_req_id: 0,
             action_ctrl: LogsActionController::new(),
@@ -720,7 +729,10 @@ impl LogsViewApp {
 
     /// 履歴改変アクション・エクスポート・詳細コピー処理が実行中かを返します。
     fn is_busy(&self) -> bool {
-        self.action_ctrl.is_busy() || self.is_exporting || self.is_copying_details
+        self.action_ctrl.is_busy()
+            || self.is_picking_export_folder
+            || self.is_exporting
+            || self.is_copying_details
     }
 }
 

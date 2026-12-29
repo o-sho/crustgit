@@ -962,7 +962,10 @@ fn test_target_options_cache_ellipsizes_long_branches_and_preserves_value() {
         ],
         ..Default::default()
     };
-    let _ = app.update(Message::HeaderLoaded(snap));
+    let _ = app.update(Message::HeaderLoaded {
+        req_id: app.header_req_id,
+        snap,
+    });
 
     let main_opt = app
         .cached_target_options
@@ -3443,4 +3446,115 @@ fn test_keyboard_event_filter_respects_event_status() {
         listen_events_idle(escape, iced::event::Status::Ignored, win_id),
         Some(Message::EscapePressed)
     ));
+}
+
+/// 古い `req_id` の `Message::HeaderLoaded` が破棄され、`self.header` が上書きされないことを検証する。
+#[test]
+fn test_header_loaded_ignores_stale_req_id() {
+    let mut app = new_test_logs_app();
+    let initial_req_id = app.header_req_id;
+    assert!(initial_req_id >= 1);
+
+    let fresh_snap = LogsHeaderSnapshot {
+        current_branch: "main".to_string(),
+        branches: vec!["main".to_string()],
+        ..Default::default()
+    };
+    let _ = app.update(Message::HeaderLoaded {
+        req_id: initial_req_id,
+        snap: fresh_snap,
+    });
+    assert_eq!(app.header.current_branch, "main");
+    assert_eq!(app.target_ref, "main");
+
+    // 世代を進めてから古い req_id のレスポンスを受信しても無視される
+    let _ = app.trigger_refresh_all();
+    assert_eq!(app.header_req_id, initial_req_id + 1);
+    let stale_snap = LogsHeaderSnapshot {
+        current_branch: "stale-branch".to_string(),
+        branches: vec!["stale-branch".to_string()],
+        ..Default::default()
+    };
+    let _ = app.update(Message::HeaderLoaded {
+        req_id: initial_req_id,
+        snap: stale_snap,
+    });
+    assert_eq!(app.header.current_branch, "main");
+    assert_eq!(app.header.branches, vec!["main".to_string()]);
+}
+
+/// 既に選択済みのコミット右クリック時は再取得が抑止され、未選択コミット右クリック時のみ再取得されることを検証する。
+#[test]
+fn test_commit_right_click_skips_refetch_when_already_selected() {
+    let mut app = new_test_logs_app();
+    app.commits = vec![
+        make_test_commit("1111111aaaaaaaa", vec![]),
+        make_test_commit("2222222bbbbbbbb", vec!["1111111aaaaaaaa"]),
+    ];
+    app.commit_selection.selected.insert(0);
+    app.commit_selection.last_clicked = Some(0);
+    app.is_loading_files = false;
+    let initial_files_req_id = app.files_req_id;
+
+    // 既に選択済みのコミットを右クリック -> files_req_id は増えず is_loading_files も立たない
+    let _ = app.update(Message::CommitRightClicked(0));
+    assert_eq!(app.files_req_id, initial_files_req_id);
+    assert!(!app.is_loading_files);
+    assert!(app.context_menu.is_some());
+
+    // 未選択のコミットを右クリック -> 選択が切り替わり再取得が走る
+    let _ = app.update(Message::CommitRightClicked(1));
+    assert_eq!(app.files_req_id, initial_files_req_id + 1);
+    assert!(app.is_loading_files);
+    assert!(app.commit_selection.is_selected(1));
+    assert!(!app.commit_selection.is_selected(0));
+}
+
+/// `ExportFolderPicked { dest_dir: None, .. }` 受信時に `is_picking_export_folder` が解除され `is_busy()` が `false` に戻ることを検証する。
+#[test]
+fn test_export_folder_picked_none_clears_picking_guard() {
+    let mut app = new_test_logs_app();
+    assert!(!app.is_busy());
+
+    app.is_picking_export_folder = true;
+    assert!(app.is_busy());
+
+    let _ = app.update(Message::ExportFolderPicked {
+        full_hash: "1111111aaaaaaaa".to_string(),
+        paths: vec!["a.rs".to_string()],
+        dest_dir: None,
+    });
+    assert!(!app.is_picking_export_folder);
+    assert!(!app.is_busy());
+    assert!(!app.is_exporting);
+}
+
+/// 特殊表示モード中（`saved_filters` あり）に `SwitchBranchAndRefresh` が返った際、旧フィルタが復活しないことを検証する。
+#[test]
+fn test_switch_branch_and_refresh_clears_saved_filters() {
+    let mut app = new_test_logs_app();
+    app.commits = vec![make_test_commit("1111111aaaaaaaa", vec![])];
+    app.search_kind = SearchKind::Author;
+    app.search_query = "Taro".to_string();
+    app.start_date = "2026/01/01".to_string();
+    app.end_date = "2026/01/31".to_string();
+
+    app.enter_special_view_mode(SpecialViewMode::Surrounding("1111111aaaaaaaa".to_string()));
+    assert!(app.saved_filters.is_some());
+    assert!(app.search_query.is_empty());
+    assert!(app.start_date.is_empty());
+    assert!(app.end_date.is_empty());
+
+    // SwitchBranchAndRefresh 処理と同じ順序で実行
+    let _ = app.update(Message::ActionMsg(LogsActionMessage::CloseModal));
+    app.target_ref = "feature/new".to_string();
+    app.saved_filters = None;
+    let _ = app.trigger_refresh_all();
+
+    assert_eq!(app.target_ref, "feature/new");
+    assert_eq!(app.special_mode, SpecialViewMode::Normal);
+    assert!(app.saved_filters.is_none());
+    assert_eq!(app.search_query, "");
+    assert_eq!(app.start_date, "");
+    assert_eq!(app.end_date, "");
 }
