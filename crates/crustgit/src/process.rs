@@ -126,15 +126,89 @@ where
     })
 }
 
-/// 指定されたパスを OS のファイラ（Windows: `explorer.exe` / 非 Windows: `xdg-open`）で開きます。
+/// Windows の `SHOpenFolderAndSelectItems` を使ってエクスプローラーでファイルを選択表示します。
 ///
-/// `select_file` が `true` の場合、Windows では `/select,<path>` でファイルを選択し、
+/// 成功した場合は `true`、COM 初期化失敗・`pidl` 生成失敗・API エラーの場合は `false` を返します。
+#[cfg(target_os = "windows")]
+fn try_sh_open_folder_and_select_item(normalized: &str) -> bool {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::{null, null_mut};
+
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
+    const S_OK: i32 = 0;
+    const S_FALSE: i32 = 1;
+    const RPC_E_CHANGED_MODE: i32 = 0x8001_0106_u32 as i32;
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: u32) -> i32;
+        fn CoUninitialize();
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ILCreateFromPathW(psz_path: *const u16) -> *mut c_void;
+        fn ILFree(pidl: *mut c_void);
+        fn SHOpenFolderAndSelectItems(
+            pidl_folder: *const c_void,
+            cidl: u32,
+            apidl: *const *const c_void,
+            dw_flags: u32,
+        ) -> i32;
+    }
+
+    let wide: Vec<u16> = OsStr::new(normalized)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    let co_hr = unsafe {
+        CoInitializeEx(
+            null_mut(),
+            COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
+        )
+    };
+    let need_uninit = match co_hr {
+        S_OK | S_FALSE => true,
+        RPC_E_CHANGED_MODE => false,
+        _ => return false,
+    };
+    let _com_guard = ComGuard(need_uninit);
+
+    let pidl = unsafe { ILCreateFromPathW(wide.as_ptr()) };
+    if pidl.is_null() {
+        return false;
+    }
+
+    let hr = unsafe { SHOpenFolderAndSelectItems(pidl, 0, null(), 0) };
+    unsafe { ILFree(pidl) };
+    hr >= 0
+}
+
+/// 指定されたパスを OS のファイラ（Windows: Shell API / `explorer.exe` / 非 Windows: `xdg-open`）で開きます。
+///
+/// `select_file` が `true` の場合、Windows ではまず `SHOpenFolderAndSelectItems` でファイルを選択表示し、
+/// 失敗した場合は `/select,<path>` 付きの `explorer.exe` 起動へフォールバックします。
 /// 非 Windows では親ディレクトリを開きます。
 pub fn open_in_explorer(path: &Path, select_file: bool) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
         let clean = strip_unc_prefix(path);
         let normalized = clean.to_string_lossy().replace('/', "\\");
+        if select_file && try_sh_open_folder_and_select_item(&normalized) {
+            return Ok(());
+        }
         let Some(root) =
             std::env::var_os("SystemRoot").filter(|r| !r.is_empty() && Path::new(r).is_absolute())
         else {
