@@ -342,21 +342,55 @@ fn truncate_middle(s: &str, max_chars: usize) -> String {
     format!("{head}...{tail}")
 }
 
-/// 大文字・小文字のみのリネーム時に既存ファイルと衝突しない一時退避パスを生成します。
-fn find_unique_temp_rename_path(src_abs: &Path, pid: u32) -> PathBuf {
+/// 指定ディレクトリ内で既存ファイルと衝突しない一時退避パスを生成します。
+fn find_unique_temp_rename_path_in(dir: &Path, pid: u32) -> PathBuf {
     let base = format!(".crustgit_tmp_rename_{pid}");
-    let candidate = src_abs.with_file_name(&base);
+    let candidate = dir.join(&base);
     if !candidate.exists() {
         return candidate;
     }
     let mut seq = 1u32;
     loop {
-        let candidate = src_abs.with_file_name(format!("{base}_{seq}"));
+        let candidate = dir.join(format!("{base}_{seq}"));
         if !candidate.exists() {
             return candidate;
         }
         seq = seq.saturating_add(1);
     }
+}
+
+/// 大文字・小文字のみのリネーム時に既存ファイルと衝突しない一時退避パスを生成します。
+fn find_unique_temp_rename_path(src_abs: &Path, pid: u32) -> PathBuf {
+    let dir = src_abs.parent().unwrap_or_else(|| Path::new(""));
+    find_unique_temp_rename_path_in(dir, pid)
+}
+
+/// スラッシュ区切り相対パスの親ディレクトリ部分を返します（ルート直下は空文字列）。
+fn rel_parent(path: &str) -> &str {
+    path.rsplit_once('/')
+        .map(|(parent, _)| parent)
+        .unwrap_or("")
+}
+
+/// 親ディレクトリを `working_dir` 手前まで再帰的に作成し、新規作成したディレクトリ一覧を返します。
+fn create_missing_parent_dirs(working_dir: &Path, dest_abs: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut created_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(parent) = dest_abs.parent()
+        && !parent.exists()
+    {
+        let mut cur = Some(parent);
+        while let Some(dir) = cur {
+            if dir.exists() || dir == working_dir {
+                break;
+            }
+            created_dirs.push(dir.to_path_buf());
+            cur = dir.parent();
+        }
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            return Err(format!("Failed to create parent directory: {e}"));
+        }
+    }
+    Ok(created_dirs)
 }
 
 /// 移動先の最も近い既存祖先ディレクトリを `canonicalize` し、
@@ -379,6 +413,59 @@ fn is_within_working_dir(working_dir: &Path, dest_abs: &Path) -> bool {
     true
 }
 
+/// 親ディレクトリ部分の大文字・小文字変更を伴う未追跡アイテムの 2 段階リネームを実行します。
+/// 一時退避先を `working_dir` 直下に取ることで、空になった元の親ディレクトリを削除してから
+/// 新しい大文字・小文字の親ディレクトリを作成し、失敗時はロールバックを試みます。
+fn rename_untracked_with_parent_case_change(
+    working_dir: &Path,
+    src_abs: &Path,
+    dest_abs: &Path,
+) -> Result<(), String> {
+    let tmp_abs = find_unique_temp_rename_path_in(working_dir, std::process::id());
+    std::fs::rename(src_abs, &tmp_abs).map_err(|e| format!("Failed to rename: {e}"))?;
+
+    // 空になった元の親ディレクトリを下から順に削除する（他ファイルがある階層はそのまま残る）
+    let mut removed_old_dirs: Vec<PathBuf> = Vec::new();
+    let mut cur = src_abs.parent();
+    while let Some(dir) = cur {
+        if dir == working_dir {
+            break;
+        }
+        match std::fs::remove_dir(dir) {
+            Ok(()) => {
+                removed_old_dirs.push(dir.to_path_buf());
+                cur = dir.parent();
+            }
+            Err(_) => break,
+        }
+    }
+
+    let created_dirs = match create_missing_parent_dirs(working_dir, dest_abs) {
+        Ok(dirs) => dirs,
+        Err(e) => {
+            for dir in removed_old_dirs.iter().rev() {
+                let _ = std::fs::create_dir(dir);
+            }
+            let _ = std::fs::rename(&tmp_abs, src_abs);
+            return Err(e);
+        }
+    };
+
+    match std::fs::rename(&tmp_abs, dest_abs) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            for dir in created_dirs {
+                let _ = std::fs::remove_dir(&dir);
+            }
+            for dir in removed_old_dirs.iter().rev() {
+                let _ = std::fs::create_dir(dir);
+            }
+            let _ = std::fs::rename(&tmp_abs, src_abs);
+            Err(format!("Failed to rename: {e}"))
+        }
+    }
+}
+
 /// 検証済みのリネーム処理（親ディレクトリ作成・`git mv` または `std::fs::rename`）を実行します。
 fn perform_rename_sync(
     working_dir: &Path,
@@ -387,24 +474,17 @@ fn perform_rename_sync(
     is_case_rename: bool,
 ) -> Result<(), String> {
     let dest_abs = working_dir.join(target);
-    let mut created_dirs: Vec<PathBuf> = Vec::new();
-    if let Some(parent) = dest_abs.parent()
-        && !parent.exists()
-    {
-        let mut cur = Some(parent);
-        while let Some(dir) = cur {
-            if dir.exists() || dir == working_dir {
-                break;
-            }
-            created_dirs.push(dir.to_path_buf());
-            cur = dir.parent();
-        }
-        if let Err(e) = std::fs::create_dir_all(parent) {
-            return Err(format!("Failed to create parent directory: {e}"));
-        }
+    let is_parent_case_rename = is_case_rename && rel_parent(old_rel_path) != rel_parent(target);
+    let tracked = is_path_tracked(working_dir, old_rel_path);
+
+    if !tracked && is_parent_case_rename {
+        let src_abs = working_dir.join(old_rel_path);
+        return rename_untracked_with_parent_case_change(working_dir, &src_abs, &dest_abs);
     }
 
-    let result = if is_path_tracked(working_dir, old_rel_path) {
+    let created_dirs = create_missing_parent_dirs(working_dir, &dest_abs)?;
+
+    let result = if tracked {
         let mut cmd = GitRepo::new(working_dir).command(false);
         cmd.args(["mv", "-f", "--", old_rel_path, target])
             .stdin(Stdio::null());
@@ -625,6 +705,60 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, vec!["Foo.txt".to_string()]);
+    }
+
+    /// 未追跡ファイルの親ディレクトリ名を含む大文字・小文字のみの変更（`sub/foo.txt` → `Sub/foo.txt`）が
+    /// 正しくリネームされ、空になった元の親ディレクトリが残らないことを検証する。
+    #[test]
+    fn test_execute_rename_untracked_parent_dir_case_rename() {
+        let dir = TestTempDir::new("crustgit_rename_untracked_parent_case");
+        let old_dir = dir.join("sub");
+        std::fs::create_dir(&old_dir).unwrap();
+        let src = old_dir.join("foo.txt");
+        std::fs::write(&src, "parent case content").unwrap();
+
+        let mut view = RenameView::new(dir.to_path_buf(), src);
+        let _ = view.update(Message::NewPathChanged("Sub/foo.txt".to_string()));
+
+        assert!(view.execute_rename_inner(false));
+        assert!(view.error_msg.is_none());
+
+        let dst = dir.join("Sub/foo.txt");
+        assert!(dst.exists());
+        assert_eq!(
+            std::fs::read_to_string(&dst).unwrap(),
+            "parent case content"
+        );
+        let root_names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(root_names, vec!["Sub".to_string()]);
+    }
+
+    /// 親ディレクトリに別ファイルが存在する状態で大文字・小文字のみのリネームを行った場合でも、
+    /// 別ファイルが失われず対象ファイルがリネームされることを検証する。
+    #[test]
+    fn test_execute_rename_untracked_parent_dir_case_rename_with_sibling() {
+        let dir = TestTempDir::new("crustgit_rename_untracked_parent_case_sibling");
+        let old_dir = dir.join("sub");
+        std::fs::create_dir(&old_dir).unwrap();
+        let src = old_dir.join("foo.txt");
+        let sibling = old_dir.join("keep.txt");
+        std::fs::write(&src, "moved").unwrap();
+        std::fs::write(&sibling, "keep").unwrap();
+
+        let mut view = RenameView::new(dir.to_path_buf(), src);
+        let _ = view.update(Message::NewPathChanged("Sub/foo.txt".to_string()));
+
+        assert!(view.execute_rename_inner(false));
+        assert!(view.error_msg.is_none());
+
+        let dst = dir.join("Sub/foo.txt");
+        assert!(dst.exists());
+        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "moved");
+        assert!(sibling.exists());
+        assert_eq!(std::fs::read_to_string(&sibling).unwrap(), "keep");
     }
 
     /// Git 追跡済みファイルのリネームが `git mv` で実行され、インデックス上の追跡パスも更新されることを検証する。
