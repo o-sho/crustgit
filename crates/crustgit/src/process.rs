@@ -135,7 +135,9 @@ pub fn open_in_explorer(path: &Path, select_file: bool) -> std::io::Result<()> {
     {
         let clean = strip_unc_prefix(path);
         let normalized = clean.to_string_lossy().replace('/', "\\");
-        let Some(root) = std::env::var_os("SystemRoot") else {
+        let Some(root) =
+            std::env::var_os("SystemRoot").filter(|r| !r.is_empty() && Path::new(r).is_absolute())
+        else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "SystemRoot environment variable is not set",

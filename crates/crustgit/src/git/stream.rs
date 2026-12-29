@@ -39,7 +39,9 @@ impl StreamCancelHandle {
                 {
                     use std::os::windows::process::CommandExt;
                     const CREATE_NO_WINDOW: u32 = 0x08000000;
-                    if let Some(root) = std::env::var_os("SystemRoot") {
+                    if let Some(root) = std::env::var_os("SystemRoot")
+                        .filter(|r| !r.is_empty() && Path::new(r).is_absolute())
+                    {
                         let taskkill_path = Path::new(&root).join("System32").join("taskkill.exe");
                         let pid = child.id();
                         let mut tk = std::process::Command::new(taskkill_path);

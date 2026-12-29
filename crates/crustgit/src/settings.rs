@@ -235,7 +235,8 @@ fn query_app_paths_reg(exe_name: &str) -> Option<PathBuf> {
         use std::os::windows::process::CommandExt;
         use std::process::{Command, Stdio};
 
-        let root = std::env::var_os("SystemRoot")?;
+        let root = std::env::var_os("SystemRoot")
+            .filter(|r| !r.is_empty() && Path::new(r).is_absolute())?;
         let reg_path = Path::new(&root).join("System32").join("reg.exe");
 
         for root in ["HKLM", "HKCU"] {

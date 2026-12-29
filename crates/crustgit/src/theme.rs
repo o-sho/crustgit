@@ -89,7 +89,9 @@ pub fn detect_os_theme() -> ResolvedTheme {
             use std::path::Path;
             use std::process::{Command, Stdio};
 
-            let Some(root) = std::env::var_os("SystemRoot") else {
+            let Some(root) = std::env::var_os("SystemRoot")
+                .filter(|r| !r.is_empty() && Path::new(r).is_absolute())
+            else {
                 return ResolvedTheme::Dark;
             };
             let reg_path = Path::new(&root).join("System32").join("reg.exe");

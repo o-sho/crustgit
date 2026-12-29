@@ -302,7 +302,11 @@ fn is_windows_root_path(arg: &str) -> bool {
         return true;
     }
     if let Some(rest) = arg.strip_prefix(r"\\?\") {
-        if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case(r"UNC\") {
+        if rest
+            .as_bytes()
+            .get(..4)
+            .is_some_and(|p| p.eq_ignore_ascii_case(br"UNC\"))
+        {
             return is_unc_share_root_str(&rest[4..]);
         }
         return is_drive_root_str(rest);
@@ -566,6 +570,8 @@ mod tests {
             quote_windows_arg(r#"C:\dir\a"b\c\"d"#),
             r#""C:\dir\a\"b\c\\\"d""#
         );
+        // マルチバイト UTF-8 文字を含む拡張パスでスライス境界パニックしないこと
+        assert_eq!(quote_windows_arg(r"\\?\ああ"), r#""\\?\ああ""#);
     }
 
     #[test]
@@ -578,6 +584,40 @@ mod tests {
         assert_eq!(
             args,
             r#"changes "C:\Projects\my-repo" "C:\Projects\my-repo\src""#
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_format_cli_args_wide() {
+        let to_string = |buf: Vec<u16>| {
+            assert_eq!(buf.last(), Some(&0));
+            String::from_utf16(&buf[..buf.len() - 1]).unwrap()
+        };
+
+        assert_eq!(
+            to_string(format_cli_args_wide(
+                CrustAction::Changes,
+                Path::new(r"C:\"),
+                Path::new(r"\\server\share\"),
+            )),
+            r#"changes "C:\\" "\\server\share\\""#
+        );
+        assert_eq!(
+            to_string(format_cli_args_wide(
+                CrustAction::Logs,
+                Path::new(r"\\?\C:\"),
+                Path::new(r"\\?\UNC\server\share\"),
+            )),
+            r#"logs "\\?\C:\\" "\\?\UNC\server\share\\""#
+        );
+        assert_eq!(
+            to_string(format_cli_args_wide(
+                CrustAction::Blame,
+                Path::new(r"C:\My Projects\repo\"),
+                Path::new(r#"C:\dir\a"b\c\"d"#),
+            )),
+            r#"blame "C:\My Projects\repo" "C:\dir\a\"b\c\\\"d""#
         );
     }
 }
