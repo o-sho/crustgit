@@ -86,12 +86,13 @@ pub fn detect_os_theme() -> ResolvedTheme {
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
-            use std::path::{Path, PathBuf};
+            use std::path::Path;
             use std::process::{Command, Stdio};
 
-            let reg_path = std::env::var_os("SystemRoot")
-                .map(|root| Path::new(&root).join("System32").join("reg.exe"))
-                .unwrap_or_else(|| PathBuf::from("reg.exe"));
+            let Some(root) = std::env::var_os("SystemRoot") else {
+                return ResolvedTheme::Dark;
+            };
+            let reg_path = Path::new(&root).join("System32").join("reg.exe");
             let mut cmd = Command::new(reg_path);
             cmd.args([
                 "query",
