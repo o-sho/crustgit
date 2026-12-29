@@ -24,8 +24,9 @@ use windows::Win32::System::Ole::{CF_HDROP, ReleaseStgMedium};
 use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    CMF_DEFAULTONLY, CMINVOKECOMMANDINFO, DragQueryFileW, GPFIDL_DEFAULT, HDROP, IContextMenu,
-    IContextMenu_Impl, IShellExtInit, IShellExtInit_Impl, SHGetPathFromIDListEx, ShellExecuteW,
+    CMF_DEFAULTONLY, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, DragQueryFileW, GPFIDL_DEFAULT,
+    HDROP, IContextMenu, IContextMenu_Impl, IShellExtInit, IShellExtInit_Impl, SEE_MASK_UNICODE,
+    SHGetPathFromIDListEx, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, DestroyMenu, HMENU, InsertMenuItemW, InsertMenuW, MENU_ITEM_MASK,
@@ -498,8 +499,19 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             if pici.is_null() {
                 return Err(Error::from(E_INVALIDARG));
             }
+            let cb_size = unsafe { (*pici).cbSize };
+            if cb_size < std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32 {
+                return Err(Error::from(E_INVALIDARG));
+            }
             let ici = unsafe { &*pici };
-            let verb = ici.lpVerb.0 as usize;
+            let verb = if cb_size >= std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32
+                && (ici.fMask & SEE_MASK_UNICODE) != 0
+            {
+                let ici_ex = unsafe { &*(pici as *const CMINVOKECOMMANDINFOEX) };
+                ici_ex.lpVerbW.0 as usize
+            } else {
+                ici.lpVerb.0 as usize
+            };
 
             if (verb >> 16) != 0 {
                 return Err(Error::from(E_INVALIDARG));
