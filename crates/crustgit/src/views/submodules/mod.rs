@@ -100,8 +100,6 @@ pub enum Message {
     RunUpdate,
     /// キーボード修飾キー（Ctrl / Shift / Command 等）の状態変化。
     ModifiersChanged(Modifiers),
-    /// マウスカーソル移動（右クリックメニューの表示位置特定用）。
-    CursorMoved(Point),
     /// ウィンドウリサイズイベント（メニュー位置クランプ用に記録）。
     WindowResized(Size),
     /// Ctrl+A / Cmd+A による全行選択。
@@ -132,8 +130,6 @@ pub struct SubmodulesView {
     pub(super) sel: SelectionState,
     /// 現在の修飾キー押下状態。
     pub(super) modifiers: Modifiers,
-    /// 現在のマウスカーソル座標。
-    pub(super) cursor_position: Point,
     /// 現在のウィンドウサイズ（メニュー位置クランプ用）。
     pub(super) window_size: Size,
     /// 表示中のコンテキストメニュー状態（非表示時は `None`）。
@@ -157,7 +153,6 @@ impl SubmodulesView {
             recursive: true,
             sel: SelectionState::default(),
             modifiers: Modifiers::empty(),
-            cursor_position: Point::ORIGIN,
             window_size: Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             context_menu: None,
             error_dialog: None,

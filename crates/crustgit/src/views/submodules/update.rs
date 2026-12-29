@@ -130,7 +130,7 @@ impl SubmodulesView {
             Message::RowRightClicked(idx) => {
                 self.sel.handle_right_click(idx);
                 self.context_menu = Some(ContextMenuState {
-                    position: self.cursor_position,
+                    position: crate::views::load_last_cursor().unwrap_or(iced::Point::ORIGIN),
                     entry_index: idx,
                 });
             }
@@ -191,12 +191,9 @@ impl SubmodulesView {
                 self.context_menu = None;
                 return self.launch_submodule_update(true);
             }
-            // 修飾キー状態・カーソル位置・ウィンドウ位置/サイズの更新
+            // 修飾キー状態・ウィンドウサイズの更新
             Message::ModifiersChanged(mods) => {
                 self.modifiers = mods;
-            }
-            Message::CursorMoved(pos) => {
-                self.cursor_position = pos;
             }
             Message::WindowResized(size) => {
                 self.window_size = size;
@@ -258,7 +255,8 @@ impl SubmodulesView {
                 Some(Message::ModifiersChanged(m))
             }
             iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-                Some(Message::CursorMoved(position))
+                crate::views::store_last_cursor(position);
+                None
             }
             iced::Event::Window(iced::window::Event::Resized(size)) => {
                 Some(Message::WindowResized(size))
