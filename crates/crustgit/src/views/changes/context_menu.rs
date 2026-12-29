@@ -17,7 +17,8 @@ impl ChangesApp {
         &'a self,
         menu: &'a ContextMenuState,
     ) -> Element<'a, Message> {
-        let mut items = Column::new().spacing(2).width(210.0);
+        let lang = self.lang();
+        let mut items = Column::new().spacing(2).width(225.0);
         let mut item_count = 0usize;
         let mut sep_count = 0usize;
 
@@ -56,20 +57,20 @@ impl ChangesApp {
                 }
                 items = items.push(icon_menu_button(
                     icons::FILE_DIRECTORY,
-                    "Open in Explorer",
+                    tr(lang, TextKey::MenuOpenInExplorer),
                     Message::MenuOpenInExplorer(p),
                 ));
                 *count += 1;
             }
             items = items.push(icon_menu_button(
                 icons::CONTENT_COPY,
-                "Copy Full Path",
+                tr(lang, TextKey::MenuCopyFullPath),
                 Message::MenuCopyFullPath(menu.paths.clone()),
             ));
             *count += 1;
             items = items.push(icon_menu_button(
                 icons::CONTENT_COPY,
-                "Copy Relative Path",
+                tr(lang, TextKey::MenuCopyRelativePath),
                 Message::MenuCopyRelativePath(menu.paths.clone()),
             ));
             *count += 1;
@@ -94,14 +95,14 @@ impl ChangesApp {
                 if !self.busy {
                     let is_rebasing = self.snapshot.special_status == Some(SpecialStatus::Rebasing);
                     let ours_label = if is_rebasing {
-                        "Resolve Ours (Upstream)"
+                        tr(lang, TextKey::MenuResolveOursUpstream)
                     } else {
-                        "Resolve Ours"
+                        tr(lang, TextKey::MenuResolveOurs)
                     };
                     let theirs_label = if is_rebasing {
-                        "Resolve Theirs (Current)"
+                        tr(lang, TextKey::MenuResolveTheirsCurrent)
                     } else {
-                        "Resolve Theirs"
+                        tr(lang, TextKey::MenuResolveTheirs)
                     };
                     items = items.push(icon_menu_button(
                         icons::ARROW_LEFT,
@@ -121,7 +122,7 @@ impl ChangesApp {
                     ));
                     items = items.push(icon_menu_button(
                         icons::CHECK,
-                        "Resolve Current",
+                        tr(lang, TextKey::MenuResolveCurrent),
                         Message::MenuResolve {
                             mode: ResolveMode::Current,
                             paths: menu.paths.clone(),
@@ -158,7 +159,7 @@ impl ChangesApp {
                         sep_count += 1;
                         items = items.push(icon_menu_button(
                             icons::TRASH,
-                            "Delete",
+                            tr(lang, TextKey::DeleteButton),
                             Message::MenuDeleteConfirm {
                                 section: menu.section,
                                 paths: menu.paths.clone(),
@@ -213,7 +214,7 @@ impl ChangesApp {
                         sep_count += 1;
                         items = items.push(icon_menu_button(
                             icons::TRASH,
-                            "Delete",
+                            tr(lang, TextKey::DeleteButton),
                             Message::MenuDeleteConfirm {
                                 section: menu.section,
                                 paths: menu.paths.clone(),
@@ -240,7 +241,7 @@ impl ChangesApp {
                     sep_count += 1;
                     items = items.push(icon_menu_button(
                         icons::TRASH,
-                        "Delete",
+                        tr(lang, TextKey::DeleteButton),
                         Message::MenuDeleteConfirm {
                             section: menu.section,
                             paths: menu.paths.clone(),
@@ -264,7 +265,7 @@ impl ChangesApp {
             ..Default::default()
         });
 
-        let menu_w = 218.0_f32;
+        let menu_w = 233.0_f32;
         let menu_h = (item_count as f32) * 28.0 + (sep_count as f32) * 9.0 + 12.0;
         let max_x = (self.window_size.width - menu_w - 8.0).max(4.0);
         let max_y = (self.window_size.height - menu_h - 8.0).max(4.0);

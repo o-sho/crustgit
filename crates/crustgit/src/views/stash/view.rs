@@ -305,7 +305,7 @@ impl StashManagerState {
         let mut layers: Vec<Element<'_, StashManagerMsg>> = vec![base];
 
         if let Some(menu) = &self.context_menu {
-            layers.push(self.view_context_menu(menu));
+            layers.push(self.view_context_menu(menu, lang));
         }
 
         // サブダイアログ表示中（親画面の上に重ねて表示し、イベントをブロックする）
@@ -435,7 +435,11 @@ impl StashManagerState {
 
     /// 右クリックコンテキストメニュー（Stash 用 / File 用）を描画します。
     /// ウィンドウ端からはみ出さないように座標をクランプし、メニュー外クリックで閉じます。
-    fn view_context_menu(&self, menu: &StashContextMenu) -> Element<'_, StashManagerMsg> {
+    fn view_context_menu(
+        &self,
+        menu: &StashContextMenu,
+        lang: Lang,
+    ) -> Element<'_, StashManagerMsg> {
         let busy = self.loading_list || self.loading_action;
         let mut items = column![].spacing(2).width(190.0);
 
@@ -456,7 +460,7 @@ impl StashManagerState {
                         .push(rule::horizontal(1))
                         .push(icon_menu_button(
                             icons::GIT_BRANCH,
-                            "Create branch...",
+                            tr(lang, TextKey::MenuCreateBranchFromStash),
                             StashManagerMsg::ContextCreateBranch(idx),
                         ))
                         .push(rule::horizontal(1))

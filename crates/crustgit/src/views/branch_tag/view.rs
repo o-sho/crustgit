@@ -10,8 +10,8 @@ use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use crate::fonts::{ICON_FONT, icons};
 use crate::i18n::{
-    TextKey, tr, tr_behind_warning, tr_delete_branch_confirm, tr_fetch_all_branches_confirm,
-    tr_force_delete_branch_confirm, tr_use_upstream_latest,
+    Lang, TextKey, tr, tr_behind_warning, tr_delete_branch_confirm, tr_fetch_all_branches_confirm,
+    tr_force_delete_branch_confirm, tr_merge_into_branch, tr_use_upstream_latest,
 };
 use crate::views::components::table_utils::ellipsized_text;
 use crate::views::{badge_container, icon_menu_button};
@@ -627,7 +627,7 @@ impl BranchTagView {
         locked: bool,
     ) -> Element<'a, Message> {
         let busy = locked || self.loading;
-        let mut items = Column::new().spacing(2).width(260.0);
+        let mut items = Column::new().spacing(2).width(280.0);
 
         if locked {
             items = items
@@ -674,7 +674,7 @@ impl BranchTagView {
                     };
                     items = items.push(menu_item(
                         icons::GIT_BRANCH,
-                        "Create new branch...",
+                        tr(self.lang, TextKey::MenuCreateNewBranch),
                         (!busy).then(|| Message::OpenCreateBranch {
                             base_ref: format!("refs/heads/{}", item.name),
                             behind_upstream,
@@ -710,7 +710,7 @@ impl BranchTagView {
                     };
                     items = items.push(menu_item(icons::CLOUD_UPLOAD, "Push...", push_msg));
 
-                    let merge_label = merge_into_label(current_branch);
+                    let merge_label = merge_into_label(self.lang, current_branch);
                     let can_merge = !item.is_current && current_branch.is_some() && !busy;
                     items = items.push(menu_item(
                         icons::MERGE,
@@ -726,12 +726,12 @@ impl BranchTagView {
 
                     items = items.push(menu_item(
                         icons::CONTENT_COPY,
-                        "Copy Name",
+                        tr(self.lang, TextKey::MenuCopyName),
                         Some(Message::CopyName(item.name.clone())),
                     ));
                     items = items.push(menu_item(
                         icons::CONTENT_COPY,
-                        "Copy Commit Info",
+                        tr(self.lang, TextKey::MenuCopyCommitInfo),
                         Some(Message::CopyCommitInfo(format!("refs/heads/{}", item.name))),
                     ));
 
@@ -743,14 +743,14 @@ impl BranchTagView {
                         && !busy;
                     items = items.push(menu_item(
                         icons::PENCIL,
-                        "Rename",
+                        tr(self.lang, TextKey::MenuRename),
                         can_rename.then(|| Message::OpenRenameBranch(item.name.clone())),
                     ));
 
                     let can_delete = !item.is_current && !busy;
                     items = items.push(menu_item(
                         icons::TRASH,
-                        "Delete",
+                        tr(self.lang, TextKey::DeleteButton),
                         can_delete.then(|| Message::RequestDeleteLocalBranch(item.name.clone())),
                     ));
                 }
@@ -774,7 +774,7 @@ impl BranchTagView {
                     let can_track = !already_tracked_or_exists && !busy;
                     items = items.push(menu_item(
                         icons::SWAP_HORIZONTAL,
-                        "Switch (Create local track)",
+                        tr(self.lang, TextKey::MenuSwitchCreateLocalTrack),
                         can_track.then(|| Message::SwitchRemote(item.name.clone())),
                     ));
                     items = items.push(menu_item(
@@ -786,7 +786,7 @@ impl BranchTagView {
                     ));
                     items = items.push(menu_item(
                         icons::GIT_BRANCH,
-                        "Create new branch...",
+                        tr(self.lang, TextKey::MenuCreateNewBranch),
                         (!busy).then(|| Message::OpenCreateBranch {
                             base_ref: format!("refs/remotes/{}", item.name),
                             behind_upstream: None,
@@ -794,7 +794,7 @@ impl BranchTagView {
                         }),
                     ));
 
-                    let merge_label = merge_into_label(current_branch);
+                    let merge_label = merge_into_label(self.lang, current_branch);
                     items = items.push(menu_item(
                         icons::MERGE,
                         merge_label,
@@ -810,12 +810,12 @@ impl BranchTagView {
 
                     items = items.push(menu_item(
                         icons::CONTENT_COPY,
-                        "Copy Name",
+                        tr(self.lang, TextKey::MenuCopyName),
                         Some(Message::CopyName(item.name.clone())),
                     ));
                     items = items.push(menu_item(
                         icons::CONTENT_COPY,
-                        "Copy Commit Info",
+                        tr(self.lang, TextKey::MenuCopyCommitInfo),
                         Some(Message::CopyCommitInfo(format!(
                             "refs/remotes/{}",
                             item.name
@@ -843,7 +843,7 @@ impl BranchTagView {
                         && !busy;
                     items = items.push(menu_item(
                         icons::TRASH,
-                        "Delete",
+                        tr(self.lang, TextKey::DeleteButton),
                         can_delete_remote.then(|| Message::DeleteRemoteBranch(item.name.clone())),
                     ));
                 }
@@ -852,7 +852,7 @@ impl BranchTagView {
                 if let Some(item) = self.snapshot.tags.iter().find(|t| t.name == menu.item_name) {
                     items = items.push(menu_item(
                         icons::GIT_BRANCH,
-                        "Create new branch...",
+                        tr(self.lang, TextKey::MenuCreateNewBranch),
                         (!busy).then(|| Message::OpenCreateBranch {
                             base_ref: format!("refs/tags/{}", item.name),
                             behind_upstream: None,
@@ -866,24 +866,24 @@ impl BranchTagView {
                     ));
                     items = items.push(menu_item(
                         icons::CLOUD_UPLOAD,
-                        "Push to remote",
+                        tr(self.lang, TextKey::MenuPushToRemote),
                         (item.is_unpushed_tag && !busy)
                             .then(|| Message::PushTag(item.name.clone())),
                     ));
                     items = items.push(menu_item(
                         icons::CONTENT_COPY,
-                        "Copy Name",
+                        tr(self.lang, TextKey::MenuCopyName),
                         Some(Message::CopyName(item.name.clone())),
                     ));
                     items = items.push(menu_item(
                         icons::CONTENT_COPY,
-                        "Copy Commit Info",
+                        tr(self.lang, TextKey::MenuCopyCommitInfo),
                         Some(Message::CopyCommitInfo(format!("refs/tags/{}", item.name))),
                     ));
                     items = items.push(rule::horizontal(1));
                     items = items.push(menu_item(
                         icons::TRASH,
-                        "Delete",
+                        tr(self.lang, TextKey::DeleteButton),
                         (!busy).then(|| {
                             Message::RequestDeleteTag(item.name.clone(), item.is_unpushed_tag)
                         }),
@@ -912,7 +912,7 @@ impl BranchTagView {
         let x = menu
             .position
             .x
-            .min((self.window_size.width - 280.0).max(8.0))
+            .min((self.window_size.width - 296.0).max(8.0))
             .max(8.0);
         let y = menu
             .position
@@ -1406,10 +1406,10 @@ pub(super) fn can_push_local_branch(item: &RefItem, locked: bool) -> bool {
 }
 
 /// コンテキストメニューの「Merge into '<current>'」ラベルを生成します（長いブランチ名は中央省略）。
-fn merge_into_label(current_branch: Option<&str>) -> String {
+fn merge_into_label(lang: Lang, current_branch: Option<&str>) -> String {
     match current_branch {
-        Some(cb) => format!("Merge into '{}'", middle_ellipsis(cb, 22)),
-        None => "Merge into current".to_string(),
+        Some(cb) => tr_merge_into_branch(lang, &middle_ellipsis(cb, 22)),
+        None => tr(lang, TextKey::MenuMergeIntoCurrent).to_string(),
     }
 }
 

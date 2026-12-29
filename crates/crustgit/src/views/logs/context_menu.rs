@@ -4,6 +4,10 @@ use iced::widget::{Column, Space, column, container, mouse_area, row, rule};
 use iced::{Background, Border, Element, Length};
 
 use crate::fonts::icons;
+use crate::i18n::{
+    TextKey, tr, tr_move_to_mainline_parent, tr_move_to_merged_parent,
+    tr_move_to_merged_parent_idx, tr_move_to_parent,
+};
 use crate::settings::DiffMergeToolKind;
 use crate::views::components::styles::icon_menu_button;
 
@@ -44,7 +48,7 @@ impl LogsViewApp {
                         }
                         items = items.push(icon_menu_button(
                             icons::GIT_BRANCH,
-                            "Create new branch...",
+                            tr(self.lang, TextKey::MenuCreateNewBranch),
                             Message::OpenActionCreateBranch,
                         ));
                         if is_head_branch && self.action_ctrl.cached_all_ancestors() {
@@ -68,7 +72,7 @@ impl LogsViewApp {
                         {
                             items = items.push(icon_menu_button(
                                 icons::PENCIL,
-                                "Edit Message",
+                                tr(self.lang, TextKey::MenuEditMessage),
                                 Message::OpenActionEditMessage,
                             ));
                         }
@@ -77,13 +81,13 @@ impl LogsViewApp {
                         has_git_ops = true;
                         items = items.push(icon_menu_button(
                             icons::TAG,
-                            "Create Tag",
+                            tr(self.lang, TextKey::MenuCreateTag),
                             Message::OpenActionCreateTag,
                         ));
                         if c.refs.iter().any(|r| matches!(r, RefBadge::Tag(_))) {
                             items = items.push(icon_menu_button(
                                 icons::TRASH,
-                                "Delete Tag",
+                                tr(self.lang, TextKey::MenuDeleteTag),
                                 Message::OpenActionDeleteTag,
                             ));
                         }
@@ -95,13 +99,13 @@ impl LogsViewApp {
 
                     items = items.push(icon_menu_button(
                         icons::LOG,
-                        "Show surrounding commits",
+                        tr(self.lang, TextKey::MenuShowSurroundingCommits),
                         Message::ShowSurrounding(c.full_hash.clone()),
                     ));
                     if c.is_merge() {
                         items = items.push(icon_menu_button(
                             icons::MERGE,
-                            "Show merged commits",
+                            tr(self.lang, TextKey::MenuShowMergedCommits),
                             Message::ShowMergedCommits(c.full_hash.clone()),
                         ));
                     }
@@ -110,18 +114,18 @@ impl LogsViewApp {
                         let short: String = p.chars().take(7).collect();
                         items = items.push(icon_menu_button(
                             icons::ARROW_LEFT,
-                            format!("Move to Parent ({short})"),
+                            tr_move_to_parent(self.lang, &short),
                             Message::MoveToParentCommit(p.clone()),
                         ));
                     } else {
                         for (idx, p) in c.parents.iter().enumerate() {
                             let short: String = p.chars().take(7).collect();
                             let label = if idx == 0 {
-                                format!("Move to Mainline Parent ({short})")
+                                tr_move_to_mainline_parent(self.lang, &short)
                             } else if idx == 1 && c.parents.len() == 2 {
-                                format!("Move to Merged Parent ({short})")
+                                tr_move_to_merged_parent(self.lang, &short)
                             } else {
-                                format!("Move to Merged Parent {idx} ({short})")
+                                tr_move_to_merged_parent_idx(self.lang, idx, &short)
                             };
                             items = items.push(icon_menu_button(
                                 icons::ARROW_LEFT,
@@ -135,12 +139,12 @@ impl LogsViewApp {
 
                     items = items.push(icon_menu_button(
                         icons::CONTENT_COPY,
-                        "Copy Hash",
+                        tr(self.lang, TextKey::MenuCopyHash),
                         Message::CopyHash(c.full_hash.clone()),
                     ));
                     items = items.push(icon_menu_button(
                         icons::CONTENT_COPY,
-                        "Copy Details",
+                        tr(self.lang, TextKey::MenuCopyDetails),
                         Message::CopyDetailsSelected,
                     ));
                 } else if !selected.is_empty() {
@@ -171,12 +175,12 @@ impl LogsViewApp {
                     let hashes: Vec<&str> = selected.iter().map(|c| c.full_hash.as_str()).collect();
                     items = items.push(icon_menu_button(
                         icons::CONTENT_COPY,
-                        "Copy Hash",
+                        tr(self.lang, TextKey::MenuCopyHash),
                         Message::CopyHash(hashes.join("\n")),
                     ));
                     items = items.push(icon_menu_button(
                         icons::CONTENT_COPY,
-                        "Copy Details",
+                        tr(self.lang, TextKey::MenuCopyDetails),
                         Message::CopyDetailsSelected,
                     ));
                 }
@@ -215,7 +219,7 @@ impl LogsViewApp {
                         has_primary_group = true;
                         items = items.push(icon_menu_button(
                             icons::BACKUP_RESTORE,
-                            "Restore",
+                            tr(self.lang, TextKey::RestoreButton),
                             Message::OpenActionRestoreFiles,
                         ));
                     }
@@ -223,7 +227,7 @@ impl LogsViewApp {
                         has_primary_group = true;
                         items = items.push(icon_menu_button(
                             icons::EXPORT,
-                            "Export...",
+                            tr(self.lang, TextKey::MenuExport),
                             Message::ExportSelectedFiles,
                         ));
                     }
@@ -250,7 +254,7 @@ impl LogsViewApp {
                     if is_single {
                         items = items.push(icon_menu_button(
                             icons::FILE_DIRECTORY,
-                            "Open in Explorer",
+                            tr(self.lang, TextKey::MenuOpenInExplorer),
                             Message::OpenContainingFolder,
                         ));
                     }
@@ -265,7 +269,7 @@ impl LogsViewApp {
                         .collect();
                     items = items.push(icon_menu_button(
                         icons::CONTENT_COPY,
-                        "Copy Relative Path",
+                        tr(self.lang, TextKey::MenuCopyRelativePath),
                         Message::CopyHash(rel_paths.join("\n")),
                     ));
                     let full_paths: Vec<String> = selected_files
@@ -279,7 +283,7 @@ impl LogsViewApp {
                         .collect();
                     items = items.push(icon_menu_button(
                         icons::CONTENT_COPY,
-                        "Copy Full Path",
+                        tr(self.lang, TextKey::MenuCopyFullPath),
                         Message::CopyHash(full_paths.join("\n")),
                     ));
                 }
@@ -303,7 +307,7 @@ impl LogsViewApp {
             Space::new().height(Length::Fixed(pos.y.min(440.0))),
             row![
                 Space::new().width(Length::Fixed(
-                    pos.x.min((self.window_width - 236.0).max(0.0))
+                    pos.x.min((self.window_width - 278.0).max(0.0))
                 )),
                 menu_box
             ],

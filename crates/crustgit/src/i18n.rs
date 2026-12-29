@@ -309,6 +309,35 @@ pub enum TextKey {
     GitConfigEmpty,
     GitConfigNotGitRepo,
     GitConfigFileNotFound,
+    // Context Menu 共通
+    MenuResolveOurs,
+    MenuResolveTheirs,
+    MenuResolveOursUpstream,
+    MenuResolveTheirsCurrent,
+    MenuResolveCurrent,
+    MenuOpenInExplorer,
+    MenuCopyFullPath,
+    MenuCopyRelativePath,
+    MenuCreateNewBranch,
+    MenuEditMessage,
+    MenuCreateTag,
+    MenuDeleteTag,
+    MenuShowSurroundingCommits,
+    MenuShowMergedCommits,
+    MenuCopyHash,
+    MenuCopyDetails,
+    MenuExport,
+    MenuMergeIntoCurrent,
+    MenuSwitchCreateLocalTrack,
+    MenuPushToRemote,
+    MenuCopyName,
+    MenuCopyCommitInfo,
+    MenuRename,
+    MenuCreateBranchFromStash,
+    MenuCopyKey,
+    MenuCopyValue,
+    MenuCopyKeyValue,
+    MenuOpenConfigFileInExplorer,
 }
 
 pub fn tr(lang: Lang, key: TextKey) -> &'static str {
@@ -429,12 +458,12 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         }
         (Lang::Ja, TextKey::ForceDeleteButton) => "強制削除 (-D)",
         (Lang::En, TextKey::ForceDeleteButton) => "Force Delete (-D)",
-        (Lang::Ja, TextKey::FastForwardPull) => "Fast-forward pull (切り替えずに最新化)",
-        (Lang::En, TextKey::FastForwardPull) => "Fast-forward pull (update without switching)",
-        (Lang::Ja, TextKey::CreateLocalBranchNoSwitch) => "Create local branch (切り替えずに作成)",
-        (Lang::En, TextKey::CreateLocalBranchNoSwitch) => "Create local branch (without switching)",
-        (Lang::Ja, TextKey::SwitchDetachedPreview) => "Switch (Detached HEAD / 確認用)",
-        (Lang::En, TextKey::SwitchDetachedPreview) => "Switch (Detached HEAD / inspect only)",
+        (Lang::Ja, TextKey::FastForwardPull) => "Fast-forward pull（切り替えずに最新化）",
+        (Lang::En, TextKey::FastForwardPull) => "Fast-forward pull",
+        (Lang::Ja, TextKey::CreateLocalBranchNoSwitch) => "ローカルブランチを作成（切り替えなし）",
+        (Lang::En, TextKey::CreateLocalBranchNoSwitch) => "Create local branch",
+        (Lang::Ja, TextKey::SwitchDetachedPreview) => "Switch（Detached HEAD / 確認用）",
+        (Lang::En, TextKey::SwitchDetachedPreview) => "Switch (Detached HEAD)",
         // 9.1 共通
         (Lang::Ja, TextKey::ConfirmIndexLock) => {
             "index.lock が存在します。他のGit操作が動作していなければ削除して続行しますか？"
@@ -697,7 +726,7 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
             "No local changes to save (enable -u to include untracked files)."
         }
         // Ignored ファイル強制ステージング
-        (Lang::Ja, TextKey::StageForceAddLabel) => "Stage (強制追加)",
+        (Lang::Ja, TextKey::StageForceAddLabel) => "Stage（強制追加）",
         (Lang::En, TextKey::StageForceAddLabel) => "Stage (Force add)",
         // 内蔵 Diff ビューア
         (Lang::Ja, TextKey::LargeFileSkipMessage) => {
@@ -1082,6 +1111,63 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         }
         (Lang::Ja, TextKey::GitConfigFileNotFound) => "設定ファイルが見つかりません。",
         (Lang::En, TextKey::GitConfigFileNotFound) => "Configuration file not found.",
+        // Context Menu 共通
+        (Lang::Ja, TextKey::MenuResolveOurs) => "Ours で解決",
+        (Lang::En, TextKey::MenuResolveOurs) => "Resolve Ours",
+        (Lang::Ja, TextKey::MenuResolveTheirs) => "Theirs で解決",
+        (Lang::En, TextKey::MenuResolveTheirs) => "Resolve Theirs",
+        (Lang::Ja, TextKey::MenuResolveOursUpstream) => "Ours (Upstream) で解決",
+        (Lang::En, TextKey::MenuResolveOursUpstream) => "Resolve Ours (Upstream)",
+        (Lang::Ja, TextKey::MenuResolveTheirsCurrent) => "Theirs (Current) で解決",
+        (Lang::En, TextKey::MenuResolveTheirsCurrent) => "Resolve Theirs (Current)",
+        (Lang::Ja, TextKey::MenuResolveCurrent) => "現在の内容で解決",
+        (Lang::En, TextKey::MenuResolveCurrent) => "Resolve Current",
+        (Lang::Ja, TextKey::MenuOpenInExplorer) => "エクスプローラーで開く",
+        (Lang::En, TextKey::MenuOpenInExplorer) => "Open in Explorer",
+        (Lang::Ja, TextKey::MenuCopyFullPath) => "フルパスをコピー",
+        (Lang::En, TextKey::MenuCopyFullPath) => "Copy Full Path",
+        (Lang::Ja, TextKey::MenuCopyRelativePath) => "相対パスをコピー",
+        (Lang::En, TextKey::MenuCopyRelativePath) => "Copy Relative Path",
+        (Lang::Ja, TextKey::MenuCreateNewBranch) => "新規ブランチを作成...",
+        (Lang::En, TextKey::MenuCreateNewBranch) => "Create new branch...",
+        (Lang::Ja, TextKey::MenuEditMessage) => "メッセージを編集",
+        (Lang::En, TextKey::MenuEditMessage) => "Edit Message",
+        (Lang::Ja, TextKey::MenuCreateTag) => "タグを作成",
+        (Lang::En, TextKey::MenuCreateTag) => "Create Tag",
+        (Lang::Ja, TextKey::MenuDeleteTag) => "タグを削除",
+        (Lang::En, TextKey::MenuDeleteTag) => "Delete Tag",
+        (Lang::Ja, TextKey::MenuShowSurroundingCommits) => "前後のコミットを表示",
+        (Lang::En, TextKey::MenuShowSurroundingCommits) => "Show surrounding commits",
+        (Lang::Ja, TextKey::MenuShowMergedCommits) => "マージされたコミットを表示",
+        (Lang::En, TextKey::MenuShowMergedCommits) => "Show merged commits",
+        (Lang::Ja, TextKey::MenuCopyHash) => "ハッシュをコピー",
+        (Lang::En, TextKey::MenuCopyHash) => "Copy Hash",
+        (Lang::Ja, TextKey::MenuCopyDetails) => "詳細をコピー",
+        (Lang::En, TextKey::MenuCopyDetails) => "Copy Details",
+        (Lang::Ja, TextKey::MenuExport) => "エクスポート...",
+        (Lang::En, TextKey::MenuExport) => "Export...",
+        (Lang::Ja, TextKey::MenuMergeIntoCurrent) => "現在のブランチに Merge",
+        (Lang::En, TextKey::MenuMergeIntoCurrent) => "Merge into current",
+        (Lang::Ja, TextKey::MenuSwitchCreateLocalTrack) => "Switch（ローカル追跡を作成）",
+        (Lang::En, TextKey::MenuSwitchCreateLocalTrack) => "Switch (Create local track)",
+        (Lang::Ja, TextKey::MenuPushToRemote) => "リモートへ Push",
+        (Lang::En, TextKey::MenuPushToRemote) => "Push to remote",
+        (Lang::Ja, TextKey::MenuCopyName) => "名前をコピー",
+        (Lang::En, TextKey::MenuCopyName) => "Copy Name",
+        (Lang::Ja, TextKey::MenuCopyCommitInfo) => "コミット情報をコピー",
+        (Lang::En, TextKey::MenuCopyCommitInfo) => "Copy Commit Info",
+        (Lang::Ja, TextKey::MenuRename) => "名前の変更",
+        (Lang::En, TextKey::MenuRename) => "Rename",
+        (Lang::Ja, TextKey::MenuCreateBranchFromStash) => "ブランチを作成...",
+        (Lang::En, TextKey::MenuCreateBranchFromStash) => "Create branch...",
+        (Lang::Ja, TextKey::MenuCopyKey) => "キーをコピー",
+        (Lang::En, TextKey::MenuCopyKey) => "Copy Key",
+        (Lang::Ja, TextKey::MenuCopyValue) => "値をコピー",
+        (Lang::En, TextKey::MenuCopyValue) => "Copy Value",
+        (Lang::Ja, TextKey::MenuCopyKeyValue) => "キー=値をコピー",
+        (Lang::En, TextKey::MenuCopyKeyValue) => "Copy \"key=value\"",
+        (Lang::Ja, TextKey::MenuOpenConfigFileInExplorer) => "エクスプローラーで設定ファイルを開く",
+        (Lang::En, TextKey::MenuOpenConfigFileInExplorer) => "Open Config File in Explorer",
     }
 }
 
@@ -1409,6 +1495,40 @@ pub fn tr_tag_created_push_failed(lang: Lang, tag_name: &str, remote: &str) -> S
     }
 }
 
+pub fn tr_move_to_parent(lang: Lang, short: &str) -> String {
+    match lang {
+        Lang::Ja => format!("親コミットへ移動 ({short})"),
+        Lang::En => format!("Move to Parent ({short})"),
+    }
+}
+
+pub fn tr_move_to_mainline_parent(lang: Lang, short: &str) -> String {
+    match lang {
+        Lang::Ja => format!("本流の親へ移動 ({short})"),
+        Lang::En => format!("Move to Mainline Parent ({short})"),
+    }
+}
+
+pub fn tr_move_to_merged_parent(lang: Lang, short: &str) -> String {
+    match lang {
+        Lang::Ja => format!("マージ元の親へ移動 ({short})"),
+        Lang::En => format!("Move to Merged Parent ({short})"),
+    }
+}
+
+pub fn tr_move_to_merged_parent_idx(lang: Lang, idx: usize, short: &str) -> String {
+    match lang {
+        Lang::Ja => format!("マージ元の親 {idx} へ移動 ({short})"),
+        Lang::En => format!("Move to Merged Parent {idx} ({short})"),
+    }
+}
+
+pub fn tr_merge_into_branch(lang: Lang, branch: &str) -> String {
+    match lang {
+        Lang::Ja => format!("'{branch}' に Merge"),
+        Lang::En => format!("Merge into '{branch}'"),
+    }
+}
 pub fn tr_tag_deleted(lang: Lang, tag_name: &str) -> String {
     match lang {
         Lang::Ja => format!("ローカルタグ '{tag_name}' を削除しました。"),

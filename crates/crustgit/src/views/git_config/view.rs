@@ -383,7 +383,7 @@ impl GitConfigView {
         entry: &'a GitConfigEntry,
         position: iced::Point,
     ) -> Element<'a, Message> {
-        const MENU_W: f32 = 240.0;
+        const MENU_W: f32 = 260.0;
         const MENU_H: f32 = 148.0;
         // ウィンドウ外へはみ出さないよう表示位置をクランプ
         let max_x = (self.window_size.width - MENU_W - 8.0).max(4.0);
@@ -397,10 +397,11 @@ impl GitConfigView {
         let has_origin = entry.origin_path.is_some();
         let origin_path = entry.origin_path.clone();
 
+        let open_label = tr(self.lang, TextKey::MenuOpenConfigFileInExplorer);
         let open_item: Element<'a, Message> = if has_origin {
             icon_menu_button(
                 icons::FOLDER_OPEN,
-                "Open Config File in Explorer",
+                open_label,
                 Message::OpenOriginInExplorer(origin_path),
             )
         } else {
@@ -416,11 +417,9 @@ impl GitConfigView {
                     )
                     .width(Length::Fixed(22.0))
                     .center_x(Length::Fixed(22.0)),
-                    text("Open Config File in Explorer")
-                        .size(13)
-                        .style(|theme| text::Style {
-                            color: Some(ColorKey::TextDisabled.from_iced(theme)),
-                        }),
+                    text(open_label).size(13).style(|theme| text::Style {
+                        color: Some(ColorKey::TextDisabled.from_iced(theme)),
+                    }),
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),
@@ -436,11 +435,19 @@ impl GitConfigView {
 
         let menu_box = container(
             column![
-                icon_menu_button(icons::CONTENT_COPY, "Copy Key", Message::CopyKey(key)),
-                icon_menu_button(icons::CONTENT_COPY, "Copy Value", Message::CopyValue(value)),
                 icon_menu_button(
                     icons::CONTENT_COPY,
-                    "Copy \"key=value\"",
+                    tr(self.lang, TextKey::MenuCopyKey),
+                    Message::CopyKey(key),
+                ),
+                icon_menu_button(
+                    icons::CONTENT_COPY,
+                    tr(self.lang, TextKey::MenuCopyValue),
+                    Message::CopyValue(value),
+                ),
+                icon_menu_button(
+                    icons::CONTENT_COPY,
+                    tr(self.lang, TextKey::MenuCopyKeyValue),
                     Message::CopyKeyValue(key_value),
                 ),
                 rule::horizontal(1),
