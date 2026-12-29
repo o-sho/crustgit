@@ -420,19 +420,20 @@ impl ChangesApp {
                     .any(|f| !is_dirty_only_submodule(f));
             }
             ActiveTab::StagedUnstaged => {
+                let lang = self.lang();
                 self.filtered_unmerged_count = count_matching(&self.snapshot.unmerged);
                 self.filtered_ignored_count = count_matching(&self.snapshot.ignored);
                 let (staged_count, _) = push_section(
                     &mut self.cached_rows,
                     ContextSection::Staged,
-                    "Staged Changes",
+                    tr(lang, TextKey::SectionStagedChanges),
                     &self.snapshot.staged,
                     self.collapsed_staged,
                 );
                 let (unstaged_count, has_stageable) = push_section(
                     &mut self.cached_rows,
                     ContextSection::Unstaged,
-                    "Unstaged Changes",
+                    tr(lang, TextKey::SectionUnstagedChanges),
                     &self.snapshot.unstaged,
                     self.collapsed_unstaged,
                 );
