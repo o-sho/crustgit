@@ -89,8 +89,10 @@ impl ChangesApp {
                 match result {
                     Ok(()) => {
                         if let Some(msg) = self.pending_commit_message.take() {
-                            self.settings.record_commit_message(&msg);
-                            let _ = self.settings.save();
+                            let mut latest = crate::settings::AppSettings::load();
+                            latest.record_commit_message(&msg);
+                            let _ = latest.save();
+                            self.settings = latest;
                             self.clear_commit_message_fields();
                             self.amend = false;
                             self.new_branch = false;
