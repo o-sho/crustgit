@@ -241,6 +241,7 @@ pub enum Message {
     SelectTab(ConfigTab),
     RowSelected(usize),
     RowRightClicked(usize),
+    ClearSelection,
     CloseContextMenu,
     CopyKey(String),
     CopyValue(String),

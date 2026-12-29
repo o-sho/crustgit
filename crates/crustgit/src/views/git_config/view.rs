@@ -26,22 +26,21 @@ impl GitConfigView {
         let table = self.view_table();
         let footer = self.view_footer();
 
-        let base = column![
-            header,
-            rule::horizontal(1),
-            table,
-            rule::horizontal(1),
-            footer,
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill);
+        let base = column![header, table, footer]
+            .spacing(10)
+            .width(Length::Fill)
+            .height(Length::Fill);
 
         // ベース画面の上に、必要に応じてコンテキストメニュー → エラーモーダルを重ねる
         let mut layers: Vec<Element<'_, Message>> = vec![
             container(base)
+                .padding(12)
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .style(panel_container_style)
+                .style(|theme| container::Style {
+                    background: Some(Background::Color(ColorKey::SurfacePanelBg.from_iced(theme))),
+                    ..Default::default()
+                })
                 .into(),
         ];
 
@@ -68,17 +67,17 @@ impl GitConfigView {
                 .color(theme::color(resolved_theme, ColorKey::HeaderIcon)),
             text("Git Config").size(16),
         ]
-        .spacing(6)
+        .spacing(8)
         .align_y(Alignment::Center);
 
         if self.is_git_repo {
             title_row = title_row
-                .push(text("|").size(13).style(|theme| text::Style {
-                    color: Some(ColorKey::TextMuted.from_iced(theme)),
+                .push(text("|").size(14).style(|theme| text::Style {
+                    color: Some(ColorKey::HeaderSeparator.from_iced(theme)),
                 }))
                 .push(
                     text(self.working_dir.to_string_lossy().to_string())
-                        .size(13)
+                        .size(14)
                         .style(|theme| text::Style {
                             color: Some(ColorKey::HeaderPath.from_iced(theme)),
                         }),
@@ -104,22 +103,17 @@ impl GitConfigView {
         .on_input(Message::FilterChanged)
         .width(Length::Fill);
 
-        let mut row2 = row![
+        let row2 = row![
             text("Filter:").size(13).style(|theme| text::Style {
                 color: Some(ColorKey::TextSecondary.from_iced(theme)),
             }),
             filter_input,
+            button(text("x").size(12))
+                .padding([3, 8])
+                .on_press(Message::ClearFilter),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
-
-        if !self.filter_text.is_empty() {
-            row2 = row2.push(
-                button(text("x").size(12))
-                    .padding([3, 8])
-                    .on_press(Message::ClearFilter),
-            );
-        }
 
         let mut tabs_row = row![tab_button(
             format!("Active ({})", self.filtered_active.len()),
@@ -146,7 +140,6 @@ impl GitConfigView {
         }
 
         container(column![row1, row2, tabs_row].spacing(8))
-            .padding([8, 12])
             .width(Length::Fill)
             .into()
     }
@@ -159,13 +152,13 @@ impl GitConfigView {
 
         let header_content = container(
             row![
-                container(text("Key").size(12).style(|theme| text::Style {
+                container(text("Key").size(13).style(|theme| text::Style {
                     color: Some(ColorKey::TextSecondary.from_iced(theme)),
                 }))
                 .width(Length::Fixed(key_w))
                 .padding([0, 6]),
                 col_resize_handle(Message::ColResizePressed(ConfigColTarget::Key)),
-                container(text("Value").size(12).style(|theme| text::Style {
+                container(text("Value").size(13).style(|theme| text::Style {
                     color: Some(ColorKey::TextSecondary.from_iced(theme)),
                 }))
                 .width(Length::Fixed(value_w))
@@ -180,20 +173,33 @@ impl GitConfigView {
         .padding([0, 8])
         .center_y(Length::Fixed(ROW_HEIGHT));
 
-        let header_scroll = scrollable(header_content)
-            .id(self.table_cols.header_scroll_id.clone())
-            .direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::new()
-                    .width(0)
-                    .margin(0)
-                    .scroller_width(0),
-            ))
-            .width(Length::Fill);
+        let header_scroll = container(
+            scrollable(header_content)
+                .id(self.table_cols.header_scroll_id.clone())
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new()
+                        .width(0)
+                        .margin(0)
+                        .scroller_width(0),
+                ))
+                .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .style(|theme| container::Style {
+            background: Some(Background::Color(
+                ColorKey::SurfaceTableHeaderBg.from_iced(theme),
+            )),
+            ..Default::default()
+        });
 
         let body: Element<'_, Message> = if self.is_loading && self.snapshot.is_none() {
-            container(text("Loading...").size(13).style(|theme| text::Style {
-                color: Some(ColorKey::TextMuted.from_iced(theme)),
-            }))
+            container(
+                text(tr(self.lang, TextKey::LoadingLabel))
+                    .size(13)
+                    .style(|theme| text::Style {
+                        color: Some(ColorKey::TextMuted.from_iced(theme)),
+                    }),
+            )
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
@@ -207,13 +213,16 @@ impl GitConfigView {
             } else {
                 tr(self.lang, TextKey::GitConfigEmpty)
             };
-            container(text(empty_msg).size(13).style(|theme| text::Style {
-                color: Some(ColorKey::TextMuted.from_iced(theme)),
-            }))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
+            mouse_area(
+                container(text(empty_msg).size(13).style(|theme| text::Style {
+                    color: Some(ColorKey::TextMuted.from_iced(theme)),
+                }))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
+            )
+            .on_press(Message::ClearSelection)
             .into()
         } else {
             let scroll_y = *self.scroll_offsets_y.get(&self.active_tab).unwrap_or(&0.0);
@@ -242,22 +251,30 @@ impl GitConfigView {
                 }
             }
             list_col = list_col.push(Space::new().height(Length::Fixed(bottom_spacer)));
-            scrollable(list_col.width(Length::Fixed(row_total_w)))
-                .id(self.body_scroll_id.clone())
-                .direction(scrollable::Direction::Both {
-                    vertical: scrollable::Scrollbar::default(),
-                    horizontal: scrollable::Scrollbar::default(),
-                })
-                .on_scroll(Message::TableScrolled)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
+            mouse_area(
+                scrollable(list_col.width(Length::Fixed(row_total_w)))
+                    .id(self.body_scroll_id.clone())
+                    .direction(scrollable::Direction::Both {
+                        vertical: scrollable::Scrollbar::default(),
+                        horizontal: scrollable::Scrollbar::default(),
+                    })
+                    .on_scroll(Message::TableScrolled)
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            )
+            .on_press(Message::ClearSelection)
+            .into()
         };
 
-        column![header_scroll, rule::horizontal(1), body]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        container(
+            column![header_scroll, rule::horizontal(1), body]
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(panel_container_style)
+        .into()
     }
 
     /// テーブルの 1 行を描画します（Active タブではスコープバッジを併記）。
@@ -339,7 +356,7 @@ impl GitConfigView {
     /// 現在のタブ名と表示件数を示すフッターを描画します。
     fn view_footer(&self) -> Element<'_, Message> {
         let label = if self.is_loading && self.snapshot.is_none() {
-            "Loading...".to_string()
+            tr(self.lang, TextKey::LoadingLabel).to_string()
         } else {
             format!(
                 "{}: {}",
@@ -356,7 +373,6 @@ impl GitConfigView {
             ]
             .align_y(Alignment::Center),
         )
-        .padding([6, 12])
         .width(Length::Fill)
         .into()
     }
@@ -384,7 +400,7 @@ impl GitConfigView {
         let open_item: Element<'a, Message> = if has_origin {
             icon_menu_button(
                 icons::FOLDER_OPEN,
-                tr(self.lang, TextKey::GitConfigOpenOriginFile),
+                "Open Config File in Explorer",
                 Message::OpenOriginInExplorer(origin_path),
             )
         } else {
@@ -400,7 +416,7 @@ impl GitConfigView {
                     )
                     .width(Length::Fixed(22.0))
                     .center_x(Length::Fixed(22.0)),
-                    text(tr(self.lang, TextKey::GitConfigOpenOriginFile))
+                    text("Open Config File in Explorer")
                         .size(13)
                         .style(|theme| text::Style {
                             color: Some(ColorKey::TextDisabled.from_iced(theme)),
@@ -420,19 +436,11 @@ impl GitConfigView {
 
         let menu_box = container(
             column![
+                icon_menu_button(icons::CONTENT_COPY, "Copy Key", Message::CopyKey(key)),
+                icon_menu_button(icons::CONTENT_COPY, "Copy Value", Message::CopyValue(value)),
                 icon_menu_button(
                     icons::CONTENT_COPY,
-                    tr(self.lang, TextKey::GitConfigCopyKey),
-                    Message::CopyKey(key),
-                ),
-                icon_menu_button(
-                    icons::CONTENT_COPY,
-                    tr(self.lang, TextKey::GitConfigCopyValue),
-                    Message::CopyValue(value),
-                ),
-                icon_menu_button(
-                    icons::CONTENT_COPY,
-                    tr(self.lang, TextKey::GitConfigCopyEntry),
+                    "Copy \"key=value\"",
                     Message::CopyKeyValue(key_value),
                 ),
                 rule::horizontal(1),
@@ -462,13 +470,15 @@ impl GitConfigView {
 
     /// エラーメッセージ表示用のモーダルダイアログを描画します。
     fn view_error_modal<'a>(&'a self, err: &'a str) -> Element<'a, Message> {
-        let body = container(text(err).size(13)).width(Length::Fill);
+        let body = container(scrollable(text(err).size(13)).height(Length::Shrink))
+            .width(Length::Fill)
+            .max_height(260.0);
         let ok_btn = button(text(tr(self.lang, TextKey::CloseButton)).size(13))
             .padding([5, 14])
             .on_press(Message::DismissError);
         message_modal(
             ModalSeverity::Error,
-            "Git Config Error",
+            tr(self.lang, TextKey::OperationFailedTitle),
             body,
             460.0,
             Some(ModalCopy {

@@ -161,6 +161,11 @@ impl GitConfigView {
                 }
                 Task::none()
             }
+            Message::ClearSelection => {
+                self.selected_index = None;
+                self.context_menu = None;
+                Task::none()
+            }
             Message::CloseContextMenu => {
                 self.context_menu = None;
                 Task::none()

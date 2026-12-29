@@ -167,6 +167,26 @@ fn test_tab_switch_clears_selection_and_context_menu() {
     assert!(view.context_menu.is_none());
 }
 
+/// `Message::ClearSelection` で選択行とコンテキストメニューが解除されることを検証します。
+#[test]
+fn test_clear_selection_clears_selection_and_context_menu() {
+    let entries = vec![make_entry(
+        ConfigScope::Global,
+        "global",
+        "file:/home/user/.gitconfig",
+        "user.name",
+        Some("Taro"),
+    )];
+    let mut view = make_view(true, entries);
+    let _ = view.update(Message::RowRightClicked(0));
+    assert_eq!(view.selected_index, Some(0));
+    assert!(view.context_menu.is_some());
+
+    let _ = view.update(Message::ClearSelection);
+    assert_eq!(view.selected_index, None);
+    assert!(view.context_menu.is_none());
+}
+
 /// 0 件・全タブ複数行あり・フィルタ一致 0 件の各状態で `view()` がパニックせず描画できることを検証します。
 #[test]
 fn test_view_smoke_empty_filtered_empty_and_populated() {

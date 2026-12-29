@@ -308,10 +308,6 @@ pub enum TextKey {
     GitConfigEmpty,
     GitConfigNotGitRepo,
     GitConfigFileNotFound,
-    GitConfigCopyKey,
-    GitConfigCopyValue,
-    GitConfigCopyEntry,
-    GitConfigOpenOriginFile,
 }
 
 pub fn tr(lang: Lang, key: TextKey) -> &'static str {
@@ -1083,14 +1079,6 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         }
         (Lang::Ja, TextKey::GitConfigFileNotFound) => "設定ファイルが見つかりません。",
         (Lang::En, TextKey::GitConfigFileNotFound) => "Configuration file not found.",
-        (Lang::Ja, TextKey::GitConfigCopyKey) => "キーをコピー",
-        (Lang::En, TextKey::GitConfigCopyKey) => "Copy Key",
-        (Lang::Ja, TextKey::GitConfigCopyValue) => "値をコピー",
-        (Lang::En, TextKey::GitConfigCopyValue) => "Copy Value",
-        (Lang::Ja, TextKey::GitConfigCopyEntry) => "キー=値をコピー",
-        (Lang::En, TextKey::GitConfigCopyEntry) => "Copy Key=Value",
-        (Lang::Ja, TextKey::GitConfigOpenOriginFile) => "Explorer で設定ファイルを開く",
-        (Lang::En, TextKey::GitConfigOpenOriginFile) => "Open Config File in Explorer",
     }
 }
 
