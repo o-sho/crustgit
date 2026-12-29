@@ -70,7 +70,7 @@ DLL 自体は自己登録関数を持たず、バッチファイルから以下�
 - **アンカーパス特定**:
   - 右クリックされた単一のアンカーパスのみを取得する（複数選択時もアンカー以外は無視）。
   - 背景右クリック（`Directory\Background`）時は `IDataObject` を参照しない。
-  - 代わりに `IShellExtInit::Initialize` の `pidlFolder` に対し、`SHGetPathFromIDListW` で必ず解決する。
+  - 代わりに `IShellExtInit::Initialize` の `pidlFolder` に対し、長パス対応の `SHGetPathFromIDListEx`（32,768 文字バッファ）で必ず解決する。
 - **実体 Git ディレクトリ (`git_dir`) の解決**:
   - 上位ディレクトリへ遡り `.git` エントリを探索する。
   - `.git` がディレクトリの場合はそのパスを使用する。
@@ -78,6 +78,7 @@ DLL 自体は自己登録関数を持たず、バッチファイルから以下�
 - **HEAD 状態の優先取得（`Branch/Tag ... [...]` 表示用）**:
   1. `<git_dir>/HEAD` をパースし、ブランチ名であれば採用する。
   2. ハッシュ（Detached HEAD）の場合、`<git_dir>/refs/tags/` および `<git_dir>/packed-refs`（ワークツリー時は `commondir` 先も含む）と照合し、一致すればタグ名を採用する。
+     - Explorer 応答性保護として、`refs/tags` は再帰走査上限（`MAX_TAG_SEARCH_DEPTH = 16` 階層・`MAX_TAG_SEARCH_ENTRIES = 2,000` エントリ、`entry.file_type()` によるシンボリックリンク非追従）を設け、`packed-refs` は `BufReader` 逐次走査上限（`MAX_PACKED_REFS_LINES = 20,000` 行 / `MAX_PACKED_REFS_BYTES = 4MB`）を設ける。
   3. 該当タグがなければショートハッシュを採用する。
 - **状態警告の高速判定とメニュー構築**:
   - 右クリックラグ防止のため、Git プロセス（`git status` 等）は絶対に起動しない。
@@ -202,6 +203,7 @@ enum ViewState<T> {
   - Binary Planting / Untrusted Search Path リスクを低減するため、`git::command::resolve_git_executable` を使用する。
   - `PATH`（`.`・空要素・相対パスを除外）および標準インストール先（`Program Files\Git\cmd\git.exe` 等）から正規の `git.exe` 絶対パスを初回解決して `OnceLock` に固定する。
   - `get_git_version` や `git gui blame` を含む全 `git` 呼び出しで使用する（未検出時は `"git"` へフォールバックしない）。
+  - 同様の対策として、外部ツール検出時の `PATH` 探索でも空要素・相対パスを除外し、`reg.exe`（`settings.rs`）および `taskkill.exe`（`git::stream`）は `SystemRoot\System32\` 配下の絶対パスへ解決して起動する。
 - **悪意あるリポジトリに対する信頼境界の前提**:
   - 本アプリは Git CLI ラッパーであるため、信頼できないリポジトリを開くと `.git/config`（`core.fsmonitor` / `core.sshCommand` / 外部ドライバ等）や `.git/hooks` が Git 本体により評価・実行されるリスクがある。
   - そのため `safe.directory`（`dubious ownership`）保護はバイパスせず、信頼できるリポジトリのみを扱う前提とする。
@@ -477,7 +479,7 @@ enum ViewState<T> {
     - 複数コミット選択時は `newest` を対象とする（`D` は Export・Restore 非活性）。
     - `Export`:
       - OS ネイティブのフォルダ選択ダイアログで保存先フォルダを選択する（キャンセル時は中断）。
-      - `git cat-file --batch` による単一プロセスでの一括エクスポートで `working_dir` からの相対ディレクトリ構造を維持したまま非同期エクスポートする（単一選択時もフォルダ構造保持）。
+      - `git cat-file --batch` による単一プロセスでの一括エクスポートで、`working_dir` からの相対ディレクトリ構造を維持したまま非同期エクスポートする（単一選択時もフォルダ構造保持）。出力はメモリへ全量展開せずファイルへストリーミング書き出しし、バッチプロトコル保護のため改行文字（`\n` / `\r`）を含むパスは拒否する。
       - 相対パスに `..` や絶対パス要素が含まれる場合はパストラバーサル防止のため拒否する。
       - Windows 環境では `\\?\` 拡張長パスによる `MAX_PATH` 回避、および `MAX_PATH`/予約デバイス名/禁止文字/大文字・小文字衝突/ロック・権限エラー等の詳細ハンドリングを実施する。
       - 完了後にエクスポート先フォルダを OS 標準ファイラで開く。
@@ -499,9 +501,10 @@ enum ViewState<T> {
   - `CREATE_NO_WINDOW` で `git.exe` を起動し、先頭に `-c core.quotepath=false -c color.ui=always` を付与する（`stdin = null`, `stdout/stderr = piped`）。
   - `iced::Subscription` 経由のワーカースレッドで行単位に `std::str::from_utf8` を試行し、失敗時のみ `encoding_rs::SHIFT_JIS` へフォールバックする（フックや Windows OS エラーの CP932 混在対策）。
   - `\r` 検知時はログ末尾行を上書きしてプログレスバーを再現し、同時に `warning:` / `hint:` を検知する。
+  - ログは `VecDeque<ConsoleLogLine>` で保持し、`MAX_LOG_LINES = 10,000` 行を超過した場合は古い行から破棄する。
 - **ANSI パース・黒背景ログ・クローズ保護**:
   - コンソールログ領域は黒背景 `container::Style` を基調とする。
-  - ANSI エスケープシーケンスを `rich_text!` の `Span` 列へ変換し、ANSI なしの `fatal:` / `error:`（赤）、`warning:`（黄）、`hint:`（シアン）へフォールバック色付けする。
+  - `ConsoleLogLine` にて行追加・更新時に ANSI エスケープシーケンスのパース結果とフォールバック色を事前キャッシュし、描画時に `rich_text!` の `Span` 列へ変換する（ANSI なしの `fatal:` / `error:`（赤）、`warning:`（黄）、`hint:`（シアン）へフォールバック色付け）。
   - `iced::window::close_requests()` を購読し、実行中はウィンドウ終了をブロックする。
   - `[Execute]` は `Configuring` フェーズのみ表示し、完了後は結果バッジと `[Copy Log]` を表示する。
 - **Push / Pull 事前検知**:
@@ -554,13 +557,13 @@ enum ViewState<T> {
 ### 3.5. Settings 画面 / About 画面 / 共通サブダイアログ
 
 - **Settings 画面 (`AppSettings` / `DiffMergeToolKind`)**:
-  - `language: Lang` と `tool_kind: DiffMergeToolKind { BuiltIn, VsCode, WinMerge }` を `%APPDATA%\CrustGit\settings.json` へ永続化する（既定 `BuiltIn`、旧 `"Custom"` 等も `BuiltIn` へフォールバック）。
+  - `language: Lang`・`tool_kind: DiffMergeToolKind { BuiltIn, VsCode, WinMerge }`・`theme: ThemePreference`・`commit_message_history: Vec<String>`（最大 20 件、`MAX_COMMIT_MESSAGE_HISTORY`）を `%APPDATA%\CrustGit\settings.json` へ永続化する（既定 `BuiltIn`、旧 `"Custom"` 等も `BuiltIn` へフォールバック）。
   - 未検出ツールのラジオボタン（`iced::widget::radio`）は非活性化する。
 
 | ツール | 自動検出パス・レジストリ探索順 | Diff 起動引数 | Merge 起動引数 |
 |---|---|---|---|
-| **VS Code** (`Code.exe`) | 1. `%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe`<br>2. `%ProgramFiles%\Microsoft VS Code\Code.exe`<br>3. `PATH` 内 `code.cmd` からの相対解決 | `Code.exe --wait --diff "$LOCAL" "$REMOTE"` | `Code.exe --wait --merge "$REMOTE" "$LOCAL" "$BASE" "$MERGED"` |
-| **WinMerge** (`WinMergeU.exe`) | 1. レジストリ `HKLM`/`HKCU` の `App Paths\WinMergeU.exe` `(Default)`<br>2. `%ProgramFiles%\WinMerge\WinMergeU.exe`<br>3. `%ProgramFiles(x86)%\WinMerge\WinMergeU.exe`<br>4. `%LOCALAPPDATA%\Programs\WinMerge\WinMergeU.exe` | `WinMergeU.exe /e /u [/wl] [/wr] /dl "Left" /dr "Right" "$LOCAL" "$REMOTE"`（編集不可ペインに応じて `/wl`・`/wr` を動的付与） | `WinMergeU.exe /e /u /wl /wm /dl "Ours" /dm "Base" /dr "Theirs" "$LOCAL" "$BASE" "$REMOTE" /o "$MERGED"` |
+| **VS Code** (`Code.exe`) | 1. `%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe`<br>2. `%ProgramFiles%\Microsoft VS Code\Code.exe`<br>3. `%ProgramFiles(x86)%\Microsoft VS Code\Code.exe`<br>4. `PATH`（`Code.exe` / `code.cmd` / `code`、空要素・相対パス除外、`code.cmd` 時は親階層から `Code.exe` へ解決）<br>5. レジストリ `HKLM`/`HKCU` の `App Paths\Code.exe` `(Default)` | `Code.exe --wait --diff "$LOCAL" "$REMOTE"` | `Code.exe --wait --merge "$REMOTE" "$LOCAL" "$BASE" "$MERGED"` |
+| **WinMerge** (`WinMergeU.exe`) | 1. `%ProgramFiles%\WinMerge\WinMergeU.exe`<br>2. `%ProgramFiles(x86)%\WinMerge\WinMergeU.exe`<br>3. `%LOCALAPPDATA%\Programs\WinMerge\WinMergeU.exe`<br>4. `PATH`（`WinMergeU.exe`、空要素・相対パス除外）<br>5. レジストリ `HKLM`/`HKCU` の `App Paths\WinMergeU.exe` `(Default)` | `WinMergeU.exe /e /u [/wl] [/wr] /dl "Left" /dr "Right" "$LOCAL" "$REMOTE"`（編集不可ペインに応じて `/wl`・`/wr` を動的付与） | `WinMergeU.exe /e /u /wl /wm /dl "Ours" /dm "Base" /dr "Theirs" "$LOCAL" "$BASE" "$REMOTE" /o "$MERGED"` |
 
 - **一時ファイルの生成・寿命管理・クリーンアップ (`temp_files.rs`)**:
   - **外部 Diff / Merge 用一時ファイル**:
@@ -580,7 +583,7 @@ enum ViewState<T> {
   - アプリ名・バージョン・ライセンス、`git --version` 結果、使用中ログフォルダを開く `[Open Log Folder]` を配置する。
 - **共通サブダイアログ・実行中保護**:
   - 対象: `Create Tag`, `Create New Branch`, `Create Stash`, `Stash Manager`, `Rename`, `Delete` 確認（`-D` 再確認・Submodule Revert 確認含む）, `Delete Tag` 複数選択, `Cherry-pick` 確認, `Edit Message`, エラー表示（`stderr`＋コピー）。
-  - 画面内オーバーレイモーダル（`stack!`）として実装する（`Stash Manager` のみ別プロセス独立ウィンドウ `crustgit.exe stash-manager` として起動）。
+  - 画面内オーバーレイモーダル（`stack!`）として実装する（`Stash Manager` は別プロセス独立ウィンドウ `crustgit.exe stash-manager`、`Rename` は別プロセス独立ウィンドウ `crustgit.exe rename` として起動）。
   - Changes / Logs の確認・エラー・履歴モーダル（`Error` / `ResolveCurrentMarkersConfirm` / `SubmoduleConflictResolved` / `CommitHistory` / `Revert` / `Cherry-pick` / `Restore`）は、`Length::Shrink`＋`max_height` のスクロール領域で構成し、画面外はみ出しと不要な余白を防ぐ。
   - Changes / Logs ともに重い非同期処理中（Changes の `Create Stash` 実行中を含む）は、待機オーバーレイ表示および `WindowCloseRequested` のブロックでクローズ保護を行う。
   - 確定・閉じるボタンは下部固定フッターに右詰め配置し、汎用 `[OK]` を避け目的明確なラベル＋`[Cancel]` を使用する。
