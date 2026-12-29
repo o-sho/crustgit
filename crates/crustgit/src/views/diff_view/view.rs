@@ -183,7 +183,7 @@ impl DiffViewApp {
 
         // --- 2. ボディ部: 現在の ViewState に応じたメインコンテンツ ---
         let body: Element<'_, Message> = match &self.state {
-            ViewState::Loading => container(text("Loading...").size(14))
+            ViewState::Loading => container(text(tr(self.lang, TextKey::LoadingLabel)).size(14))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .center_x(Length::Fill)

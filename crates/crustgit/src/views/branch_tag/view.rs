@@ -43,10 +43,12 @@ impl BranchTagView {
 
         // 3. 下部固定フッター（ローディング表示または現在の表示件数）
         let status_text = if self.loading {
-            text("Loading...").size(12).color(crate::theme::color(
-                crate::theme::current_resolved_theme(),
-                crate::theme::ColorKey::TextSecondary,
-            ))
+            text(tr(self.lang, TextKey::LoadingLabel))
+                .size(12)
+                .color(crate::theme::color(
+                    crate::theme::current_resolved_theme(),
+                    crate::theme::ColorKey::TextSecondary,
+                ))
         } else {
             text(match self.active_tab {
                 ActiveTab::Branches => format!("Local: {local_count} / Remote: {remote_count}"),

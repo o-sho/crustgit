@@ -15,7 +15,7 @@ impl ChangesApp {
             ActiveModal::DeleteConfirm(state) => {
                 return crate::views::message_modal(
                     crate::views::ModalSeverity::Warning,
-                    "Confirm Delete",
+                    tr(self.lang(), TextKey::ConfirmDeleteTitle),
                     text(format!("Delete selected {} file(s)?", state.paths.len())).size(13),
                     420.0,
                     None,

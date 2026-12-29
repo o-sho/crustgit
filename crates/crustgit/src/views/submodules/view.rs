@@ -363,7 +363,7 @@ impl SubmodulesView {
         if let Some(err_msg) = &self.error_dialog {
             layers.push(crate::views::message_modal(
                 crate::views::ModalSeverity::Error,
-                "Operation Failed",
+                tr(self.lang, TextKey::OperationFailedTitle),
                 scrollable(text(crate::git::output::sanitize_display_text(err_msg)).size(13))
                     .height(Length::Fixed(120.0)),
                 460.0,

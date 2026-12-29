@@ -455,7 +455,7 @@ impl LogsViewApp {
 
         let body: Element<'_, Message> = if self.is_loading_logs {
             let loading_overlay = crate::views::modal_backdrop(
-                container(text("Loading commits...").size(13))
+                container(text(tr(self.lang, TextKey::LoadingLabel)).size(13))
                     .padding([8, 16])
                     .style(crate::views::card_container_style),
             );
@@ -1010,7 +1010,7 @@ impl LogsViewApp {
 
         let body: Element<'_, Message> = if self.is_loading_files {
             let loading_overlay = crate::views::modal_backdrop(
-                container(text("Loading files...").size(13))
+                container(text(tr(self.lang, TextKey::LoadingLabel)).size(13))
                     .padding([8, 16])
                     .style(crate::views::card_container_style),
             );

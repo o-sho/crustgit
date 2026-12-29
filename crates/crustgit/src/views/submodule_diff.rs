@@ -225,10 +225,9 @@ impl SubmoduleDiffViewApp {
         .width(Length::Fill);
 
         let body: Element<'_, Message> = if self.loading {
-            container(text("Loading...").size(13).color(crate::theme::color(
-                resolved_theme,
-                crate::theme::ColorKey::TextMuted,
-            )))
+            container(text(tr(self.lang, TextKey::LoadingLabel)).size(13).color(
+                crate::theme::color(resolved_theme, crate::theme::ColorKey::TextMuted),
+            ))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)

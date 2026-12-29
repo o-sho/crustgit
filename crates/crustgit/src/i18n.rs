@@ -68,6 +68,7 @@ pub enum TextKey {
     // Settings
     SettingsBuiltInViewer,
     // Changes 追加
+    ConfirmDeleteTitle,
     ConfirmRevertTitle,
     ConfirmRevertMessage,
     ConfirmAbortTitle,
@@ -491,6 +492,8 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::Ja, TextKey::SettingsBuiltInViewer) => "Built-in (内蔵簡易ビューア)",
         (Lang::En, TextKey::SettingsBuiltInViewer) => "Built-in (Built-in viewer)",
         // Changes 追加
+        (Lang::Ja, TextKey::ConfirmDeleteTitle) => "削除の確認",
+        (Lang::En, TextKey::ConfirmDeleteTitle) => "Confirm Delete",
         (Lang::Ja, TextKey::ConfirmRevertTitle) => "変更を元に戻す確認",
         (Lang::En, TextKey::ConfirmRevertTitle) => "Confirm Revert",
         (Lang::Ja, TextKey::ConfirmRevertMessage) => {

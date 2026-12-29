@@ -474,7 +474,7 @@ impl MergeViewApp {
             let err_clone = err.clone();
             return Some(crate::views::message_modal(
                 crate::views::ModalSeverity::Error,
-                "Operation Failed",
+                tr(self.lang, TextKey::OperationFailedTitle),
                 scrollable(text(crate::git::output::sanitize_display_text(err)).size(13))
                     .height(100),
                 460.0,
