@@ -504,18 +504,22 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                 return Err(Error::from(E_INVALIDARG));
             }
             let ici = unsafe { &*pici };
-            let verb = if cb_size >= std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32
-                && (ici.fMask & SEE_MASK_UNICODE) != 0
-            {
+            let is_unicode = cb_size >= std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32
+                && (ici.fMask & SEE_MASK_UNICODE) != 0;
+            let verb_a = ici.lpVerb.0 as usize;
+            let verb = if is_unicode {
                 let ici_ex = unsafe { &*(pici as *const CMINVOKECOMMANDINFOEX) };
-                ici_ex.lpVerbW.0 as usize
+                let verb_w = ici_ex.lpVerbW.0 as usize;
+                if (verb_w >> 16) != 0 || (verb_a >> 16) != 0 {
+                    return Err(Error::from(E_INVALIDARG));
+                }
+                if verb_a != 0 { verb_a } else { verb_w }
             } else {
-                ici.lpVerb.0 as usize
+                if (verb_a >> 16) != 0 {
+                    return Err(Error::from(E_INVALIDARG));
+                }
+                verb_a
             };
-
-            if (verb >> 16) != 0 {
-                return Err(Error::from(E_INVALIDARG));
-            }
             let id_offset = (verb & 0xFFFF) as u32;
 
             let (action, working_dir, anchor_path) = {
