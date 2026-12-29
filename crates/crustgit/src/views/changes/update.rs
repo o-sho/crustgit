@@ -238,11 +238,11 @@ impl ChangesApp {
                 if self.modifiers.shift() {
                     if let Some((anchor_sec, anchor_path)) = &self.last_selected_path {
                         if *anchor_sec == section {
-                            keep_anchor = true;
                             if let (Some(a), Some(b)) = (
                                 ordered.iter().position(|p| p == anchor_path),
                                 ordered.iter().position(|p| p == &path),
                             ) {
+                                keep_anchor = true;
                                 if !self.modifiers.control() {
                                     self.selected_paths.clear();
                                 }

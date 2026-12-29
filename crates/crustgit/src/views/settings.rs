@@ -111,20 +111,27 @@ impl SettingsView {
                 }
                 Task::none()
             }
-            Message::Save => match self.settings.save() {
-                Ok(()) => {
-                    logger::log_line(
-                        "SETTINGS",
-                        &format!("Saved tool_kind={:?}", self.settings.tool_kind),
-                    );
-                    iced::window::latest().and_then(iced::window::close)
+            Message::Save => {
+                let mut latest = AppSettings::load();
+                latest.language = self.settings.language;
+                latest.theme = self.settings.theme;
+                latest.tool_kind = self.settings.tool_kind;
+                match latest.save() {
+                    Ok(()) => {
+                        self.settings = latest;
+                        logger::log_line(
+                            "SETTINGS",
+                            &format!("Saved tool_kind={:?}", self.settings.tool_kind),
+                        );
+                        iced::window::latest().and_then(iced::window::close)
+                    }
+                    Err(e) => {
+                        logger::log_line("ERROR", &e);
+                        self.status_message = Some((e, true));
+                        Task::none()
+                    }
                 }
-                Err(e) => {
-                    logger::log_line("ERROR", &e);
-                    self.status_message = Some((e, true));
-                    Task::none()
-                }
-            },
+            }
             Message::Cancel => iced::window::latest().and_then(iced::window::close),
         }
     }
