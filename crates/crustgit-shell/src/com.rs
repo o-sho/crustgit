@@ -3,10 +3,10 @@
 //! `IShellExtInit` および `IContextMenu` インターフェースを実装し、
 //! エクスプローラーのコンテキストメニュー表示およびコマンド実行を処理します。
 
-use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 
 use windows::Win32::Foundation::{
@@ -198,9 +198,9 @@ impl IClassFactory_Impl for CrustGitClassFactory_Impl {
 #[implement(IShellExtInit, IContextMenu)]
 struct CrustGitShellExt {
     /// `Initialize` で構築されたメニュー構造と対象パス情報。
-    built_menu: RefCell<Option<BuiltMenu>>,
+    built_menu: Mutex<Option<BuiltMenu>>,
     /// メニュー項目に設定した `HBITMAP` ハンドル一覧（`Drop` 時に一括解放）。
-    bitmaps: RefCell<Vec<HBITMAP>>,
+    bitmaps: Mutex<Vec<HBITMAP>>,
 }
 
 impl CrustGitShellExt {
@@ -208,13 +208,19 @@ impl CrustGitShellExt {
     fn new() -> Self {
         DLL_REF_COUNT.fetch_add(1, Ordering::AcqRel);
         Self {
-            built_menu: RefCell::new(None),
-            bitmaps: RefCell::new(Vec::new()),
+            built_menu: Mutex::new(None),
+            bitmaps: Mutex::new(Vec::new()),
         }
     }
     /// 保持しているすべての `HBITMAP` を `DeleteObject` で解放します。
     fn clear_bitmaps(&self) {
-        for hbmp in self.bitmaps.borrow_mut().drain(..) {
+        let drained: Vec<HBITMAP> = self
+            .bitmaps
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect();
+        for hbmp in drained {
             if !hbmp.is_invalid() {
                 unsafe {
                     let _ = DeleteObject(hbmp);
@@ -259,7 +265,7 @@ impl IShellExtInit_Impl for CrustGitShellExt_Impl {
             let menu = resolved.and_then(|(path, is_dir, is_background, is_single_select)| {
                 build_menu(&path, is_dir, is_background, is_single_select)
             });
-            *self.built_menu.borrow_mut() = menu;
+            *self.built_menu.lock().unwrap_or_else(|e| e.into_inner()) = menu;
             Ok(())
         }))
         .unwrap_or_else(|_| Err(E_FAIL.into()))
@@ -281,8 +287,12 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                 return Ok(());
             }
 
-            let built_ref = self.built_menu.borrow();
-            let Some(built) = built_ref.as_ref() else {
+            let built = self
+                .built_menu
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let Some(built) = built else {
                 return Ok(());
             };
             if built.entries.is_empty() {
@@ -319,7 +329,10 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                             .unwrap_or_default();
                         let has_bmp = !hbmp.is_invalid();
                         if has_bmp {
-                            self.bitmaps.borrow_mut().push(hbmp);
+                            self.bitmaps
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .push(hbmp);
                         }
                         let mii = MENUITEMINFOW {
                             cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
@@ -372,7 +385,10 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                         let has_bmp = !hbmp.is_invalid();
                         if has_bmp {
                             // Drop 時に DeleteObject で解放するため保持する
-                            self.bitmaps.borrow_mut().push(hbmp);
+                            self.bitmaps
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .push(hbmp);
                         }
                         let mii = MENUITEMINFOW {
                             cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
@@ -424,7 +440,10 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             let has_root_bmp = !hbmp.is_invalid();
             if has_root_bmp {
                 // Drop 時に DeleteObject で解放するため保持する
-                self.bitmaps.borrow_mut().push(hbmp);
+                self.bitmaps
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(hbmp);
             }
             let mut title_wide: Vec<u16> = "CrustGit\0".encode_utf16().collect();
             let mii = MENUITEMINFOW {
@@ -487,12 +506,15 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             }
             let id_offset = (verb & 0xFFFF) as u32;
 
-            let built_ref = self.built_menu.borrow();
-            let Some(built) = built_ref.as_ref() else {
-                return Err(Error::from(E_FAIL));
-            };
-            let Some(action) = built.find_action(id_offset) else {
-                return Err(Error::from(E_INVALIDARG));
+            let (action, working_dir, anchor_path) = {
+                let built_ref = self.built_menu.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(built) = built_ref.as_ref() else {
+                    return Err(Error::from(E_FAIL));
+                };
+                let Some(action) = built.find_action(id_offset) else {
+                    return Err(Error::from(E_INVALIDARG));
+                };
+                (action, built.working_dir.clone(), built.anchor_path.clone())
             };
 
             let Some(exe_path) = resolve_crustgit_exe_path() else {
@@ -500,8 +522,8 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             };
 
             let exe_w = os_str_to_wide_null(exe_path.as_os_str());
-            let args_w = format_cli_args_wide(action, &built.working_dir, &built.anchor_path);
-            let dir_w = os_str_to_wide_null(built.working_dir.as_os_str());
+            let args_w = format_cli_args_wide(action, &working_dir, &anchor_path);
+            let dir_w = os_str_to_wide_null(working_dir.as_os_str());
 
             let result = unsafe {
                 ShellExecuteW(
