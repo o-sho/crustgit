@@ -80,31 +80,11 @@ impl GitConfigView {
             }
             Message::FilterChanged(text) => {
                 self.filter_text = text;
-                self.selected_index = None;
-                self.context_menu = None;
-                self.rebuild_filtered();
-                self.scroll_offsets_y.insert(self.active_tab, 0.0);
-                iced::widget::operation::scroll_to(
-                    self.body_scroll_id.clone(),
-                    iced::widget::operation::AbsoluteOffset {
-                        x: self.table_cols.scroll_offset_x,
-                        y: 0.0,
-                    },
-                )
+                self.apply_filter_reset()
             }
             Message::ClearFilter => {
                 self.filter_text.clear();
-                self.selected_index = None;
-                self.context_menu = None;
-                self.rebuild_filtered();
-                self.scroll_offsets_y.insert(self.active_tab, 0.0);
-                iced::widget::operation::scroll_to(
-                    self.body_scroll_id.clone(),
-                    iced::widget::operation::AbsoluteOffset {
-                        x: self.table_cols.scroll_offset_x,
-                        y: 0.0,
-                    },
-                )
+                self.apply_filter_reset()
             }
             Message::SelectTab(tab) => {
                 if !self.is_git_repo && tab == ConfigTab::Local {
@@ -129,9 +109,22 @@ impl GitConfigView {
             other => self.update_secondary(other),
         }
     }
-}
 
-impl GitConfigView {
+    /// フィルタ更新・クリア時の共通処理（選択・メニュー解除、再フィルタ、縦スクロール位置リセット）を行います。
+    fn apply_filter_reset(&mut self) -> Task<Message> {
+        self.selected_index = None;
+        self.context_menu = None;
+        self.rebuild_filtered();
+        self.scroll_offsets_y.insert(self.active_tab, 0.0);
+        iced::widget::operation::scroll_to(
+            self.body_scroll_id.clone(),
+            iced::widget::operation::AbsoluteOffset {
+                x: self.table_cols.scroll_offset_x,
+                y: 0.0,
+            },
+        )
+    }
+
     /// 行選択・コンテキストメニュー・コピー・スクロール・カラムリサイズ等の副次メッセージを処理します。
     fn update_secondary(&mut self, msg: Message) -> Task<Message> {
         match msg {
@@ -202,6 +195,8 @@ impl GitConfigView {
             }
             Message::ColResizePressed(target) => {
                 let cursor_x = load_last_cursor().map(|p| p.x).unwrap_or(0.0);
+                // `self.table_cols` の可変借用と衝突しないよう、`self.current_entries()` ではなく
+                // フィールド単位の借用でスライスを取得する
                 let entries = match self.active_tab {
                     ConfigTab::Active => self.filtered_active.as_slice(),
                     ConfigTab::Local => self.filtered_local.as_slice(),

@@ -134,9 +134,7 @@ impl ConfigTableColumns {
             total_content_w
         }
     }
-}
 
-impl ConfigTableColumns {
     /// カラム境界ハンドル押下時の処理を行います。
     ///
     /// 400ms 以内の連続クリック（ダブルクリック）は内容最大幅への自動フィットをトグルし、

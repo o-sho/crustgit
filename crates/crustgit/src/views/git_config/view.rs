@@ -144,9 +144,7 @@ impl GitConfigView {
             .width(Length::Fill)
             .into()
     }
-}
 
-impl GitConfigView {
     /// カラムヘッダーと仮想スクロール対応のテーブル本体を描画します。
     fn view_table(&self) -> Element<'_, Message> {
         let entries = self.current_entries();
@@ -249,9 +247,7 @@ impl GitConfigView {
             .height(Length::Fill)
             .into()
     }
-}
 
-impl GitConfigView {
     /// テーブルの 1 行を描画します（Active タブではスコープバッジを併記）。
     #[allow(clippy::too_many_arguments)]
     fn view_row<'a>(
@@ -347,9 +343,7 @@ impl GitConfigView {
         .width(Length::Fill)
         .into()
     }
-}
 
-impl GitConfigView {
     /// 右クリック位置にコンテキストメニューを重ねて描画します。
     fn view_context_menu<'a>(
         &'a self,
