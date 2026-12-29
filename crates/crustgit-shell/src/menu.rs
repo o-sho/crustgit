@@ -256,12 +256,156 @@ pub fn format_cli_args(action: CrustAction, working_dir: &Path, anchor_path: &Pa
     )
 }
 
+/// Windows 向けに `OsStr` を `encode_wide()` ベースでロスレスにクォート・結合し、
+/// ヌル終端 UTF-16 バッファを生成する。
+/// フォーマット: `<Action> "<WorkingDirectory>" "<AnchorPath>"\0`
+#[cfg(windows)]
+pub fn format_cli_args_wide(
+    action: CrustAction,
+    working_dir: &Path,
+    anchor_path: &Path,
+) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let wd: Vec<u16> = working_dir.as_os_str().encode_wide().collect();
+    let anchor: Vec<u16> = anchor_path.as_os_str().encode_wide().collect();
+
+    let mut out = Vec::with_capacity(action.as_cli_arg().len() + wd.len() + anchor.len() + 12);
+    out.extend(action.as_cli_arg().encode_utf16());
+    out.push(b' ' as u16);
+    push_quoted_windows_arg_wide(&mut out, &wd);
+    out.push(b' ' as u16);
+    push_quoted_windows_arg_wide(&mut out, &anchor);
+    out.push(0);
+    out
+}
+
+/// `C:\` のようなドライブ直下パスかを判定します。
+fn is_drive_root_str(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'
+}
+
+/// `server\share\` のように 2 要素と末尾 `\` のみからなる UNC ルート部かを判定します。
+fn is_unc_share_root_str(s: &str) -> bool {
+    let mut parts = s.split('\\');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(server), Some(share), Some(""), None) => !server.is_empty() && !share.is_empty(),
+        _ => false,
+    }
+}
+
+/// Windows のルートパス（ドライブ直下 `C:\`、UNC ルート `\\server\share\`、
+/// 拡張パスルート `\\?\C:\` および `\\?\UNC\server\share\`）かを判定します。
+fn is_windows_root_path(arg: &str) -> bool {
+    if is_drive_root_str(arg) {
+        return true;
+    }
+    if let Some(rest) = arg.strip_prefix(r"\\?\") {
+        if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case(r"UNC\") {
+            return is_unc_share_root_str(&rest[4..]);
+        }
+        return is_drive_root_str(rest);
+    }
+    if let Some(rest) = arg.strip_prefix(r"\\") {
+        return is_unc_share_root_str(rest);
+    }
+    false
+}
+
+/// UTF-16 スライス版のドライブ直下判定（`C:\`）。
+#[cfg(windows)]
+fn is_drive_root_wide(s: &[u16]) -> bool {
+    s.len() == 3
+        && s[0] < 128
+        && (s[0] as u8).is_ascii_alphabetic()
+        && s[1] == b':' as u16
+        && s[2] == b'\\' as u16
+}
+
+/// UTF-16 スライス版の UNC ルート部判定（`server\share\`）。
+#[cfg(windows)]
+fn is_unc_share_root_wide(s: &[u16]) -> bool {
+    let bs = b'\\' as u16;
+    let mut parts = s.split(|&c| c == bs);
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(server), Some(share), Some([]), None) => !server.is_empty() && !share.is_empty(),
+        _ => false,
+    }
+}
+
+/// UTF-16 スライス版の Windows ルートパス判定。
+#[cfg(windows)]
+fn is_windows_root_path_wide(arg: &[u16]) -> bool {
+    const EXT_PREFIX: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
+    const UNC_PREFIX: [u16; 2] = [b'\\' as u16, b'\\' as u16];
+
+    if is_drive_root_wide(arg) {
+        return true;
+    }
+    if let Some(rest) = arg.strip_prefix(&EXT_PREFIX) {
+        if rest.len() >= 4
+            && rest[0] < 128
+            && rest[1] < 128
+            && rest[2] < 128
+            && (rest[0] as u8).eq_ignore_ascii_case(&b'U')
+            && (rest[1] as u8).eq_ignore_ascii_case(&b'N')
+            && (rest[2] as u8).eq_ignore_ascii_case(&b'C')
+            && rest[3] == b'\\' as u16
+        {
+            return is_unc_share_root_wide(&rest[4..]);
+        }
+        return is_drive_root_wide(rest);
+    }
+    if let Some(rest) = arg.strip_prefix(&UNC_PREFIX) {
+        return is_unc_share_root_wide(rest);
+    }
+    false
+}
+
+/// Windows の CommandLineToArgvW ルールに準拠し、UTF-16 スライスをクォートして `out` に追記します。
+#[cfg(windows)]
+fn push_quoted_windows_arg_wide(out: &mut Vec<u16>, arg: &[u16]) {
+    let bs = b'\\' as u16;
+    let quote = b'"' as u16;
+
+    let arg = if is_windows_root_path_wide(arg) {
+        arg
+    } else {
+        let end = arg.iter().rposition(|&c| c != bs).map_or(0, |idx| idx + 1);
+        &arg[..end]
+    };
+
+    out.push(quote);
+    let mut backslashes = 0usize;
+    for &ch in arg {
+        if ch == bs {
+            backslashes += 1;
+        } else if ch == quote {
+            for _ in 0..(backslashes * 2 + 1) {
+                out.push(bs);
+            }
+            out.push(quote);
+            backslashes = 0;
+        } else {
+            for _ in 0..backslashes {
+                out.push(bs);
+            }
+            out.push(ch);
+            backslashes = 0;
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        out.push(bs);
+    }
+    out.push(quote);
+}
+
 /// Windows の CommandLineToArgvW ルールに準拠した引数クォート。
-/// ドライブ直下（`D:\` 等）以外は末尾の `\` をトリムし、ドライブ直下は `"D:\\"` のようにエスケープする。
+/// ルートパス（`D:\`、`\\server\share\`、`\\?\C:\`、`\\?\UNC\server\share\`）以外は末尾の `\` をトリムし、
+/// ルートパスは `"D:\\"` 等のようにエスケープする。
 pub fn quote_windows_arg(arg: &str) -> String {
-    let bytes = arg.as_bytes();
-    let is_drive_root = bytes.len() == 3 && bytes[1] == b':' && bytes[2] == b'\\';
-    let arg = if is_drive_root {
+    let arg = if is_windows_root_path(arg) {
         arg
     } else {
         arg.trim_end_matches('\\')
@@ -402,8 +546,25 @@ mod tests {
         );
         assert_eq!(quote_windows_arg(r"C:\"), r#""C:\\""#);
         assert_eq!(
+            quote_windows_arg(r"\\server\share\"),
+            r#""\\server\share\\""#
+        );
+        assert_eq!(quote_windows_arg(r"\\?\C:\"), r#""\\?\C:\\""#);
+        assert_eq!(
+            quote_windows_arg(r"\\?\UNC\server\share\"),
+            r#""\\?\UNC\server\share\\""#
+        );
+        assert_eq!(
+            quote_windows_arg(r"\\server\share\repo\"),
+            r#""\\server\share\repo""#
+        );
+        assert_eq!(
             quote_windows_arg(r"C:\My Projects\repo\"),
             r#""C:\My Projects\repo""#
+        );
+        assert_eq!(
+            quote_windows_arg(r#"C:\dir\a"b\c\"d"#),
+            r#""C:\dir\a\"b\c\\\"d""#
         );
     }
 

@@ -35,7 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Error, GUID, HRESULT, Interface, PCWSTR, PSTR, implement, w};
 
 use crate::icon::IconRenderer;
-use crate::menu::{BuiltMenu, CrustAction, MenuEntry, build_menu, format_cli_args};
+use crate::menu::{BuiltMenu, CrustAction, MenuEntry, build_menu, format_cli_args_wide};
 
 use crustgit_common::icons;
 
@@ -499,9 +499,8 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                 return Err(Error::from(E_FAIL));
             };
 
-            let args = format_cli_args(action, &built.working_dir, &built.anchor_path);
             let exe_w = os_str_to_wide_null(exe_path.as_os_str());
-            let args_w = to_wide_null(&args);
+            let args_w = format_cli_args_wide(action, &built.working_dir, &built.anchor_path);
             let dir_w = os_str_to_wide_null(built.working_dir.as_os_str());
 
             let result = unsafe {
