@@ -33,6 +33,8 @@ pub const SPARSE_CHECKOUT: char = '\u{eab3}';
 pub const LOG: char = '\u{ebd2}';
 /// Blame: `search-sparkle`
 pub const BLAME: char = '\u{ec50}';
+/// Git Config: `terminal-git-bash`
+pub const GIT_CONFIG: char = '\u{ec71}';
 /// Settings: `settings-gear`
 pub const SETTINGS: char = '\u{eb51}';
 /// About / Info: `info`
@@ -243,6 +245,7 @@ mod tests {
             ("SPARSE_CHECKOUT", SPARSE_CHECKOUT),
             ("LOG", LOG),
             ("BLAME", BLAME),
+            ("GIT_CONFIG", GIT_CONFIG),
             ("SETTINGS", SETTINGS),
             ("INFO", INFO),
             ("DIFF", DIFF),

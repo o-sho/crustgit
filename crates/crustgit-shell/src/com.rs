@@ -55,6 +55,7 @@ fn action_icon(action: CrustAction) -> char {
         CrustAction::Submodules => icons::SUBMODULES,
         CrustAction::SparseCheckout => icons::SPARSE_CHECKOUT,
         CrustAction::Logs => icons::LOG,
+        CrustAction::GitConfig => icons::GIT_CONFIG,
         CrustAction::Settings => icons::SETTINGS,
         CrustAction::About => icons::INFO,
         CrustAction::Blame => icons::BLAME,

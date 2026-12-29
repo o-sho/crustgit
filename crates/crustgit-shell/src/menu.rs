@@ -21,6 +21,7 @@ pub enum CrustAction {
     Submodules,
     SparseCheckout,
     Logs,
+    GitConfig,
     Settings,
     About,
     Blame,
@@ -42,6 +43,7 @@ impl CrustAction {
             CrustAction::Submodules => "submodules",
             CrustAction::SparseCheckout => "sparse-checkout",
             CrustAction::Logs => "logs",
+            CrustAction::GitConfig => "git-config",
             CrustAction::Settings => "settings",
             CrustAction::About => "about",
             CrustAction::Blame => "blame",
@@ -158,6 +160,12 @@ pub fn build_menu(
             push_cmd(
                 &mut entries,
                 &mut next_id,
+                "Git Config",
+                CrustAction::GitConfig,
+            );
+            push_cmd(
+                &mut entries,
+                &mut next_id,
                 "Settings",
                 CrustAction::Settings,
             );
@@ -219,6 +227,12 @@ pub fn build_menu(
                     push_cmd(&mut entries, &mut next_id, "Rename...", CrustAction::Rename);
                 }
                 entries.push(MenuEntry::Separator);
+                push_cmd(
+                    &mut entries,
+                    &mut next_id,
+                    "Git Config",
+                    CrustAction::GitConfig,
+                );
                 push_cmd(
                     &mut entries,
                     &mut next_id,
@@ -488,11 +502,12 @@ mod tests {
         let tmp = TempDir::new("non_git_dir");
         let menu = build_menu(&tmp.path, true, false, true).expect("should build menu");
         assert_eq!(menu.working_dir, tmp.path);
-        assert_eq!(menu.command_count(), 4);
+        assert_eq!(menu.command_count(), 5);
         assert_eq!(menu.find_action(0), Some(CrustAction::Clone));
         assert_eq!(menu.find_action(1), Some(CrustAction::Init));
-        assert_eq!(menu.find_action(2), Some(CrustAction::Settings));
-        assert_eq!(menu.find_action(3), Some(CrustAction::About));
+        assert_eq!(menu.find_action(2), Some(CrustAction::GitConfig));
+        assert_eq!(menu.find_action(3), Some(CrustAction::Settings));
+        assert_eq!(menu.find_action(4), Some(CrustAction::About));
     }
 
     #[test]
@@ -518,9 +533,12 @@ mod tests {
             &menu.entries[2],
             MenuEntry::Command { label, action: CrustAction::BranchTag, .. } if label == "Branch/Tag ... [main]"
         ));
-        assert_eq!(menu.command_count(), 13);
+        assert_eq!(menu.command_count(), 14);
         assert_eq!(menu.find_action(0), Some(CrustAction::Changes));
         assert_eq!(menu.find_action(10), Some(CrustAction::Rename));
+        assert_eq!(menu.find_action(11), Some(CrustAction::GitConfig));
+        assert_eq!(menu.find_action(12), Some(CrustAction::Settings));
+        assert_eq!(menu.find_action(13), Some(CrustAction::About));
     }
 
     #[test]
