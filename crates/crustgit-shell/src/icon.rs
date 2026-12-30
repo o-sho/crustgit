@@ -48,6 +48,8 @@ impl Drop for FontLoaderGuard {
 }
 
 /// Direct2D / DirectWrite リソースをキャッシュし、複数アイコンを効率的に描画するレンダラー。
+/// コンテキストメニュー項目は高々十数個で描画コストは微小なため、`GetSystemMetrics` や
+/// ブラシのキャッシュ追加で `BindDC` 切替周りの状態管理を複雑化させない設計としている。
 pub struct IconRenderer {
     font_face: IDWriteFontFace,
     font_metrics: DWRITE_FONT_METRICS,

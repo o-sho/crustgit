@@ -22,6 +22,8 @@ impl Default for Lang {
 pub fn detect_os_language() -> Lang {
     #[cfg(target_os = "windows")]
     {
+        // crustgit 本体に windows / windows-sys 依存を増やさずビルド時間と依存グラフを軽量に保つため、
+        // シグネチャが不変の Win32 API のみを直接 FFI 宣言している。
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn GetUserDefaultUILanguage() -> u16;

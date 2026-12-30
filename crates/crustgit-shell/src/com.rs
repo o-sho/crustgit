@@ -312,6 +312,8 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             let icon_renderer = IconRenderer::new().ok();
 
             // サブメニューへ各エントリを順番に挿入
+            // Win32 の InsertMenuItemW (fByPosition = true) は指定位置が現在の項目数以上なら
+            // 自動的に末尾へ挿入されるため、途中エントリの挿入失敗があっても順序は崩れない。
             let mut max_id_offset: Option<u32> = None;
             for (pos, entry) in built.entries.iter().enumerate() {
                 let pos_u32 = pos as u32;
@@ -507,6 +509,9 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             let ici = unsafe { &*pici };
             let is_unicode = cb_size >= std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32
                 && (ici.fMask & SEE_MASK_UNICODE) != 0;
+            // Windows Explorer は SEE_MASK_UNICODE 有効時でもオフセット実行時に lpVerb のみへ
+            // 値を入れ lpVerbW を 0 にする経路があるため、verb_a != 0 を優先し 0 の場合のみ
+            // verb_w へフォールバックする（lpVerbW のみに限定すると先頭メニューが誤爆する）。
             let verb_a = ici.lpVerb.0 as usize;
             let verb = if is_unicode {
                 let ici_ex = unsafe { &*(pici as *const CMINVOKECOMMANDINFOEX) };
@@ -668,6 +673,7 @@ fn resolve_crustgit_exe_path() -> Option<PathBuf> {
         return None;
     }
     let hmodule = HMODULE(raw_handle as *mut core::ffi::c_void);
+    // NT カーネルの最大パス長（32,767 文字）を上回るバッファを確保しているため、パス切り詰めは発生しない前提。
     let mut buf = vec![0u16; 32768];
     let len = unsafe { GetModuleFileNameW(hmodule, &mut buf) };
     if len == 0 {

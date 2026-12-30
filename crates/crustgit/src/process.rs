@@ -141,6 +141,8 @@ fn try_sh_open_folder_and_select_item(normalized: &str) -> bool {
     const S_FALSE: i32 = 1;
     const RPC_E_CHANGED_MODE: i32 = 0x8001_0106_u32 as i32;
 
+    // crustgit 本体に windows / windows-sys 依存を増やさずビルド時間と依存グラフを軽量に保つため、
+    // シグネチャが不変の Win32 API のみを直接 FFI 宣言している。
     #[link(name = "ole32")]
     unsafe extern "system" {
         fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: u32) -> i32;
