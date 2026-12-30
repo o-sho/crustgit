@@ -123,6 +123,7 @@ A lightweight Windows shell extension GUI wrapper that drives your installed `gi
       <sub><b>Branch / Tag View (Tags)</b><br />Browse tags, create branches from tags, and push tags to remotes</sub>
     </td>
   </tr>
+</table>
 
 ## Requirements
 
@@ -189,8 +190,6 @@ CrustGit/
     - Files created during Reword / Sparse Checkout operations
     - Leftover `crustgit_export` files from older versions
   - Cleanup: click `[Clear Temp Files]` in the `Settings` view to remove them immediately (log files are not deleted).
-
-</table>
 
 
 ## Security Considerations
