@@ -378,3 +378,42 @@ fn test_parse_porcelain_utf8_bom_stripped_on_first_line() {
     assert_eq!(lines[0].text, "first line");
     assert_eq!(lines[1].text, "\u{FEFF}second line");
 }
+
+/// 64 文字 SHA-256 ハッシュ（通常コミット・64 桁ゼロ未コミット・`previous` 付き）のパースを検証する。
+#[test]
+fn test_parse_porcelain_sha256() {
+    let hash_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let hash_prev = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let hash_zero = "0000000000000000000000000000000000000000000000000000000000000000";
+
+    let raw = format!(
+        "{hash_a} 1 1 1\n\
+author Alice\n\
+author-time 1700000000\n\
+summary sha256 commit\n\
+previous {hash_prev} src/old.rs\n\
+filename src/main.rs\n\
+\tlet x = 42;\n\
+{hash_zero} 1 2 1\n\
+author Not Committed Yet\n\
+author-time 1700000100\n\
+summary Version of file\n\
+\tdirty sha256 line\n"
+    );
+
+    let (lines, commits) = parse_blame_porcelain(raw.as_bytes(), UTF_8).unwrap();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(commits.len(), 2);
+
+    let meta_a = &commits[hash_a];
+    assert_eq!(meta_a.short_hash, "aaaaaaa");
+    assert!(!meta_a.is_uncommitted);
+    assert_eq!(
+        meta_a.previous,
+        Some((hash_prev.to_string(), "src/old.rs".to_string()))
+    );
+
+    let meta_zero = &commits[hash_zero];
+    assert_eq!(meta_zero.short_hash, "0000000");
+    assert!(meta_zero.is_uncommitted);
+}

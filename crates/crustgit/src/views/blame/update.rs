@@ -11,7 +11,7 @@ use iced::widget::operation;
 use iced::{Subscription, Task};
 
 use crate::git::command::strip_unc_prefix;
-use crate::git::constants::EMPTY_TREE_HASH;
+use crate::git::constants::empty_tree_hash_for;
 use crate::process::spawn_self_detached;
 
 use super::{
@@ -195,7 +195,11 @@ impl BlameViewApp {
                         (prev_hash.clone(), short_prev, old)
                     }
                     // ルートコミットなど親が存在しない場合は空ツリーとの差分として表示する
-                    None => (EMPTY_TREE_HASH.to_string(), "(Empty)".to_string(), None),
+                    None => (
+                        empty_tree_hash_for(&meta.hash).to_string(),
+                        "(Empty)".to_string(),
+                        None,
+                    ),
                 };
                 let clean_dir = strip_unc_prefix(&self.working_dir);
                 let mut args: Vec<OsString> = vec![

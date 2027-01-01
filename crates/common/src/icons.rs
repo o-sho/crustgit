@@ -131,6 +131,8 @@ pub const HELP: char = '\u{eb32}';
 pub const CALENDAR_RANGE: char = '\u{eab0}';
 /// カレンダー選択: `calendar`
 pub const CALENDAR: char = '\u{eab0}';
+/// 閉じる / クリア: `close`
+pub const CLOSE: char = '\u{eab8}';
 
 // =========================================================================
 // 6. 矢印・ツリー展開
@@ -284,6 +286,7 @@ mod tests {
             ("HELP", HELP),
             ("CALENDAR_RANGE", CALENDAR_RANGE),
             ("CALENDAR", CALENDAR),
+            ("CLOSE", CLOSE),
             ("CARET_DOWN", CARET_DOWN),
             ("CARET_RIGHT", CARET_RIGHT),
             ("CHEVRON_UP", CHEVRON_UP),

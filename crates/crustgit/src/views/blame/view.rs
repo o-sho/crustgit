@@ -45,9 +45,15 @@ impl BlameViewApp {
         let body = self.view_body();
         let footer = self.view_footer();
 
-        let base = column![header, body, footer]
-            .width(Length::Fill)
-            .height(Length::Fill);
+        let base = column![
+            header,
+            rule::horizontal(1),
+            body,
+            rule::horizontal(1),
+            footer
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill);
 
         if let Some(menu) = &self.context_menu {
             stack![base, self.view_context_menu(menu)].into()
@@ -72,7 +78,7 @@ impl BlameViewApp {
             .rev
             .as_deref()
             .map(|r| {
-                if r.len() == 40 && r.bytes().all(|b| b.is_ascii_hexdigit()) {
+                if matches!(r.len(), 40 | 64) && r.bytes().all(|b| b.is_ascii_hexdigit()) {
                     r[..7].to_string()
                 } else {
                     r.to_string()
@@ -84,7 +90,11 @@ impl BlameViewApp {
             .font(mono_font())
             .width(Length::Fill);
 
-        let mut toolbar = row![back_btn, forward_btn, reload_btn, title_text]
+        let separator = text("|").size(14).style(|theme: &iced::Theme| text::Style {
+            color: Some(ColorKey::HeaderSeparator.from_iced(theme)),
+        });
+
+        let mut toolbar = row![back_btn, forward_btn, reload_btn, separator, title_text]
             .spacing(6)
             .align_y(Alignment::Center);
 
@@ -132,14 +142,14 @@ impl BlameViewApp {
         .padding([3, 6])
         .width(Length::Fill);
 
-        let prev_btn = button(text("▲").size(10))
+        let prev_btn = button(text(icons::CHEVRON_UP).font(ICON_FONT).size(12))
             .padding([3, 7])
             .on_press_maybe((match_count > 0).then_some(Message::FindPrev));
-        let next_btn = button(text("▼").size(10))
+        let next_btn = button(text(icons::CHEVRON_DOWN).font(ICON_FONT).size(12))
             .padding([3, 7])
             .on_press_maybe((match_count > 0).then_some(Message::FindNext));
-        let clear_btn = button(text("×").size(12))
-            .padding([2, 7])
+        let clear_btn = button(text(icons::CLOSE).font(ICON_FONT).size(12))
+            .padding([3, 7])
             .on_press_maybe((!self.find.query.is_empty()).then_some(Message::FindClear));
 
         let find_bar = row![
@@ -156,15 +166,6 @@ impl BlameViewApp {
         container(column![toolbar, find_bar].spacing(6))
             .padding([8, 12])
             .width(Length::Fill)
-            .style(|theme: &iced::Theme| container::Style {
-                background: Some(Background::Color(ColorKey::SurfacePanelBg.from_iced(theme))),
-                border: Border {
-                    color: ColorKey::SurfacePanelBorder.from_iced(theme),
-                    width: 1.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            })
             .into()
     }
 
@@ -441,17 +442,17 @@ impl BlameViewApp {
             None => format!("{} -", tr(self.lang, TextKey::BlameSelectedLabel)),
         };
 
-        let parent_btn = button(text(tr(self.lang, TextKey::BlameParentButton)).size(12))
-            .padding([4, 10])
+        let parent_btn = button(text(tr(self.lang, TextKey::BlameParentButton)).size(13))
+            .padding([5, 10])
             .on_press_maybe(can_blame_parent.then_some(Message::BlameParent));
-        let diff_btn = button(text(tr(self.lang, TextKey::BlameViewDiffButton)).size(12))
-            .padding([4, 10])
+        let diff_btn = button(text(tr(self.lang, TextKey::BlameViewDiffButton)).size(13))
+            .padding([5, 10])
             .on_press_maybe(has_committed.then_some(Message::ViewCommitDiff));
-        let logs_btn = button(text(tr(self.lang, TextKey::BlameOpenInLogsButton)).size(12))
-            .padding([4, 10])
+        let logs_btn = button(text(tr(self.lang, TextKey::BlameOpenInLogsButton)).size(13))
+            .padding([5, 10])
             .on_press_maybe(has_committed.then_some(Message::OpenCommitInLogs));
-        let close_btn = button(text(tr(self.lang, TextKey::CloseButton)).size(12))
-            .padding([4, 12])
+        let close_btn = button(text(tr(self.lang, TextKey::CloseButton)).size(13))
+            .padding([5, 12])
             .on_press(Message::CloseRequested);
 
         container(
@@ -468,15 +469,6 @@ impl BlameViewApp {
         )
         .padding([8, 12])
         .width(Length::Fill)
-        .style(|theme: &iced::Theme| container::Style {
-            background: Some(Background::Color(ColorKey::SurfacePanelBg.from_iced(theme))),
-            border: Border {
-                color: ColorKey::SurfacePanelBorder.from_iced(theme),
-                width: 1.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        })
         .into()
     }
 

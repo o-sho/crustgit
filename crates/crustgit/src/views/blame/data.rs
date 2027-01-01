@@ -21,6 +21,7 @@ use crate::temp_files::validate_safe_rel_path;
 use crate::views::sanitize_code_line;
 
 /// 未コミット行に割り当てられる 40 桁ゼロハッシュ。
+#[cfg(test)]
 pub const UNCOMMITTED_HASH: &str = "0000000000000000000000000000000000000000";
 
 /// Blame 出力内のコミットメタ情報。
@@ -292,10 +293,14 @@ pub fn parse_blame_porcelain(
         let header = String::from_utf8_lossy(header_bytes);
 
         if current_hash.is_none() {
-            // 新しいブロックの先頭: `<40桁ハッシュ> <orig_line> <final_line> [num_lines]`
+            // 新しいブロックの先頭: `<40桁または64桁ハッシュ> <orig_line> <final_line> [num_lines]`
             let mut parts = header.split_ascii_whitespace();
             let hash = match parts.next() {
-                Some(h) if h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()) => h,
+                Some(h)
+                    if matches!(h.len(), 40 | 64) && h.bytes().all(|b| b.is_ascii_hexdigit()) =>
+                {
+                    h
+                }
                 _ => {
                     return Err(format!("Invalid blame porcelain header line: {header}"));
                 }
@@ -309,7 +314,7 @@ pub fn parse_blame_porcelain(
                 .and_then(|s| s.parse::<usize>().ok())
                 .ok_or_else(|| format!("Invalid blame final line number: {header}"))?;
 
-            let is_uncommitted = hash == UNCOMMITTED_HASH;
+            let is_uncommitted = hash.bytes().all(|b| b == b'0');
             commits
                 .entry(hash.to_string())
                 .or_insert_with(|| BlameCommitMeta {
