@@ -329,6 +329,9 @@ pub enum TextKey {
     BlameMenuCopyLine,
     BlameNotCommittedYet,
     BlameLineTooLongSkipMessage,
+    BlameBackTooltip,
+    BlameForwardTooltip,
+    BlameReloadTooltip,
     // Context Menu 共通
     MenuDiff,
     MenuLog,
@@ -1276,6 +1279,12 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::BlameLineTooLongSkipMessage) => {
             "Display in the built-in Blame viewer was skipped because a line exceeds the limit (10,000 characters)."
         }
+        (Lang::Ja, TextKey::BlameBackTooltip) => "戻る",
+        (Lang::En, TextKey::BlameBackTooltip) => "Back",
+        (Lang::Ja, TextKey::BlameForwardTooltip) => "進む",
+        (Lang::En, TextKey::BlameForwardTooltip) => "Forward",
+        (Lang::Ja, TextKey::BlameReloadTooltip) => "再読み込み",
+        (Lang::En, TextKey::BlameReloadTooltip) => "Reload",
     }
 }
 

@@ -7,17 +7,17 @@
 use std::collections::HashMap;
 
 use iced::widget::{
-    Column, Space, button, column, container, mouse_area, row, rule, scrollable, stack, text,
-    text_input,
+    Column, Space, button, column, container, mouse_area, row, rule, scrollable, space, stack,
+    text, text_input,
 };
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding, mouse};
+use iced::{Alignment, Background, Border, Element, Length, Padding, mouse};
 
 use crate::fonts::{ICON_FONT, icons, mono_font};
 use crate::i18n::{Lang, TextKey, tr};
 use crate::theme::ColorKey;
 use crate::views::components::styles::icon_menu_button;
 use crate::views::components::table_utils::select_shaping;
-use crate::views::components::tooltip::lazy_info_tooltip;
+use crate::views::components::tooltip::{info_tooltip, lazy_info_tooltip};
 use crate::views::components::virtual_scroll::compute_fixed_virtual_window;
 
 use super::{
@@ -39,15 +39,17 @@ const CODE_CHAR_WIDTH: f32 = 7.4;
 const MENU_WIDTH: f32 = 230.0;
 
 impl BlameViewApp {
-    /// 3 層固定レイアウト（上部ツールバー＋検索バー / 中央仮想スクロール一覧 / 下部フッター）を描画します。
+    /// 3 層固定レイアウト（2 行ヘッダー / 本体ペイン[固定検索バー + 仮想スクロール一覧] / 下部フッター）を描画します。
     pub fn view(&self) -> Element<'_, Message> {
         let header = self.view_header();
+        let find_bar = self.view_find_bar();
         let body = self.view_body();
         let footer = self.view_footer();
 
         let base = column![
             header,
             rule::horizontal(1),
+            find_bar,
             body,
             rule::horizontal(1),
             footer
@@ -55,24 +57,32 @@ impl BlameViewApp {
         .width(Length::Fill)
         .height(Length::Fill);
 
+        let mut root = stack![base].width(Length::Fill).height(Length::Fill);
         if let Some(menu) = &self.context_menu {
-            stack![base, self.view_context_menu(menu)].into()
-        } else {
-            base.into()
+            root = root.push(self.view_context_menu(menu));
         }
+        root.into()
     }
 
-    /// 上部ツールバー（履歴操作・対象パス・文字コード/改行バッジ）と検索バーを描画します。
+    /// 2 行構成のヘッダー（1 行目: アイコン・タイトル・パス、2 行目: メタ情報＋履歴ナビゲーション）を描画します。
     fn view_header(&self) -> Element<'_, Message> {
-        let back_btn = button(text(icons::ARROW_LEFT).font(ICON_FONT).size(13))
-            .padding([3, 8])
-            .on_press_maybe((!self.back_stack.is_empty()).then_some(Message::GoBack));
-        let forward_btn = button(text(icons::ARROW_RIGHT).font(ICON_FONT).size(13))
-            .padding([3, 8])
-            .on_press_maybe((!self.forward_stack.is_empty()).then_some(Message::GoForward));
-        let reload_btn = button(text(icons::REFRESH).font(ICON_FONT).size(13))
-            .padding([3, 8])
-            .on_press(Message::Reload);
+        let resolved_theme = crate::theme::current_resolved_theme();
+        let top_bar = row![
+            text(icons::BLAME.to_string())
+                .font(ICON_FONT)
+                .size(16)
+                .color(crate::theme::color(resolved_theme, ColorKey::HeaderIcon)),
+            text("Blame").size(16),
+            text("|").size(14).color(crate::theme::color(
+                resolved_theme,
+                ColorKey::HeaderSeparator
+            )),
+            text(&self.rel_path)
+                .size(14)
+                .color(crate::theme::color(resolved_theme, ColorKey::TextSecondary)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
 
         let rev_label = self
             .rev
@@ -85,19 +95,8 @@ impl BlameViewApp {
                 }
             })
             .unwrap_or_else(|| "Working Tree".to_string());
-        let title_text = text(format!("{} @ {}", self.rel_path, rev_label))
-            .size(13)
-            .font(mono_font())
-            .width(Length::Fill);
 
-        let separator = text("|").size(14).style(|theme: &iced::Theme| text::Style {
-            color: Some(ColorKey::HeaderSeparator.from_iced(theme)),
-        });
-
-        let mut toolbar = row![back_btn, forward_btn, reload_btn, separator, title_text]
-            .spacing(6)
-            .align_y(Alignment::Center);
-
+        let mut meta_row = row![].spacing(6).align_y(Alignment::Center);
         if let ViewState::Ready { format, .. } = &self.state {
             let enc = format.encoding_display_name();
             let eol = format.line_ending.display_label();
@@ -109,18 +108,61 @@ impl BlameViewApp {
                 },
                 ..Default::default()
             };
-            toolbar = toolbar.push(
+            meta_row = meta_row.push(
                 container(text(enc).size(11))
                     .padding([2, 6])
                     .style(badge_style),
             );
-            toolbar = toolbar.push(
+            meta_row = meta_row.push(
                 container(text(eol).size(11))
                     .padding([2, 6])
                     .style(badge_style),
             );
         }
 
+        let separator = text("|").size(14).style(|theme: &iced::Theme| text::Style {
+            color: Some(ColorKey::HeaderSeparator.from_iced(theme)),
+        });
+        let rev_text = text(format!("@ {rev_label}"))
+            .size(12)
+            .font(mono_font())
+            .color(crate::theme::color(resolved_theme, ColorKey::TextSecondary));
+
+        let back_btn = info_tooltip(
+            button(text(icons::ARROW_LEFT).font(ICON_FONT).size(13))
+                .padding([3, 8])
+                .on_press_maybe((!self.back_stack.is_empty()).then_some(Message::GoBack)),
+            tr(self.lang, TextKey::BlameBackTooltip),
+        );
+        let forward_btn = info_tooltip(
+            button(text(icons::ARROW_RIGHT).font(ICON_FONT).size(13))
+                .padding([3, 8])
+                .on_press_maybe((!self.forward_stack.is_empty()).then_some(Message::GoForward)),
+            tr(self.lang, TextKey::BlameForwardTooltip),
+        );
+        let reload_btn = info_tooltip(
+            button(text(icons::REFRESH).font(ICON_FONT).size(13))
+                .padding([3, 8])
+                .on_press(Message::Reload),
+            tr(self.lang, TextKey::BlameReloadTooltip),
+        );
+
+        meta_row = meta_row
+            .push(separator)
+            .push(rev_text)
+            .push(space::horizontal())
+            .push(back_btn)
+            .push(forward_btn)
+            .push(reload_btn);
+
+        container(column![top_bar, meta_row].spacing(6))
+            .padding([8, 12])
+            .width(Length::Fill)
+            .into()
+    }
+
+    /// 本体ペイン上部に固定配置する検索バーを描画します。
+    fn view_find_bar(&self) -> Element<'_, Message> {
         let match_count = self.find.match_lines.len();
         let count_text =
             if self.find.query.trim().is_empty() || parse_line_jump(&self.find.query).is_some() {
@@ -163,8 +205,8 @@ impl BlameViewApp {
         .spacing(6)
         .align_y(Alignment::Center);
 
-        container(column![toolbar, find_bar].spacing(6))
-            .padding([8, 12])
+        container(find_bar)
+            .padding([6, 12])
             .width(Length::Fill)
             .into()
     }
@@ -530,14 +572,7 @@ impl BlameViewApp {
 
         let menu_box = container(items)
             .padding(4)
-            .style(|theme: &iced::Theme| container::Style {
-                shadow: iced::Shadow {
-                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
-                    offset: iced::Vector::new(0.0, 2.0),
-                    blur_radius: 8.0,
-                },
-                ..crate::views::components::styles::menu_container_style(theme)
-            });
+            .style(crate::views::components::styles::menu_container_style);
 
         // ウィンドウ外にはみ出さないようメニュー高さを概算して表示座標をクランプする
         let estimated_menu_height = item_count as f32 * 30.0 + 16.0;

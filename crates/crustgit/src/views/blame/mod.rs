@@ -281,7 +281,7 @@ impl BlameViewApp {
 /// 内蔵 Blame ビューアを起動します。
 pub fn run(req: BlameRequest) {
     crate::app_runner::run_app_with_subscription(
-        |state: &BlameViewApp| format!("CrustGit - Blame ({})", state.rel_path),
+        |_: &BlameViewApp| "CrustGit - Blame".to_string(),
         crate::app_runner::WindowConfig::new(iced::Size::new(
             DEFAULT_WINDOW_WIDTH,
             DEFAULT_WINDOW_HEIGHT,

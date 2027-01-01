@@ -81,10 +81,10 @@ pub const PENCIL: char = '\u{ea73}';
 
 /// Resolve Current / 確定・現在ブランチ: `pass`
 pub const CHECK: char = '\u{eba4}';
-/// Resolve Ours（自分側）: `arrow-circle-left`
-pub const ARROW_LEFT: char = '\u{ebfd}';
-/// Resolve Theirs（相手側）: `arrow-circle-right`
-pub const ARROW_RIGHT: char = '\u{ebfe}';
+/// Resolve Ours（自分側）: `arrow-left`
+pub const ARROW_LEFT: char = '\u{ea9b}';
+/// Resolve Theirs（相手側）: `arrow-right`
+pub const ARROW_RIGHT: char = '\u{ea9c}';
 
 // =========================================================================
 // 4. ロググラフ・バッジ・ステータス
