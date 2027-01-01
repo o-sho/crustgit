@@ -2400,6 +2400,81 @@ fn test_action_commit_target_sets_is_merge() {
     assert!(ActionCommitTarget::from(&merge).is_merge);
 }
 
+/// `resolve_initial_log_target` の 4 ケース（ブランチ名 / HEAD 祖先 / 別ブランチ / 孤立コミット）を検証する。
+#[test]
+fn test_resolve_initial_log_target() {
+    let repo_dir = crate::test_support::TestTempDir::new("crustgit_test_resolve_initial_target");
+
+    let run_git = |args: &[&str]| -> String {
+        let out = crate::git::command::new_bare_git_command()
+            .current_dir(&repo_dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test User"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+
+    std::fs::write(repo_dir.join("file.txt"), "base\n").unwrap();
+    run_git(&["add", "file.txt"]);
+    run_git(&["commit", "-m", "base commit"]);
+    let head_ancestor = run_git(&["rev-parse", "HEAD"]);
+
+    std::fs::write(repo_dir.join("file.txt"), "main 2\n").unwrap();
+    run_git(&["add", "file.txt"]);
+    run_git(&["commit", "-m", "main second"]);
+
+    // 別ブランチ上のコミット
+    run_git(&["checkout", "-b", "feature/side", &head_ancestor]);
+    std::fs::write(repo_dir.join("side.txt"), "side\n").unwrap();
+    run_git(&["add", "side.txt"]);
+    run_git(&["commit", "-m", "side commit"]);
+    let side_hash = run_git(&["rev-parse", "HEAD"]);
+
+    // どのブランチにも属さない孤立コミット（タグのみ）
+    run_git(&["checkout", "--detach", &head_ancestor]);
+    std::fs::write(repo_dir.join("orphan.txt"), "orphan\n").unwrap();
+    run_git(&["add", "orphan.txt"]);
+    run_git(&["commit", "-m", "orphan commit"]);
+    let orphan_hash = run_git(&["rev-parse", "HEAD"]);
+    run_git(&["tag", "detached-tag"]);
+
+    run_git(&["checkout", "main"]);
+
+    // 1. ブランチ名指定
+    assert_eq!(
+        resolve_initial_log_target(&repo_dir, Some("main".to_string())),
+        ("main".to_string(), SearchKind::Message, String::new())
+    );
+
+    // 2. HEAD の祖先コミットハッシュ指定
+    assert_eq!(
+        resolve_initial_log_target(&repo_dir, Some(head_ancestor.clone())),
+        ("HEAD".to_string(), SearchKind::Hash, head_ancestor)
+    );
+
+    // 3. 別ブランチ上のコミットハッシュ指定
+    assert_eq!(
+        resolve_initial_log_target(&repo_dir, Some(side_hash.clone())),
+        ("feature/side".to_string(), SearchKind::Hash, side_hash)
+    );
+
+    // 4. 孤立コミットハッシュ指定
+    assert_eq!(
+        resolve_initial_log_target(&repo_dir, Some(orphan_hash.clone())),
+        (orphan_hash, SearchKind::Message, String::new())
+    );
+}
+
 /// revert 実行時にマージコミットのみに `-m 1` が付与されることを検証する。
 #[test]
 fn test_run_revert_sync_applies_m1_only_to_merge_commit() {

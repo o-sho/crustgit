@@ -32,7 +32,10 @@ use crate::views::components::table_utils::{
 };
 
 use actions::{ActionResultSummary, LogsActionController, LogsActionMessage};
-use data::{CommitEntry, LogFileChange, LogsHeaderSnapshot, MergedSubCommit, SearchKind};
+use data::{
+    CommitEntry, LogFileChange, LogsHeaderSnapshot, MergedSubCommit, SearchKind,
+    resolve_initial_log_target,
+};
 use update::{listen_events_dragging, listen_events_idle};
 use view::compute_target_dropdown_width;
 
@@ -567,7 +570,8 @@ impl LogsViewApp {
             .and_then(|p| p.to_str())
             .unwrap_or("")
             .replace('\\', "/");
-        let target_ref = initial_target.unwrap_or_else(|| "HEAD".to_string());
+        let (target_ref, search_kind, search_query) =
+            resolve_initial_log_target(&working_dir, initial_target);
 
         let anchor_path_display = anchor_path.to_string_lossy().into_owned();
         let mut app = Self {
@@ -579,8 +583,8 @@ impl LogsViewApp {
             header: LogsHeaderSnapshot::default(),
             target_ref,
             show_out_of_scope: false,
-            search_kind: SearchKind::Message,
-            search_query: String::new(),
+            search_kind,
+            search_query,
             start_date: String::new(),
             end_date: String::new(),
             saved_filters: None,

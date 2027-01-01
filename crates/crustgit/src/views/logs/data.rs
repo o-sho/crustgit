@@ -536,6 +536,87 @@ fn is_commit_ancestor_of(working_dir: &Path, commit_hash: &str, branch_ref: &str
         .unwrap_or(false)
 }
 
+/// 起動時の `--target` 引数から Logs 画面の初期 `(target_ref, search_kind, search_query)` を解決します。
+///
+/// - 未指定または空文字の場合は `("HEAD", SearchKind::Message, "")` を返します。
+/// - フルコミットハッシュ以外（ブランチ名・タグ名・`HEAD` 等）は追加 Git コマンドなしで
+///   `(raw, SearchKind::Message, "")` を返します。
+/// - フルコミットハッシュの場合は、そのコミットを含むブランチ（`HEAD` / 上流優先、
+///   次点で `refs/heads/` → `refs/remotes/`）を `target_ref` にして `SearchKind::Hash` で起動します。
+/// - どのブランチにも含まれない孤立コミットは `(raw, SearchKind::Message, "")` へフォールバックします。
+pub fn resolve_initial_log_target(
+    working_dir: &Path,
+    initial_target: Option<String>,
+) -> (String, SearchKind, String) {
+    let raw = initial_target.unwrap_or_default();
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return ("HEAD".to_string(), SearchKind::Message, String::new());
+    }
+    if !crate::git::constants::is_full_commit_hash(raw) {
+        return (raw.to_string(), SearchKind::Message, String::new());
+    }
+    if crate::git::validate::validate_revision_arg(raw).is_err() {
+        return (raw.to_string(), SearchKind::Message, String::new());
+    }
+
+    let raw_string = raw.to_string();
+    let in_head = is_commit_ancestor_of(working_dir, raw, "HEAD")
+        || resolve_upstream_branch(working_dir, "HEAD")
+            .is_some_and(|upstream| is_commit_ancestor_of(working_dir, raw, &upstream));
+    if in_head {
+        return ("HEAD".to_string(), SearchKind::Hash, raw_string);
+    }
+
+    if let Ok(out) = GitRepo::new(working_dir)
+        .command(false)
+        .args([
+            "for-each-ref",
+            "--contains",
+            raw,
+            "--format=%(refname)%09%(symref)",
+            "refs/heads",
+            "refs/remotes",
+        ])
+        .output()
+        && out.status.success()
+    {
+        let stdout = decode_git_output(&out.stdout);
+        let mut first_local: Option<String> = None;
+        let mut first_remote: Option<String> = None;
+        for line in stdout.lines() {
+            let line = line.trim_end();
+            if line.is_empty() {
+                continue;
+            }
+            let (refname, symref) = match line.split_once('\t') {
+                Some((r, s)) => (r.trim(), s.trim()),
+                None => (line.trim(), ""),
+            };
+            if !symref.is_empty() {
+                continue;
+            }
+            if let Some(name) = refname.strip_prefix("refs/heads/") {
+                if !name.is_empty() && first_local.is_none() {
+                    first_local = Some(name.to_string());
+                    break;
+                }
+            } else if let Some(name) = refname.strip_prefix("refs/remotes/")
+                && !name.is_empty()
+                && !name.ends_with("/HEAD")
+                && first_remote.is_none()
+            {
+                first_remote = Some(name.to_string());
+            }
+        }
+        if let Some(branch) = first_local.or(first_remote) {
+            return (branch, SearchKind::Hash, raw_string);
+        }
+    }
+
+    (raw_string, SearchKind::Message, String::new())
+}
+
 /// 特定コミット1件を日付・パスフィルタ付き（`--no-walk`）で取得します。
 fn fetch_single_commit_log_with_filters(
     working_dir: &Path,
