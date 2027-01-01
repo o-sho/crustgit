@@ -479,7 +479,7 @@ const DARK_PALETTE: ThemePalette = ThemePalette {
     log_remote_icon: Color::from_rgb(130.0 / 255.0, 195.0 / 255.0, 1.0),
     log_pin_icon: Color::from_rgb(185.0 / 255.0, 155.0 / 255.0, 1.0),
     console_border: Color::from_rgb(50.0 / 255.0, 56.0 / 255.0, 66.0 / 255.0),
-    blame_age_0: Color::from_rgb(56.0 / 255.0, 165.0 / 255.0, 255.0 / 255.0),
+    blame_age_0: Color::from_rgb(56.0 / 255.0, 165.0 / 255.0, 1.0),
     blame_age_1: Color::from_rgb(66.0 / 255.0, 134.0 / 255.0, 200.0 / 255.0),
     blame_age_2: Color::from_rgb(76.0 / 255.0, 110.0 / 255.0, 152.0 / 255.0),
     blame_age_3: Color::from_rgb(80.0 / 255.0, 92.0 / 255.0, 114.0 / 255.0),

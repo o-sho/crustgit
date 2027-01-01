@@ -92,10 +92,20 @@ fn main() {
                     views::changes::ChangesApp::subscription,
                 );
             }
-            // 外部 Git GUI (`git gui blame`) 起動（文字コード自動判定付き）
-            Action::Blame => {
-                run_blame(&working_dir, &anchor_path);
-            }
+            // Blame 起動（設定に応じて内蔵 Blame 画面または `git gui blame`）
+            Action::Blame => match settings::AppSettings::load().blame_tool {
+                settings::BlameToolKind::BuiltIn => {
+                    let rel_path = relative_repo_path(&working_dir, &anchor_path);
+                    views::blame::run(views::blame::BlameRequest {
+                        working_dir,
+                        rel_path,
+                        rev: target,
+                    });
+                }
+                settings::BlameToolKind::GitGui => {
+                    run_blame(&working_dir, &anchor_path, target.as_deref());
+                }
+            },
             // Console 画面（Clone / Init / Fetch / Pull / Push / Cleanup / Switch / Merge / DeleteRemoteBranch / SubmoduleUpdate）
             Action::Clone
             | Action::Init
@@ -320,9 +330,9 @@ pub fn load_app_icon() -> Option<iced::window::Icon> {
 }
 
 /// 指定ファイルに対して `git gui blame` をバックグラウンドで起動します。
-fn run_blame(working_dir: &std::path::Path, anchor_path: &std::path::Path) {
+fn run_blame(working_dir: &std::path::Path, anchor_path: &std::path::Path, commit: Option<&str>) {
     let target = relative_repo_path(working_dir, anchor_path);
-    if let Err(msg) = git::repo::GitRepo::new(working_dir).launch_blame(&target, None) {
+    if let Err(msg) = git::repo::GitRepo::new(working_dir).launch_blame(&target, commit) {
         logger::log_line("ERROR", &msg);
         show_error_dialog("CrustGit - Blame Error", msg);
     }

@@ -1315,13 +1315,30 @@ impl LogsViewApp {
                 if let Some(newest) = self.selected_commits_oldest_to_newest().last().copied() {
                     let wd = self.working_dir.clone();
                     let full_hash = newest.full_hash.clone();
-                    return Task::perform(
-                        async move {
-                            crate::git::repo::GitRepo::new(&wd)
-                                .launch_blame(&rel_path, Some(&full_hash))
-                        },
-                        Message::BlameFinished,
-                    );
+                    match crate::settings::AppSettings::load().blame_tool {
+                        crate::settings::BlameToolKind::BuiltIn => {
+                            let args: [std::ffi::OsString; 5] = [
+                                "blame".into(),
+                                wd.as_os_str().to_os_string(),
+                                rel_path.into(),
+                                "--target".into(),
+                                full_hash.into(),
+                            ];
+                            if let Err(e) = crate::process::spawn_self_detached(&args, None) {
+                                crate::logger::log_line("ERROR", &e);
+                                self.notice_dialog = Some(e);
+                            }
+                        }
+                        crate::settings::BlameToolKind::GitGui => {
+                            return Task::perform(
+                                async move {
+                                    crate::git::repo::GitRepo::new(&wd)
+                                        .launch_blame(&rel_path, Some(&full_hash))
+                                },
+                                Message::BlameFinished,
+                            );
+                        }
+                    }
                 }
             }
             Message::BlameFinished(result) => {

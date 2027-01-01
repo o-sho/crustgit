@@ -396,6 +396,34 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_blame_with_and_without_target() {
+        let without_target =
+            CliArgs::try_parse_from(["crustgit", "blame", r"C:\Repo", r"C:\Repo\src\main.rs"])
+                .expect("should parse blame without --target");
+        assert_eq!(without_target.action, Some(Action::Blame));
+        assert_eq!(without_target.working_dir, Some(PathBuf::from(r"C:\Repo")));
+        assert_eq!(
+            without_target.anchor_path,
+            Some(PathBuf::from(r"C:\Repo\src\main.rs"))
+        );
+        assert_eq!(without_target.target, None);
+
+        let with_target = CliArgs::try_parse_from([
+            "crustgit",
+            "blame",
+            r"C:\Repo",
+            "src/main.rs",
+            "--target",
+            "abc123def",
+        ])
+        .expect("should parse blame with --target");
+        assert_eq!(with_target.action, Some(Action::Blame));
+        assert_eq!(with_target.working_dir, Some(PathBuf::from(r"C:\Repo")));
+        assert_eq!(with_target.anchor_path, Some(PathBuf::from("src/main.rs")));
+        assert_eq!(with_target.target.as_deref(), Some("abc123def"));
+    }
+
+    #[test]
     fn test_internal_flags_override_askpass_env() {
         // CRUSTGIT_ASKPASS=1 環境下でも --internal-reword-todo が優先されること
         let reword = parse_launch_mode_from(
