@@ -667,25 +667,6 @@ impl MergeViewApp {
     }
 }
 
-/// 表示専用の行サニタイズ（`\t` を半角スペース 4 つへ展開し、制御文字を除去します）。
-///
-/// 元の `MergeChunk` 文字列自体は変更せず、描画直前にのみ適用することで
-/// マージ解決・保存時のファイル内タブ文字をそのまま保持します。
-pub(super) fn sanitize_display_line(line: &str) -> std::borrow::Cow<'_, str> {
-    if !line.contains('\t') && !line.chars().any(char::is_control) {
-        return std::borrow::Cow::Borrowed(line);
-    }
-    let mut out = String::with_capacity(line.len());
-    for ch in line.chars() {
-        if ch == '\t' {
-            out.push_str("    ");
-        } else if !ch.is_control() {
-            out.push(ch);
-        }
-    }
-    std::borrow::Cow::Owned(out)
-}
-
 /// 競合していない通常行（1行分）を行番号付きで描画します（仮想スクロール + 共有 `ParagraphCache` 利用）。
 fn render_normal_line<'a>(
     line_no: usize,
@@ -699,7 +680,7 @@ fn render_normal_line<'a>(
                 .font(mono)
                 .size(12.5)
                 .color(line_no_color),
-            cached_text(sanitize_display_line(line_text))
+            cached_text(crate::views::sanitize_code_line(line_text))
                 .font(mono)
                 .size(12.5),
         ]
@@ -808,7 +789,7 @@ fn render_labeled_section<'a>(
         for (idx, raw) in lines.iter().enumerate().take(end).skip(start) {
             let line_content: std::borrow::Cow<'a, str> = match sanitized {
                 Some(cache) => std::borrow::Cow::Borrowed(cache.get(idx, raw)),
-                None => sanitize_display_line(raw),
+                None => crate::views::sanitize_code_line(raw),
             };
             row_elems.push(
                 container(cached_text(line_content).font(mono).size(12.5).color(fg))

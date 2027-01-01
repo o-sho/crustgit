@@ -5,13 +5,14 @@ use std::process::Stdio;
 
 use encoding_rs::{SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE};
 
+use crate::encoding::MAX_VIEWER_FILE_BYTES;
 use crate::encoding::{FileFormat, LineEnding, detect_and_decode};
 use crate::git::command::strip_unc_prefix;
 use crate::git::output::format_git_command_error;
 use crate::git::repo::GitRepo;
 use crate::logger;
 
-use super::{ConflictResolution, MAX_FILE_BYTES, MergeChunk, MergeViewApp};
+use super::{ConflictResolution, MergeChunk, MergeViewApp};
 
 impl MergeViewApp {
     /// ディスク上の対象ファイルを再読込し、エンコード判定とコンフリクトパースを行います。
@@ -27,7 +28,7 @@ impl MergeViewApp {
         let full_path = clean_dir.join(safe_rel);
         match fs::read(&full_path) {
             Ok(bytes) => {
-                if bytes.len() > MAX_FILE_BYTES {
+                if bytes.len() > MAX_VIEWER_FILE_BYTES {
                     self.is_large_file = true;
                     self.has_malformed_conflict = false;
                     self.chunks.clear();
@@ -550,22 +551,9 @@ pub fn encode_with_format(text: &str, format: &FileFormat) -> Result<Vec<u8>, St
 
 /// ファイルの文字コード・BOM・改行コードからヘッダー表示用のバッジ文字列（例: `"UTF-8 / CRLF"`）を生成します。
 fn format_file_badge(fmt: &FileFormat) -> String {
-    let enc = if fmt.encoding == UTF_8 {
-        if fmt.has_bom { "UTF-8(BOM)" } else { "UTF-8" }
-    } else if fmt.encoding == SHIFT_JIS {
-        "Shift_JIS"
-    } else if fmt.encoding == UTF_16LE {
-        "UTF-16LE"
-    } else if fmt.encoding == UTF_16BE {
-        "UTF-16BE"
-    } else {
-        fmt.encoding.name()
-    };
-    let eol = match fmt.line_ending {
-        LineEnding::CrLf => "CRLF",
-        LineEnding::Lf => "LF",
-        LineEnding::Mixed => "Mixed",
-        LineEnding::None => "-",
-    };
-    format!("[{enc}/{eol}]")
+    format!(
+        "[{}/{}]",
+        fmt.encoding_display_name(),
+        fmt.line_ending.display_label()
+    )
 }

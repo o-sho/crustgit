@@ -10,13 +10,15 @@ use std::process::Stdio;
 
 use encoding_rs::Encoding;
 
-use crate::encoding::{FileFormat, detect_and_decode};
+use crate::encoding::{
+    FileFormat, MAX_VIEWER_FILE_BYTES, MAX_VIEWER_LINE_CHARS, detect_and_decode, has_oversized_line,
+};
 use crate::git::command::strip_unc_prefix;
 use crate::git::output::format_git_command_error;
 use crate::git::repo::GitRepo;
 use crate::git::validate::validate_revision_arg;
 use crate::temp_files::validate_safe_rel_path;
-use crate::views::diff_view::{MAX_FILE_BYTES, MAX_LINE_CHARS, has_oversized_line};
+use crate::views::sanitize_code_line;
 
 /// 未コミット行に割り当てられる 40 桁ゼロハッシュ。
 pub const UNCOMMITTED_HASH: &str = "0000000000000000000000000000000000000000";
@@ -142,7 +144,7 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
     };
 
     // 3. 事前ガード（サイズ上限・バイナリ判定・超長行判定）
-    if target_bytes.len() > MAX_FILE_BYTES {
+    if target_bytes.len() > MAX_VIEWER_FILE_BYTES {
         return BlameLoadResult::SkippedLargeFile;
     }
 
@@ -181,7 +183,7 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
         .map(|l| l.text.chars().count())
         .max()
         .unwrap_or(0);
-    if max_line_chars > MAX_LINE_CHARS {
+    if max_line_chars > MAX_VIEWER_LINE_CHARS {
         return BlameLoadResult::SkippedOversizedLine;
     }
 
@@ -377,15 +379,7 @@ fn parse_tz_offset_secs(raw: &str) -> i32 {
 
 /// Blame 行テキストからタブ文字を半角スペース 4 つに展開し、制御文字を除去します。
 pub fn sanitize_blame_line(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    for ch in line.chars() {
-        if ch == '\t' {
-            out.push_str("    ");
-        } else if !ch.is_control() {
-            out.push(ch);
-        }
-    }
-    out
+    sanitize_code_line(line).into_owned()
 }
 
 /// 全コミット（未コミット除外）の `author_time` から 0..=4 の 5 段階ヒートマップバケットを算出します。

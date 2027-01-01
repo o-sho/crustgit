@@ -12,7 +12,6 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, mouse};
 
-use crate::encoding::LineEnding;
 use crate::fonts::{ICON_FONT, icons, mono_font};
 use crate::i18n::{Lang, TextKey, tr};
 use crate::theme::ColorKey;
@@ -90,13 +89,8 @@ impl BlameViewApp {
             .align_y(Alignment::Center);
 
         if let ViewState::Ready { format, .. } = &self.state {
-            let enc = format.encoding.name();
-            let eol = match format.line_ending {
-                LineEnding::Lf => "LF",
-                LineEnding::CrLf => "CRLF",
-                LineEnding::Mixed => "MIXED",
-                LineEnding::None => "-",
-            };
+            let enc = format.encoding_display_name();
+            let eol = format.line_ending.display_label();
             let badge_style = |theme: &iced::Theme| container::Style {
                 background: Some(Background::Color(ColorKey::BadgeNeutralBg.from_iced(theme))),
                 border: Border {

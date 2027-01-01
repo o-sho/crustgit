@@ -9,8 +9,9 @@ use iced::widget::Id;
 use crate::encoding::{FileFormat, LineEnding};
 use crate::i18n::Lang;
 
-use super::view::{compute_visible_line_range, sanitize_display_line};
+use super::view::compute_visible_line_range;
 use super::*;
+use crate::views::sanitize_code_line as sanitize_display_line;
 
 /// 標準的なコンフリクトマーカー（`<<<<<<<` / `=======` / `>>>>>>>`）が Normal / Conflict チャンクに正しくパースされることを検証する。
 #[test]

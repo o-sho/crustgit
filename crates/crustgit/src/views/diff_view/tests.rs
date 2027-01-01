@@ -8,13 +8,14 @@ use crate::git::repo::GitRepo;
 use super::data::{
     apply_reverse_unified_patch, apply_reverse_unified_patch_for_path, build_diff_rows,
     build_winmerge_diff_args, compute_pane_format_badges, format_winmerge_pane_label,
-    has_oversized_line, load_and_compute_diff, resolve_external_diff_panes, sanitize_diff_line,
+    load_and_compute_diff, resolve_external_diff_panes, sanitize_diff_line,
 };
 use super::view::{LineNumberCache, format_line_no};
 use super::{
     DiffLineKind, DiffLoadResult, DiffRequest, DiffRow, HeaderCellStyle, MAX_LINE_CHARS,
     WORKING_TREE_REV,
 };
+use crate::encoding::has_oversized_line;
 
 /// リバース unified patch 適用により、変更後バイト列から変更前バイト列が復元されることを検証する。
 #[test]

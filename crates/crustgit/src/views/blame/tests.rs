@@ -9,7 +9,7 @@ use std::fs;
 
 use encoding_rs::{SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE};
 
-use crate::views::diff_view::{MAX_FILE_BYTES, MAX_LINE_CHARS};
+use crate::encoding::{MAX_VIEWER_FILE_BYTES, MAX_VIEWER_LINE_CHARS};
 
 use super::data::{
     BlameCommitMeta, BlameLoadResult, UNCOMMITTED_HASH, compute_heat_buckets, find_matching_lines,
@@ -130,7 +130,7 @@ fn test_load_blame_sync_guards() {
 
     // 5MB 超過
     let large_path = dir.join("large.txt");
-    fs::write(&large_path, vec![b'a'; MAX_FILE_BYTES + 1]).unwrap();
+    fs::write(&large_path, vec![b'a'; MAX_VIEWER_FILE_BYTES + 1]).unwrap();
     assert!(matches!(
         load_blame_sync(&dir, "large.txt", None),
         BlameLoadResult::SkippedLargeFile
@@ -150,7 +150,7 @@ fn test_load_blame_sync_guards() {
 
     // 1 行 10,000 文字超過
     let long_path = dir.join("long.txt");
-    fs::write(&long_path, "x".repeat(MAX_LINE_CHARS + 1)).unwrap();
+    fs::write(&long_path, "x".repeat(MAX_VIEWER_LINE_CHARS + 1)).unwrap();
     assert!(matches!(
         load_blame_sync(&dir, "long.txt", None),
         BlameLoadResult::SkippedOversizedLine

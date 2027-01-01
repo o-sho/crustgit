@@ -811,6 +811,24 @@ impl<'a, Message: 'a> From<EllipsizedText> for Element<'a, Message, iced::Theme,
     }
 }
 
+/// コード行から制御文字を除去し、タブを半角スペース 4 つに展開します。
+///
+/// `\t` も制御文字も含まない行はアロケーションなしで `Cow::Borrowed(line)` を返します。
+pub fn sanitize_code_line(line: &str) -> std::borrow::Cow<'_, str> {
+    if !line.contains('\t') && !line.chars().any(char::is_control) {
+        return std::borrow::Cow::Borrowed(line);
+    }
+    let mut out = String::with_capacity(line.len());
+    for ch in line.chars() {
+        if ch == '\t' {
+            out.push_str("    ");
+        } else if !ch.is_control() {
+            out.push(ch);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -5,6 +5,18 @@
 
 use encoding_rs::{Encoding, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE};
 
+/// 内蔵ビューアで表示を許可する最大ファイルサイズ（5MB）。
+pub const MAX_VIEWER_FILE_BYTES: usize = 5 * 1024 * 1024;
+
+/// 内蔵ビューアで表示を許可する 1 行あたりの最大文字数（10,000 文字）。
+pub const MAX_VIEWER_LINE_CHARS: usize = 10_000;
+
+/// 1 行の文字数が `MAX_VIEWER_LINE_CHARS` (10,000 文字) を超える行が存在するかを判定します。
+pub fn has_oversized_line(text: &str) -> bool {
+    text.lines()
+        .any(|l| l.chars().count() > MAX_VIEWER_LINE_CHARS)
+}
+
 /// 改行コード種別。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineEnding {
@@ -13,6 +25,18 @@ pub enum LineEnding {
     /// CRLF と LF が混在している状態。
     Mixed,
     None,
+}
+
+impl LineEnding {
+    /// ヘッダーバッジ等に表示する改行コード名を返します。
+    pub fn display_label(self) -> &'static str {
+        match self {
+            LineEnding::CrLf => "CRLF",
+            LineEnding::Lf => "LF",
+            LineEnding::Mixed => "Mixed",
+            LineEnding::None => "-",
+        }
+    }
 }
 
 /// ファイルのフォーマット情報（エンコーディング、BOM有無、改行コード、バイナリ判定）。
@@ -29,6 +53,21 @@ pub struct FileFormat {
 }
 
 impl FileFormat {
+    /// ヘッダーバッジ等に表示するエンコード名を返します。
+    pub fn encoding_display_name(&self) -> &'static str {
+        if self.encoding == UTF_8 {
+            if self.has_bom { "UTF-8(BOM)" } else { "UTF-8" }
+        } else if self.encoding == SHIFT_JIS {
+            "Shift_JIS"
+        } else if self.encoding == UTF_16LE {
+            "UTF-16LE"
+        } else if self.encoding == UTF_16BE {
+            "UTF-16BE"
+        } else {
+            self.encoding.name()
+        }
+    }
+
     /// Git GUI (`gui.encoding`) で使用可能なエンコード名を取得します。
     pub fn git_gui_encoding(&self) -> Option<&'static str> {
         if self.is_binary {

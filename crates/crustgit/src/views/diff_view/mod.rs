@@ -21,9 +21,13 @@ use crate::git::command::strip_unc_prefix;
 use crate::i18n::Lang;
 
 #[allow(unused_imports)]
+pub use crate::encoding::{
+    MAX_VIEWER_FILE_BYTES as MAX_FILE_BYTES, MAX_VIEWER_LINE_CHARS as MAX_LINE_CHARS,
+    has_oversized_line,
+};
+#[allow(unused_imports)]
 pub use data::{
-    build_diff_rows, compute_pane_format_badges, has_oversized_line, launch_external_diff,
-    launch_external_diff_with,
+    build_diff_rows, compute_pane_format_badges, launch_external_diff, launch_external_diff_with,
 };
 
 use data::load_and_compute_diff;
@@ -40,12 +44,6 @@ const DEFAULT_WINDOW_HEIGHT: f32 = 720.0;
 const MIN_WINDOW_WIDTH: f32 = 640.0;
 /// Diff 画面の最小ウィンドウ高さ。
 const MIN_WINDOW_HEIGHT: f32 = 480.0;
-
-/// 差分表示を許可する最大ファイルサイズ（5MB）。
-pub const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
-
-/// 差分表示を許可する1行あたりの最大文字数（10,000文字）。
-pub const MAX_LINE_CHARS: usize = 10_000;
 
 /// 内蔵簡易 Diff ビューアへの起動リクエスト。
 #[derive(Debug, Clone)]

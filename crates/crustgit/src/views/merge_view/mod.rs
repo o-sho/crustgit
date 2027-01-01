@@ -35,8 +35,6 @@ const MIN_WINDOW_WIDTH: f32 = 640.0;
 /// Merge 画面の最小ウィンドウ高さ。
 const MIN_WINDOW_HEIGHT: f32 = 480.0;
 
-pub(super) const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
-
 pub(super) const NORMAL_LINE_HEIGHT: f32 = 18.0;
 pub(super) const CONFLICT_CARD_SPACING: f32 = 4.0;
 pub(super) const CONFLICT_MANUAL_EDITOR_HEIGHT: f32 = 140.0;
@@ -160,7 +158,7 @@ impl SanitizedLineOverrides {
     pub(super) fn from_lines(lines: &[String]) -> Self {
         let mut overrides = Vec::new();
         for (idx, line) in lines.iter().enumerate() {
-            if let std::borrow::Cow::Owned(clean) = view::sanitize_display_line(line) {
+            if let std::borrow::Cow::Owned(clean) = crate::views::sanitize_code_line(line) {
                 if overrides.is_empty() {
                     overrides.resize(lines.len(), None);
                 }

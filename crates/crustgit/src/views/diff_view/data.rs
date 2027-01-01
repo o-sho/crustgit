@@ -16,8 +16,10 @@ use crate::settings::{AppSettings, DetectedTools, DiffMergeToolKind, detect_exte
 
 use super::{
     DiffLineKind, DiffLoadResult, DiffRequest, DiffRow, HeaderCellStyle, MAX_FILE_BYTES,
-    MAX_LINE_CHARS, PaneFormatBadges, WORKING_TREE_REV,
+    PaneFormatBadges, WORKING_TREE_REV,
 };
+use crate::encoding::has_oversized_line;
+use crate::views::sanitize_code_line;
 
 /// 左右バイト列の取得・バイナリ/サイズ/行長ガード・差分計算を一括実行します。
 pub(super) fn load_and_compute_diff(req: &DiffRequest) -> DiffLoadResult {
@@ -315,25 +317,8 @@ fn fetch_revision_bytes(working_dir: &Path, rev: &str, rel_path: &str) -> Result
     Ok(out.stdout)
 }
 
-/// 1行の文字数が `MAX_LINE_CHARS` (10,000文字) を超える行が存在するかを判定します。
-pub fn has_oversized_line(text: &str) -> bool {
-    text.lines().any(|l| l.chars().count() > MAX_LINE_CHARS)
-}
-
-/// Diff 行テキストからタブ文字を半角スペース 4 つに展開し、制御文字を除去します。
-///
-/// Iced のテキスト描画では `\t` や制御文字が豆腐（□）として描画されるため、
-/// `TextDiff::from_lines` による差分比較後に表示用テキストをサニタイズします。
 pub(super) fn sanitize_diff_line(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    for ch in line.chars() {
-        if ch == '\t' {
-            out.push_str("    ");
-        } else if !ch.is_control() {
-            out.push(ch);
-        }
-    }
-    out
+    sanitize_code_line(line).into_owned()
 }
 
 /// `similar::TextDiff` を用いて Unified 1 ペイン用の `DiffRow` リストを構築します。
@@ -485,31 +470,12 @@ pub fn compute_pane_format_badges(
 
 /// `FileFormat` からヘッダーバッジ用のエンコード名文字列を生成します。
 fn format_encoding_name(fmt: &FileFormat) -> String {
-    if fmt.encoding == encoding_rs::UTF_8 {
-        if fmt.has_bom {
-            "UTF-8(BOM)".to_string()
-        } else {
-            "UTF-8".to_string()
-        }
-    } else if fmt.encoding == encoding_rs::SHIFT_JIS {
-        "Shift_JIS".to_string()
-    } else if fmt.encoding == encoding_rs::UTF_16LE {
-        "UTF-16LE".to_string()
-    } else if fmt.encoding == encoding_rs::UTF_16BE {
-        "UTF-16BE".to_string()
-    } else {
-        fmt.encoding.name().to_string()
-    }
+    fmt.encoding_display_name().to_string()
 }
 
 /// `LineEnding` からヘッダーバッジ用の改行コード名文字列を生成します。
 fn format_line_ending_name(eol: LineEnding) -> String {
-    match eol {
-        LineEnding::CrLf => "CRLF".to_string(),
-        LineEnding::Lf => "LF".to_string(),
-        LineEnding::Mixed => "Mixed".to_string(),
-        LineEnding::None => "-".to_string(),
-    }
+    eol.display_label().to_string()
 }
 
 /// 任意の `DiffRequest` を受け取り、外部 Diff ツール（VS Code / WinMerge）を直接起動します。
