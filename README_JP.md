@@ -61,11 +61,44 @@ OS にインストールされた `git.exe` を直接駆動する、軽量な Wi
 
 ### エクスプローラー統合・Clone・設定
 
-<table width="100%"> <tr> <td width="50%" align="center" valign="top"> <img src="docs/images/clone01.png" alt="非 Git フォルダの右クリックメニュー" /><br /> <sub><b>非 Git フォルダの右クリックメニュー</b><br /><code>Clone here...</code> や <code>Init repository...</code> を直接起動</sub> </td> <td width="50%" align="center" valign="top"> <img src="docs/images/menu01.png" alt="Git リポジトリ内の右クリックメニュー" /><br /> <sub><b>Git リポジトリ内の右クリックメニュー</b><br />現在のブランチ名表示と各画面・Git 操作へのクイックアクセス</sub> </td> </tr> <tr> <td width="50%" align="center" valign="top"> <img src="docs/images/clone02.png" alt="Clone 実行画面" /><br /> <sub><b>Clone 実行画面（コンソール付き実行画面）</b><br />URL からのディレクトリ名自動補完と、<code>git.exe</code> のリアルタイム出力表示</sub> </td> <td width="50%" align="center" valign="top"> <img src="docs/images/setting01.png" alt="Settings 画面" /><br /> <sub><b>Settings 画面</b><br />日本語 / English 切替、テーマ設定、外部 Diff/Merge ツール自動検出、一時ファイル削除</sub> </td> </tr> </table>
+<table width="100%">
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/clone01.png" alt="非 Git フォルダの右クリックメニュー" /><br />
+      <sub><b>非 Git フォルダの右クリックメニュー</b><br /><code>Clone here...</code> や <code>Init repository...</code> を直接起動</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/menu01.png" alt="Git リポジトリ内の右クリックメニュー" /><br />
+      <sub><b>Git リポジトリ内の右クリックメニュー</b><br />現在のブランチ名表示と各画面・Git 操作へのクイックアクセス</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/clone02.png" alt="Clone 実行画面" /><br />
+      <sub><b>Clone 実行画面（コンソール付き実行画面）</b><br />URL からのディレクトリ名自動補完と、<code>git.exe</code> のリアルタイム出力表示</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/setting01.png" alt="Settings 画面" /><br />
+      <sub><b>Settings 画面</b><br />日本語 / English 切替、テーマ設定、外部 Diff/Merge ツール自動検出、一時ファイル削除</sub>
+    </td>
+  </tr>
+</table>
+
 
 ### コミット・履歴閲覧
 
-<table width="100%"> <tr> <td width="50%" align="center" valign="top"> <img src="docs/images/changes01.png" alt="Changes 画面" /><br /> <sub><b>Changes 画面</b><br />Staged / Unstaged の状態管理、Diff、Amend、<code>Commit & Push</code></sub> </td> <td width="50%" align="center" valign="top"> <img src="docs/images/log01.png" alt="Logs 画面" /><br /> <sub><b>Logs 画面（3 ペイン構成）</b><br />履歴一覧・詳細・変更ファイル、検索、Revert / Cherry-pick / Edit Message</sub> </td> </tr> </table>
+<table width="100%">
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/changes01.png" alt="Changes 画面" /><br />
+      <sub><b>Changes 画面</b><br />Staged / Unstaged の状態管理、Diff、Amend、<code>Commit &amp; Push</code></sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/log01.png" alt="Logs 画面" /><br />
+      <sub><b>Logs 画面（3 ペイン構成）</b><br />履歴一覧・詳細・変更ファイル、検索、Revert / Cherry-pick / Edit Message</sub>
+    </td>
+  </tr>
+</table>
 
 #### Logs 画面：`Hash` 列の記号・アイコン凡例
 
@@ -83,7 +116,18 @@ OS にインストールされた `git.exe` を直接駆動する、軽量な Wi
 
 ### ブランチ・タグ管理
 
-<table width="100%"> <tr> <td width="50%" align="center" valign="top"> <img src="docs/images/branch01.png" alt="Branch / Tag 画面（Branches タブ）" /><br /> <sub><b>Branch / Tag 画面（Branches）</b><br />ローカル・リモートブランチの Switch / Merge / 新規作成・削除</sub> </td> <td width="50%" align="center" valign="top"> <img src="docs/images/branch02.png" alt="Branch / Tag 画面（Tags タブ）" /><br /> <sub><b>Branch / Tag 画面（Tags）</b><br />タグ一覧の確認、タグ起点のブランチ作成、リモートへの Push</sub> </td> </tr> </table>
+<table width="100%">
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/branch01.png" alt="Branch / Tag 画面（Branches タブ）" /><br />
+      <sub><b>Branch / Tag 画面（Branches）</b><br />ローカル・リモートブランチの Switch / Merge / 新規作成・削除</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/branch02.png" alt="Branch / Tag 画面（Tags タブ）" /><br />
+      <sub><b>Branch / Tag 画面（Tags）</b><br />タグ一覧の確認、タグ起点のブランチ作成、リモートへの Push</sub>
+    </td>
+  </tr>
+</table>
 
 ## 動作要件
 

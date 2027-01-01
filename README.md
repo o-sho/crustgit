@@ -61,11 +61,43 @@ A lightweight Windows shell extension GUI wrapper that drives your installed `gi
 
 ### Explorer Integration, Clone & Settings
 
-<table width="100%"> <tr> <td width="50%" align="center" valign="top"> <img src="docs/images/clone01.png" alt="Context menu on a non-Git folder" /><br /> <sub><b>Context Menu (Non-Git Folder)</b><br />Launch <code>Clone here...</code> or <code>Init repository...</code> directly</sub> </td> <td width="50%" align="center" valign="top"> <img src="docs/images/menu01.png" alt="Context menu inside a Git repository" /><br /> <sub><b>Context Menu (Git Repository)</b><br />Displays the current branch and provides quick access to views and Git commands</sub> </td> </tr> <tr> <td width="50%" align="center" valign="top"> <img src="docs/images/clone02.png" alt="Clone execution view" /><br /> <sub><b>Clone View (Console Execution View)</b><br />Auto-fills the target directory name from the URL and streams real-time <code>git.exe</code> output</sub> </td> <td width="50%" align="center" valign="top"> <img src="docs/images/setting01.png" alt="Settings view" /><br /> <sub><b>Settings View</b><br />Switch English / Japanese, configure theme, auto-detect external Diff/Merge tools, and clear temp files</sub> </td> </tr> </table>
+<table width="100%">
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/clone01.png" alt="Context menu on a non-Git folder" /><br />
+      <sub><b>Context Menu (Non-Git Folder)</b><br />Launch <code>Clone here...</code> or <code>Init repository...</code> directly</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/menu01.png" alt="Context menu inside a Git repository" /><br />
+      <sub><b>Context Menu (Git Repository)</b><br />Displays the current branch and provides quick access to views and Git commands</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/clone02.png" alt="Clone execution view" /><br />
+      <sub><b>Clone View (Console Execution View)</b><br />Auto-fills the target directory name from the URL and streams real-time <code>git.exe</code> output</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/setting01.png" alt="Settings view" /><br />
+      <sub><b>Settings View</b><br />Switch English / Japanese, configure theme, auto-detect external Diff/Merge tools, and clear temp files</sub>
+    </td>
+  </tr>
+</table>
 
 ### Commits & History
 
-<table width="100%"> <tr> <td width="50%" align="center" valign="top"> <img src="docs/images/changes01.png" alt="Changes view" /><br /> <sub><b>Changes View</b><br />Manage Staged / Unstaged files, Diff, Amend, and <code>Commit & Push</code></sub> </td> <td width="50%" align="center" valign="top"> <img src="docs/images/log01.png" alt="Logs view" /><br /> <sub><b>Logs View (3-Pane Layout)</b><br />History list, commit details, changed files, search, Revert / Cherry-pick / Edit Message</sub> </td> </tr> </table>
+<table width="100%">
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/changes01.png" alt="Changes view" /><br />
+      <sub><b>Changes View</b><br />Manage Staged / Unstaged files, Diff, Amend, and <code>Commit &amp; Push</code></sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/log01.png" alt="Logs view" /><br />
+      <sub><b>Logs View (3-Pane Layout)</b><br />History list, commit details, changed files, search, Revert / Cherry-pick / Edit Message</sub>
+    </td>
+  </tr>
+</table>
 
 #### Logs View: `Hash` Column Legend
 
@@ -83,7 +115,18 @@ A lightweight Windows shell extension GUI wrapper that drives your installed `gi
 
 ### Branches & Tags
 
-<table width="100%"> <tr> <td width="50%" align="center" valign="top"> <img src="docs/images/branch01.png" alt="Branch / Tag view (Branches tab)" /><br /> <sub><b>Branch / Tag View (Branches)</b><br />Switch, Merge, create, and delete local and remote branches</sub> </td> <td width="50%" align="center" valign="top"> <img src="docs/images/branch02.png" alt="Branch / Tag view (Tags tab)" /><br /> <sub><b>Branch / Tag View (Tags)</b><br />Browse tags, create branches from tags, and push tags to remotes</sub> </td> </tr> </table>
+<table width="100%">
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/branch01.png" alt="Branch / Tag view (Branches tab)" /><br />
+      <sub><b>Branch / Tag View (Branches)</b><br />Switch, Merge, create, and delete local and remote branches</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/branch02.png" alt="Branch / Tag view (Tags tab)" /><br />
+      <sub><b>Branch / Tag View (Tags)</b><br />Browse tags, create branches from tags, and push tags to remotes</sub>
+    </td>
+  </tr>
+</table>
 
 ## Requirements
 

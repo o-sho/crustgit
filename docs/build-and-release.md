@@ -133,7 +133,7 @@ Windows 実機上でビルドおよびテストを行う場合の環境構成で
 | 4 | パッケージ組み立て | 配布ファイルを配置し、`THIRD_PARTY_LICENSES.txt` を生成 |
 | 5 | 圧縮・チェックサム生成 | Zip 圧縮および `SHA256SUMS.txt` を生成し、内容をログ出力 |
 | 6 | Artifact 保存 | 成果物を `CrustGit-package` としてアップロード |
-| 7 | GitHub Release 公開 | タグプッシュ時のみ Release を自動作成し、Zip と `SHA256SUMS.txt` を添付 |
+| 7 | GitHub Release（ドラフト）作成 | タグプッシュ時のみドラフト Release を自動作成し、Zip と `SHA256SUMS.txt` を添付 |
 
 * **GitHub Release を作成せずパッケージ生成のみ試す場合**
   * GitHub リポジトリの **Actions** タブから `Release` ワークフローを手動実行します。
