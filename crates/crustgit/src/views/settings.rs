@@ -11,11 +11,13 @@ use crate::settings::{
     AppSettings, BlameToolKind, DetectedTools, DiffMergeToolKind, detect_external_tools,
 };
 use crate::theme::{ColorKey, ResolvedTheme, ThemePreference, color};
+use crate::views::components::table_utils::ellipsized_text;
+use crate::views::info_tooltip;
 
 /// Settings 画面のデフォルトウィンドウ幅。
 const DEFAULT_WINDOW_WIDTH: f32 = 500.0;
 /// Settings 画面のデフォルトウィンドウ高さ。
-const DEFAULT_WINDOW_HEIGHT: f32 = 440.0;
+const DEFAULT_WINDOW_HEIGHT: f32 = 390.0;
 
 /// Settings 画面のメッセージ。
 #[derive(Debug, Clone)]
@@ -207,22 +209,34 @@ impl SettingsView {
         .spacing(12)
         .align_y(Alignment::Center);
 
-        let vscode_status = match &self.detected.vscode {
-            Some(p) => text(format!("[Detected: {}]", p.display()))
-                .size(12)
-                .color(color(resolved_theme, ColorKey::TextSecondary)),
+        let vscode_status: Element<'_, Message> = match &self.detected.vscode {
+            Some(p) => {
+                let full_path = p.display().to_string();
+                let label = ellipsized_text(format!("[Detected: {full_path}]"))
+                    .size(12)
+                    .width(Length::Fill)
+                    .color(color(resolved_theme, ColorKey::TextSecondary));
+                info_tooltip(label, full_path)
+            }
             None => text(tr(self.settings.language, TextKey::SettingsNotDetected))
                 .size(12)
-                .color(color(resolved_theme, ColorKey::TextMuted)),
+                .color(color(resolved_theme, ColorKey::TextMuted))
+                .into(),
         };
 
-        let winmerge_status = match &self.detected.winmerge {
-            Some(p) => text(format!("[Detected: {}]", p.display()))
-                .size(12)
-                .color(color(resolved_theme, ColorKey::TextSecondary)),
+        let winmerge_status: Element<'_, Message> = match &self.detected.winmerge {
+            Some(p) => {
+                let full_path = p.display().to_string();
+                let label = ellipsized_text(format!("[Detected: {full_path}]"))
+                    .size(12)
+                    .width(Length::Fill)
+                    .color(color(resolved_theme, ColorKey::TextSecondary));
+                info_tooltip(label, full_path)
+            }
             None => text(tr(self.settings.language, TextKey::SettingsNotDetected))
                 .size(12)
-                .color(color(resolved_theme, ColorKey::TextMuted)),
+                .color(color(resolved_theme, ColorKey::TextMuted))
+                .into(),
         };
 
         let tools_col = column![
@@ -247,10 +261,12 @@ impl SettingsView {
                     Message::ToolKindSelected,
                 )
                 .size(15)
-                .text_size(13),
+                .text_size(13)
+                .width(Length::Fixed(96.0)),
                 vscode_status,
             ]
             .spacing(8)
+            .width(Length::Fill)
             .align_y(Alignment::Center),
             row![
                 radio(
@@ -260,10 +276,12 @@ impl SettingsView {
                     Message::ToolKindSelected,
                 )
                 .size(15)
-                .text_size(13),
+                .text_size(13)
+                .width(Length::Fixed(96.0)),
                 winmerge_status,
             ]
             .spacing(8)
+            .width(Length::Fill)
             .align_y(Alignment::Center),
         ]
         .spacing(8);
