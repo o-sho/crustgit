@@ -158,6 +158,10 @@ impl MergeViewApp {
                 if (self.window_width - size.width).abs() > 0.5 {
                     self.window_width = size.width;
                 }
+                let vp_w = (size.width - 24.0).max(300.0);
+                if (self.viewport_width - vp_w).abs() > 0.5 {
+                    self.viewport_width = vp_w;
+                }
                 Task::none()
             }
         }

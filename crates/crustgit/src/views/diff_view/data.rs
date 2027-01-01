@@ -477,6 +477,10 @@ fn format_line_ending_name(eol: LineEnding) -> String {
 /// 外部ツール未検出などの起動エラー時は案内メッセージを `Some(String)` で返します。
 pub fn launch_diff(req: &DiffRequest, lang: Lang) -> Option<String> {
     let settings = AppSettings::load();
+    if settings.tool_kind == DiffMergeToolKind::BuiltIn {
+        spawn_builtin_diff(req);
+        return None;
+    }
     let detected = detect_external_tools();
     launch_diff_with(req, settings.tool_kind, &detected, lang)
 }

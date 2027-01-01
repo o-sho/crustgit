@@ -115,6 +115,18 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
         None => {
             let clean_dir = strip_unc_prefix(working_dir);
             let full = clean_dir.join(&safe_rel);
+            match std::fs::metadata(&full) {
+                Ok(meta) if meta.len() > MAX_VIEWER_FILE_BYTES as u64 => {
+                    return BlameLoadResult::SkippedLargeFile;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    return BlameLoadResult::Error(format!(
+                        "Failed to read {}: {e}",
+                        full.display()
+                    ));
+                }
+            }
             match std::fs::read(&full) {
                 Ok(b) => b,
                 Err(e) => {

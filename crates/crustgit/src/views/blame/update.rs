@@ -312,6 +312,7 @@ impl BlameViewApp {
             Message::WindowResized(size) => {
                 self.window_width = size.width;
                 self.window_height = size.height;
+                self.viewport_width = (size.width - 24.0).max(300.0);
                 Task::none()
             }
             Message::CloseRequested => iced::window::latest().and_then(iced::window::close),

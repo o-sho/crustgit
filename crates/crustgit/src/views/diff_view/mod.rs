@@ -193,6 +193,8 @@ pub enum Message {
     PrevHunk,
     /// 次の変更箇所（ハンク）へジャンプする。
     NextHunk,
+    /// ウィンドウリサイズイベント。
+    WindowResized(iced::Size),
     /// ウィンドウを閉じる（Close ボタン / Escape キー）。
     CloseRequested,
 }

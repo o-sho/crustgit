@@ -341,6 +341,15 @@ impl MergeViewApp {
             }
         }
         self.total_content_height = y + 8.0;
+        if !self.unresolved_indices.is_empty() {
+            self.active_conflict_cursor %= self.unresolved_indices.len();
+        } else {
+            self.active_conflict_cursor = 0;
+        }
+    }
+
+    /// 全チャンクの行幅を計測して `max_code_width` を更新します。
+    pub(super) fn recompute_max_code_width(&mut self) {
         let mut sanitized_lines: Vec<std::borrow::Cow<'_, str>> = Vec::new();
         for chunk in &self.chunks {
             match chunk {
@@ -371,10 +380,5 @@ impl MergeViewApp {
             crate::fonts::mono_font(),
             iced::Pixels(12.5),
         );
-        if !self.unresolved_indices.is_empty() {
-            self.active_conflict_cursor %= self.unresolved_indices.len();
-        } else {
-            self.active_conflict_cursor = 0;
-        }
     }
 }

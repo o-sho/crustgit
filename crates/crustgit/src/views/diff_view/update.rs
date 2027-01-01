@@ -94,20 +94,35 @@ impl DiffViewApp {
                 let target_row = self.hunk_indices[self.active_hunk_cursor];
                 self.scroll_to_hunk(target_row)
             }
+            // ウィンドウリサイズ時にビューポート幅を即時追従させる
+            Message::WindowResized(size) => {
+                let vp_w = (size.width - 24.0).max(300.0);
+                if (self.viewport_width - vp_w).abs() > 0.5 {
+                    self.viewport_width = vp_w;
+                }
+                Task::none()
+            }
             // Close ボタンまたは Escape キーによるウィンドウ終了要求
             Message::CloseRequested => iced::window::latest().and_then(iced::window::close),
         }
     }
 
-    /// キーボードイベントを購読し、Escape キー押下でウィンドウを閉じるメッセージを発行します。
+    /// キーボードイベントとウィンドウリサイズイベントを購読します。
     pub fn subscription(&self) -> Subscription<Message> {
-        iced::keyboard::listen().filter_map(|event| match event {
+        let keys = iced::keyboard::listen().filter_map(|event| match event {
             iced::keyboard::Event::KeyPressed {
                 key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
                 ..
             } => Some(Message::CloseRequested),
             _ => None,
-        })
+        });
+        let events = iced::event::listen_with(|event, _status, _window| match event {
+            iced::Event::Window(iced::window::Event::Resized(size)) => {
+                Some(Message::WindowResized(size))
+            }
+            _ => None,
+        });
+        Subscription::batch([keys, events])
     }
 
     /// 指定した行インデックスへ仮想スクロールを移動します。

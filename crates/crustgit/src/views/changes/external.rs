@@ -71,17 +71,19 @@ impl ChangesApp {
             self.snapshot.branch.is_unborn,
         );
 
-        if self.settings.tool_kind == DiffMergeToolKind::BuiltIn
-            && is_section_file_binary(
+        if self.settings.tool_kind == DiffMergeToolKind::BuiltIn {
+            if is_section_file_binary(
                 &self.working_dir,
                 fc,
                 is_staged,
                 self.snapshot.branch.is_unborn,
-            )
-        {
-            self.active_modal = Some(ActiveModal::Error(
-                tr(self.lang(), TextKey::BinaryFileSkipMessage).to_string(),
-            ));
+            ) {
+                self.active_modal = Some(ActiveModal::Error(
+                    tr(self.lang(), TextKey::BinaryFileSkipMessage).to_string(),
+                ));
+                return;
+            }
+            crate::views::diff_view::spawn_builtin_diff(&req);
             return;
         }
         let detected = detect_external_tools();

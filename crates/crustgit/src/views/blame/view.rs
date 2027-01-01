@@ -10,7 +10,7 @@ use iced::widget::{
     Column, Space, button, column, container, mouse_area, row, rule, scrollable, space, stack,
     text, text_input,
 };
-use iced::{Alignment, Background, Border, Element, Length, Padding, mouse};
+use iced::{Alignment, Background, Element, Length, Padding, mouse};
 
 use crate::fonts::{ICON_FONT, icons, mono_font};
 use crate::i18n::{Lang, TextKey, tr};
@@ -113,24 +113,9 @@ impl BlameViewApp {
         if let ViewState::Ready { format, .. } = &self.state {
             let enc = format.encoding_display_name();
             let eol = format.line_ending.display_label();
-            let badge_style = |theme: &iced::Theme| container::Style {
-                background: Some(Background::Color(ColorKey::BadgeNeutralBg.from_iced(theme))),
-                border: Border {
-                    radius: 3.0.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            meta_row = meta_row.push(
-                container(text(enc).size(11))
-                    .padding([2, 6])
-                    .style(badge_style),
-            );
-            meta_row = meta_row.push(
-                container(text(eol).size(11))
-                    .padding([2, 6])
-                    .style(badge_style),
-            );
+            let bg = crate::theme::color(resolved_theme, ColorKey::BadgeNeutralBg);
+            meta_row = meta_row.push(crate::views::badge_container(text(enc).size(11), bg));
+            meta_row = meta_row.push(crate::views::badge_container(text(eol).size(11), bg));
         }
 
         let separator = text("|").size(14).style(|theme: &iced::Theme| text::Style {

@@ -38,6 +38,7 @@ impl MergeViewApp {
                     self.encoding_badge.clear();
                     self.load_error = None;
                     self.scroll_offset_y = 0.0;
+                    self.max_code_width = 0.0;
                     self.rebuild_layout_cache();
                     return;
                 }
@@ -52,6 +53,7 @@ impl MergeViewApp {
                 self.active_conflict_cursor = 0;
                 self.scroll_offset_y = 0.0;
                 self.rebuild_conflict_display_cache();
+                self.recompute_max_code_width();
                 self.rebuild_layout_cache();
             }
             Err(e) => {
