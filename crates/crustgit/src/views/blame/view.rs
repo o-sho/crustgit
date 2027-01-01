@@ -18,7 +18,8 @@ use crate::views::components::tooltip::lazy_info_tooltip;
 use crate::views::components::virtual_scroll::compute_fixed_virtual_window;
 
 use super::{
-    BlameCommitMeta, BlameContextMenuState, BlameLine, BlameViewApp, Message, ROW_HEIGHT, ViewState,
+    BlameCommitMeta, BlameContextMenuState, BlameLine, BlameViewApp, Message, ROW_HEIGHT,
+    ViewState, parse_line_jump,
 };
 
 const OVERSCAN_ROWS: usize = 8;
@@ -60,7 +61,13 @@ impl BlameViewApp {
         let rev_label = self
             .rev
             .as_deref()
-            .map(|r| r.chars().take(7).collect::<String>())
+            .map(|r| {
+                if r.len() == 40 && r.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    r[..7].to_string()
+                } else {
+                    r.to_string()
+                }
+            })
             .unwrap_or_else(|| "Working Tree".to_string());
         let title_text = text(format!("{} @ {}", self.rel_path, rev_label))
             .size(13)
@@ -100,13 +107,14 @@ impl BlameViewApp {
         }
 
         let match_count = self.find.match_lines.len();
-        let count_text = if self.find.query.trim().is_empty() {
-            String::new()
-        } else if match_count == 0 {
-            "0 / 0".to_string()
-        } else {
-            format!("{} / {}", self.find.active_cursor + 1, match_count)
-        };
+        let count_text =
+            if self.find.query.trim().is_empty() || parse_line_jump(&self.find.query).is_some() {
+                String::new()
+            } else if match_count == 0 {
+                "0 / 0".to_string()
+            } else {
+                format!("{} / {}", self.find.active_cursor + 1, match_count)
+            };
 
         let find_input = text_input(
             tr(self.lang, TextKey::BlameSearchPlaceholder),

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fs;
 
-use encoding_rs::{SHIFT_JIS, UTF_8, UTF_16LE};
+use encoding_rs::{SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE};
 
 use crate::views::diff_view::{MAX_FILE_BYTES, MAX_LINE_CHARS};
 
@@ -305,4 +305,59 @@ fn test_parse_porcelain_utf16le_multiline_lf_and_crlf() {
     assert_eq!(lines_crlf[0].text, "Hi");
     assert_eq!(lines_crlf[1].text, "OK");
     assert_eq!(lines_crlf[1].commit_hash, HASH_B);
+}
+
+#[test]
+fn test_parse_porcelain_utf16be_multiline_lf_and_crlf() {
+    // 2 lines with LF (0x00 0x0A) -> split on 0x0A leaves trailing 0x00 on odd-length slice
+    let mut raw_lf = Vec::new();
+    raw_lf.extend_from_slice(
+        format!("{HASH_A} 1 1 1\nauthor Alice\nauthor-time 1700000000\nsummary utf16be lf\n\t")
+            .as_bytes(),
+    );
+    raw_lf.extend_from_slice(&[0x00, b'A', 0x00, b'1', 0x00, 0x0A]);
+    raw_lf.extend_from_slice(format!("{HASH_A} 2 2\n\t").as_bytes());
+    raw_lf.extend_from_slice(&[0x00, b'B', 0x00, b'2', 0x00, 0x0A]);
+
+    let (lines_lf, _) = parse_blame_porcelain(&raw_lf, UTF_16BE).unwrap();
+    assert_eq!(lines_lf.len(), 2);
+    assert_eq!(lines_lf[0].text, "A1");
+    assert_eq!(lines_lf[1].text, "B2");
+
+    // 2 lines with CRLF (0x00 0x0D 0x00 0x0A)
+    let mut raw_crlf = Vec::new();
+    raw_crlf.extend_from_slice(
+        format!("{HASH_A} 1 1 1\nauthor Alice\nauthor-time 1700000000\nsummary utf16be crlf\n\t")
+            .as_bytes(),
+    );
+    raw_crlf.extend_from_slice(&[0x00, b'H', 0x00, b'i', 0x00, 0x0D, 0x00, 0x0A]);
+    raw_crlf.extend_from_slice(
+        format!("{HASH_B} 1 2 1\nauthor Bob\nauthor-time 1700001000\nsummary second\n\t")
+            .as_bytes(),
+    );
+    raw_crlf.extend_from_slice(&[0x00, b'O', 0x00, b'K', 0x00, 0x0D, 0x00, 0x0A]);
+
+    let (lines_crlf, _) = parse_blame_porcelain(&raw_crlf, UTF_16BE).unwrap();
+    assert_eq!(lines_crlf.len(), 2);
+    assert_eq!(lines_crlf[0].text, "Hi");
+    assert_eq!(lines_crlf[1].text, "OK");
+    assert_eq!(lines_crlf[1].commit_hash, HASH_B);
+}
+
+#[test]
+fn test_parse_porcelain_utf8_bom_stripped_on_first_line() {
+    let mut raw = Vec::new();
+    raw.extend_from_slice(
+        format!("{HASH_A} 1 1 1\nauthor Alice\nauthor-time 1700000000\nsummary bom\n\t").as_bytes(),
+    );
+    raw.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    raw.extend_from_slice(b"first line\n");
+    raw.extend_from_slice(format!("{HASH_A} 2 2\n\t").as_bytes());
+    raw.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    raw.extend_from_slice(b"second line\n");
+
+    let (lines, _) = parse_blame_porcelain(&raw, UTF_8).unwrap();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].text, "first line");
+    assert_eq!(lines[1].text, "\u{FEFF}second line");
 }

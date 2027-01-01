@@ -149,14 +149,25 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
         Err(e) => return BlameLoadResult::Error(e),
     };
 
-    let max_chars = lines
+    let max_line_chars = lines
         .iter()
         .map(|l| l.text.chars().count())
         .max()
         .unwrap_or(0);
-    if max_chars > MAX_LINE_CHARS {
+    if max_line_chars > MAX_LINE_CHARS {
         return BlameLoadResult::SkippedOversizedLine;
     }
+
+    let max_chars = lines
+        .iter()
+        .map(|l| {
+            l.text
+                .chars()
+                .map(|c| if c.is_ascii() { 1 } else { 2 })
+                .sum::<usize>()
+        })
+        .max()
+        .unwrap_or(0);
 
     let heat_buckets = compute_heat_buckets(&commits);
     BlameLoadResult::Ready {
@@ -210,6 +221,11 @@ pub fn parse_blame_porcelain(
                     .strip_suffix(&[0x0D, 0x00])
                     .unwrap_or(content_bytes)
             } else if encoding == encoding_rs::UTF_16BE {
+                let content_bytes = if content_bytes.len() % 2 == 1 {
+                    content_bytes.strip_suffix(&[0x00]).unwrap_or(content_bytes)
+                } else {
+                    content_bytes
+                };
                 content_bytes
                     .strip_suffix(&[0x00, 0x0D])
                     .unwrap_or(content_bytes)
@@ -217,7 +233,12 @@ pub fn parse_blame_porcelain(
                 content_bytes.strip_suffix(b"\r").unwrap_or(content_bytes)
             };
             let (cow, _) = encoding.decode_without_bom_handling(content_bytes);
-            let text = sanitize_blame_line(&cow);
+            let decoded_str = if lines.is_empty() {
+                cow.strip_prefix('\u{FEFF}').unwrap_or(&cow)
+            } else {
+                &cow
+            };
+            let text = sanitize_blame_line(decoded_str);
             let is_group_head = prev_commit_hash.as_deref() != Some(hash.as_str());
             prev_commit_hash = Some(hash.clone());
 

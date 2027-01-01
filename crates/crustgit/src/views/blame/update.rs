@@ -43,8 +43,11 @@ impl BlameViewApp {
                             .collect();
                         let line_no_cache: Vec<String> =
                             lines.iter().map(|l| l.final_line.to_string()).collect();
-                        self.find.match_lines =
-                            find_matching_lines(&lines, &commits, &self.find.query);
+                        self.find.match_lines = if parse_line_jump(&self.find.query).is_some() {
+                            Vec::new()
+                        } else {
+                            find_matching_lines(&lines, &commits, &self.find.query)
+                        };
                         self.find.active_cursor = 0;
                         self.find.has_jumped = false;
                         self.state = ViewState::Ready {
@@ -318,6 +321,12 @@ impl BlameViewApp {
     }
 
     fn recompute_find_matches(&mut self) {
+        if parse_line_jump(&self.find.query).is_some() {
+            self.find.match_lines.clear();
+            self.find.active_cursor = 0;
+            self.find.has_jumped = false;
+            return;
+        }
         if let ViewState::Ready { lines, commits, .. } = &self.state {
             self.find.match_lines = find_matching_lines(lines, commits, &self.find.query);
             self.find.active_cursor = 0;
