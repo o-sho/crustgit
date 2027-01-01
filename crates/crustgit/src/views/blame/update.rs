@@ -116,10 +116,17 @@ impl BlameViewApp {
             }
             Message::LineRightClicked(idx) => {
                 self.selected_line = Some(idx);
-                self.context_menu = Some(BlameContextMenuState {
-                    pos: self.cursor_pos,
-                    line_idx: idx,
-                });
+                let is_uncommitted = self
+                    .selected_commit()
+                    .is_some_and(|meta| meta.is_uncommitted);
+                self.context_menu = if is_uncommitted {
+                    None
+                } else {
+                    Some(BlameContextMenuState {
+                        pos: self.cursor_pos,
+                        line_idx: idx,
+                    })
+                };
                 Task::none()
             }
             Message::CursorMoved(pos) => {
@@ -250,9 +257,9 @@ impl BlameViewApp {
                 self.context_menu = None;
                 iced::clipboard::write(hash)
             }
-            Message::CopyLine(text) => {
+            Message::CopyCommitInfo(info) => {
                 self.context_menu = None;
-                iced::clipboard::write(text)
+                iced::clipboard::write(info)
             }
             Message::FindQueryChanged(query) => {
                 self.find.query = query;

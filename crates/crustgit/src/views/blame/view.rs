@@ -514,13 +514,13 @@ impl BlameViewApp {
 
     /// 右クリック座標付近にコンテキストメニューをオーバーレイ描画します。
     fn view_context_menu(&self, menu: &BlameContextMenuState) -> Element<'_, Message> {
-        let (line_text, commit_hash, is_uncommitted, has_previous) = match &self.state {
+        let (commit_hash, commit_info, is_uncommitted, has_previous) = match &self.state {
             ViewState::Ready { lines, commits, .. } => match lines.get(menu.line_idx) {
                 Some(line) => {
                     let meta = commits.get(&line.commit_hash);
                     (
-                        line.text.clone(),
                         line.commit_hash.clone(),
+                        meta.map(format_commit_info_text).unwrap_or_default(),
                         meta.is_some_and(|m| m.is_uncommitted),
                         meta.is_some_and(|m| m.previous.is_some()),
                     )
@@ -530,11 +530,14 @@ impl BlameViewApp {
             _ => return Space::new().into(),
         };
 
-        let can_commit_actions = !is_uncommitted;
-        let can_blame_parent = !is_uncommitted && has_previous;
+        if is_uncommitted {
+            return Space::new().into();
+        }
+
+        let can_blame_parent = has_previous;
 
         let mut items = Column::new().spacing(2).width(MENU_WIDTH);
-        let mut item_count: usize = 1; // CopyLine is always present
+        let mut item_count: usize = 0;
         if can_blame_parent {
             item_count += 1;
             items = items.push(icon_menu_button(
@@ -543,29 +546,27 @@ impl BlameViewApp {
                 Message::BlameParent,
             ));
         }
-        if can_commit_actions {
-            item_count += 3;
-            items = items.push(icon_menu_button(
-                icons::DIFF,
-                tr(self.lang, TextKey::BlameMenuViewCommitDiff),
-                Message::ViewCommitDiff,
-            ));
-            items = items.push(icon_menu_button(
-                icons::LOG,
-                tr(self.lang, TextKey::BlameMenuOpenCommitInLogs),
-                Message::OpenCommitInLogs,
-            ));
-            items = items.push(rule::horizontal(1));
-            items = items.push(icon_menu_button(
-                icons::CONTENT_COPY,
-                tr(self.lang, TextKey::BlameMenuCopyCommitHash),
-                Message::CopyCommitHash(commit_hash),
-            ));
-        }
+        item_count += 4;
+        items = items.push(icon_menu_button(
+            icons::DIFF,
+            tr(self.lang, TextKey::BlameMenuViewCommitDiff),
+            Message::ViewCommitDiff,
+        ));
+        items = items.push(icon_menu_button(
+            icons::LOG,
+            tr(self.lang, TextKey::BlameMenuOpenCommitInLogs),
+            Message::OpenCommitInLogs,
+        ));
+        items = items.push(rule::horizontal(1));
         items = items.push(icon_menu_button(
             icons::CONTENT_COPY,
-            tr(self.lang, TextKey::BlameMenuCopyLine),
-            Message::CopyLine(line_text),
+            tr(self.lang, TextKey::BlameMenuCopyCommitHash),
+            Message::CopyCommitHash(commit_hash),
+        ));
+        items = items.push(icon_menu_button(
+            icons::CONTENT_COPY,
+            tr(self.lang, TextKey::MenuCopyCommitInfo),
+            Message::CopyCommitInfo(commit_info),
         ));
 
         let menu_box = container(items)
@@ -594,6 +595,22 @@ impl BlameViewApp {
             .on_press(Message::CloseContextMenu)
             .on_right_press(Message::CloseContextMenu)
             .into()
+    }
+}
+
+/// コミットメタ情報をクリップボードコピー向けの複数行テキストへ整形します。
+fn format_commit_info_text(meta: &BlameCommitMeta) -> String {
+    let dt = format_unix_timestamp(meta.author_time, meta.author_tz);
+    if meta.summary.is_empty() {
+        format!(
+            "Commit: {}\nAuthor: {}\nDate: {}",
+            meta.hash, meta.author, dt
+        )
+    } else {
+        format!(
+            "Commit: {}\nAuthor: {}\nDate: {}\nMessage: {}",
+            meta.hash, meta.author, dt, meta.summary
+        )
     }
 }
 

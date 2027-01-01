@@ -612,7 +612,7 @@ Git 管理下フォルダ内の単一ファイル右クリック時に表示し�
   - `View Commit Diff`: 選択行のコミットにおける対象ファイルの差分を Diff 画面で表示
   - `Open Commit in Logs`: 選択行のコミットを Logs 画面で表示
   - `Copy Commit Hash`: フルハッシュをクリップボードへコピー
-  - `Copy Line`: 選択行のコード本文をクリップボードへコピー
+  - `Copy Commit Info`: コミット情報（Commit / Author / Date / Message）をクリップボードへコピー
 - **例外条件**:
   - 未コミット行: ハッシュ欄に `0000000`、ホバー時に `Not Committed Yet` を表示し、`Blame Parent` / `View Diff` / `Open in Logs` を非活性
   - 行未選択時: `Blame Parent` / `View Diff` / `Open in Logs` を非活性

@@ -134,8 +134,8 @@ pub enum Message {
     OpenCommitInLogs,
     /// 指定コミットハッシュをクリップボードにコピーする。
     CopyCommitHash(String),
-    /// 指定行のテキストをクリップボードにコピーする。
-    CopyLine(String),
+    /// 指定コミット情報をクリップボードにコピーする。
+    CopyCommitInfo(String),
     /// 検索クエリが変更された。
     FindQueryChanged(String),
     /// 検索入力欄へフォーカスする（`Ctrl+F`）。

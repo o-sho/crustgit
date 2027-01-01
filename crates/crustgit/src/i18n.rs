@@ -326,7 +326,6 @@ pub enum TextKey {
     BlameMenuViewCommitDiff,
     BlameMenuOpenCommitInLogs,
     BlameMenuCopyCommitHash,
-    BlameMenuCopyLine,
     BlameNotCommittedYet,
     BlameLineTooLongSkipMessage,
     BlameBackTooltip,
@@ -1269,8 +1268,6 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::BlameMenuOpenCommitInLogs) => "Open Commit in Logs",
         (Lang::Ja, TextKey::BlameMenuCopyCommitHash) => "コミットハッシュをコピー",
         (Lang::En, TextKey::BlameMenuCopyCommitHash) => "Copy Commit Hash",
-        (Lang::Ja, TextKey::BlameMenuCopyLine) => "行をコピー",
-        (Lang::En, TextKey::BlameMenuCopyLine) => "Copy Line",
         (Lang::Ja, TextKey::BlameNotCommittedYet) => "未コミット",
         (Lang::En, TextKey::BlameNotCommittedYet) => "Not Committed Yet",
         (Lang::Ja, TextKey::BlameLineTooLongSkipMessage) => {
