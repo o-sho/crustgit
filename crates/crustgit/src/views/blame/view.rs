@@ -159,7 +159,7 @@ impl BlameViewApp {
             .style(|theme: &iced::Theme| container::Style {
                 background: Some(Background::Color(ColorKey::SurfacePanelBg.from_iced(theme))),
                 border: Border {
-                    color: ColorKey::TooltipBorder.from_iced(theme),
+                    color: ColorKey::SurfacePanelBorder.from_iced(theme),
                     width: 1.0,
                     ..Default::default()
                 },
@@ -471,7 +471,7 @@ impl BlameViewApp {
         .style(|theme: &iced::Theme| container::Style {
             background: Some(Background::Color(ColorKey::SurfacePanelBg.from_iced(theme))),
             border: Border {
-                color: ColorKey::TooltipBorder.from_iced(theme),
+                color: ColorKey::SurfacePanelBorder.from_iced(theme),
                 width: 1.0,
                 ..Default::default()
             },
@@ -539,18 +539,12 @@ impl BlameViewApp {
         let menu_box = container(items)
             .padding(4)
             .style(|theme: &iced::Theme| container::Style {
-                background: Some(Background::Color(ColorKey::SurfacePanelBg.from_iced(theme))),
-                border: Border {
-                    color: ColorKey::TooltipBorder.from_iced(theme),
-                    width: 1.0,
-                    radius: 4.0.into(),
-                },
                 shadow: iced::Shadow {
                     color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
                     offset: iced::Vector::new(0.0, 2.0),
                     blur_radius: 8.0,
                 },
-                ..Default::default()
+                ..crate::views::components::styles::menu_container_style(theme)
             });
 
         // ウィンドウ外にはみ出さないようメニュー高さを概算して表示座標をクランプする

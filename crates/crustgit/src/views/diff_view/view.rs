@@ -277,17 +277,15 @@ fn render_diff_table<'a>(
     resolved_theme: crate::theme::ResolvedTheme,
 ) -> Element<'a, Message> {
     const ROW_HEIGHT: f32 = 22.0;
-    let total_rows = rows.len();
-    // 仮想スクロールの可視範囲を計算（スクロール時のちらつき防止のため前後 5 行を余分に描画）
-    let overscan = 5usize;
-    let first_visible = (scroll_offset_y / ROW_HEIGHT).floor().max(0.0) as usize;
-    let visible_count = (viewport_height / ROW_HEIGHT).ceil().max(1.0) as usize;
-    let start = first_visible.saturating_sub(overscan).min(total_rows);
-    let end = (first_visible + visible_count + overscan).min(total_rows);
-
-    // 未描画領域の高さを上下のスペーサーで補い、スクロールバーの全体長を正しく維持する
-    let top_spacer = start as f32 * ROW_HEIGHT;
-    let bottom_spacer = total_rows.saturating_sub(end) as f32 * ROW_HEIGHT;
+    const OVERSCAN_ROWS: usize = 5;
+    // 仮想スクロールの可視範囲と上下スペーサー高さを計算
+    let (start, end, top_spacer, bottom_spacer) = crate::views::compute_fixed_virtual_window(
+        rows.len(),
+        ROW_HEIGHT,
+        scroll_offset_y,
+        viewport_height,
+        OVERSCAN_ROWS,
+    );
 
     let visible_count_actual = end.saturating_sub(start);
     // 最長行の文字数から横幅を概算（最低 900px を確保）
