@@ -34,6 +34,7 @@ impl BlameViewApp {
                         self.find.match_lines =
                             find_matching_lines(&lines, &commits, &self.find.query);
                         self.find.active_cursor = 0;
+                        self.find.has_jumped = false;
                         self.state = ViewState::Ready {
                             lines,
                             commits,
@@ -158,10 +159,15 @@ impl BlameViewApp {
                 if meta.is_uncommitted {
                     return Task::none();
                 }
+                let right_path = if meta.filename.is_empty() {
+                    &self.rel_path
+                } else {
+                    &meta.filename
+                };
                 let (left_rev, left_label, old_path) = match &meta.previous {
                     Some((prev_hash, prev_path)) => {
                         let short_prev: String = prev_hash.chars().take(7).collect();
-                        let old = (prev_path != &self.rel_path).then(|| prev_path.clone());
+                        let old = (prev_path != right_path).then(|| prev_path.clone());
                         (prev_hash.clone(), short_prev, old)
                     }
                     None => (EMPTY_TREE_HASH.to_string(), "(Empty)".to_string(), None),
@@ -170,7 +176,7 @@ impl BlameViewApp {
                 let mut args: Vec<OsString> = vec![
                     "--internal-diff".into(),
                     clean_dir.into_os_string(),
-                    self.rel_path.clone().into(),
+                    right_path.clone().into(),
                     "--left-rev".into(),
                     left_rev.into(),
                     "--right-rev".into(),
@@ -184,7 +190,9 @@ impl BlameViewApp {
                     args.push("--old-path".into());
                     args.push(old.into());
                 }
-                let _ = spawn_self_detached(&args, None);
+                if let Err(e) = spawn_self_detached(&args, None) {
+                    crate::logger::log_line("ERROR", &e);
+                }
                 Task::none()
             }
             Message::OpenCommitInLogs => {
@@ -202,7 +210,9 @@ impl BlameViewApp {
                     "--target".into(),
                     meta.hash.clone().into(),
                 ];
-                let _ = spawn_self_detached(&args, None);
+                if let Err(e) = spawn_self_detached(&args, None) {
+                    crate::logger::log_line("ERROR", &e);
+                }
                 Task::none()
             }
             Message::CopyCommitHash(hash) => {
@@ -240,6 +250,7 @@ impl BlameViewApp {
                 self.find.query.clear();
                 self.find.match_lines.clear();
                 self.find.active_cursor = 0;
+                self.find.has_jumped = false;
                 self.find_focused = false;
                 Task::none()
             }
@@ -252,10 +263,11 @@ impl BlameViewApp {
                     self.find.query.clear();
                     self.find.match_lines.clear();
                     self.find.active_cursor = 0;
+                    self.find.has_jumped = false;
                     self.find_focused = false;
                     return Task::none();
                 }
-                iced::window::latest().and_then(iced::window::close)
+                Task::none()
             }
             Message::CloseRequested => iced::window::latest().and_then(iced::window::close),
         }
@@ -268,13 +280,7 @@ impl BlameViewApp {
                 Key::Character(ref c) if modifiers.command() && c.eq_ignore_ascii_case("f") => {
                     Some(Message::FocusFind)
                 }
-                Key::Named(Named::Enter) => {
-                    if modifiers.shift() {
-                        Some(Message::FindPrev)
-                    } else {
-                        Some(Message::FindSubmit)
-                    }
-                }
+                Key::Named(Named::Enter) if modifiers.shift() => Some(Message::FindPrev),
                 Key::Named(Named::Escape) => Some(Message::EscapePressed),
                 _ => None,
             },
@@ -293,9 +299,11 @@ impl BlameViewApp {
         if let ViewState::Ready { lines, commits, .. } = &self.state {
             self.find.match_lines = find_matching_lines(lines, commits, &self.find.query);
             self.find.active_cursor = 0;
+            self.find.has_jumped = false;
         } else {
             self.find.match_lines.clear();
             self.find.active_cursor = 0;
+            self.find.has_jumped = false;
         }
     }
 
@@ -303,7 +311,12 @@ impl BlameViewApp {
         if self.find.match_lines.is_empty() {
             return Task::none();
         }
-        self.find.active_cursor = (self.find.active_cursor + 1) % self.find.match_lines.len();
+        if self.find.has_jumped {
+            self.find.active_cursor = (self.find.active_cursor + 1) % self.find.match_lines.len();
+        } else {
+            self.find.active_cursor = 0;
+            self.find.has_jumped = true;
+        }
         let line_idx = self.find.match_lines[self.find.active_cursor];
         self.selected_line = Some(line_idx);
         self.scroll_to_line(line_idx)
@@ -313,6 +326,7 @@ impl BlameViewApp {
         if self.find.match_lines.is_empty() {
             return Task::none();
         }
+        self.find.has_jumped = true;
         self.find.active_cursor = if self.find.active_cursor == 0 {
             self.find.match_lines.len() - 1
         } else {

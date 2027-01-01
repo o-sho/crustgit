@@ -70,6 +70,7 @@ pub struct BlameFindState {
     pub query: String,
     pub match_lines: Vec<usize>,
     pub active_cursor: usize,
+    pub has_jumped: bool,
 }
 
 /// 指定ファイル（作業ツリーまたは指定リビジョン）の Blame を同期的に読み込みます。
