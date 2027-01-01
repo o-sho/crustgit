@@ -15,3 +15,50 @@ pub fn empty_tree_hash_for(hash: &str) -> &'static str {
         EMPTY_TREE_HASH
     }
 }
+
+/// 指定した文字列が SHA-1 または SHA-256 の空ツリーハッシュかを判定します。
+pub fn is_empty_tree_hash(rev: &str) -> bool {
+    rev == EMPTY_TREE_HASH || rev == EMPTY_TREE_HASH_SHA256
+}
+
+/// 指定した文字列が完全長コミットハッシュ（SHA-1: 40桁 / SHA-256: 64桁の16進文字列）かを判定します。
+pub fn is_full_commit_hash(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_empty_tree_hash_for_sha1_and_sha256() {
+        let sha1 = "a".repeat(40);
+        let sha256 = "b".repeat(64);
+        assert_eq!(empty_tree_hash_for(&sha1), EMPTY_TREE_HASH);
+        assert_eq!(empty_tree_hash_for(&sha256), EMPTY_TREE_HASH_SHA256);
+        assert_eq!(empty_tree_hash_for("deadbeef"), EMPTY_TREE_HASH);
+    }
+
+    #[test]
+    fn test_is_empty_tree_hash() {
+        assert!(is_empty_tree_hash(EMPTY_TREE_HASH));
+        assert!(is_empty_tree_hash(EMPTY_TREE_HASH_SHA256));
+        assert!(!is_empty_tree_hash(""));
+        assert!(!is_empty_tree_hash("HEAD"));
+        assert!(!is_empty_tree_hash(&"0".repeat(40)));
+        assert!(!is_empty_tree_hash(&"0".repeat(64)));
+    }
+
+    #[test]
+    fn test_is_full_commit_hash() {
+        assert!(is_full_commit_hash(EMPTY_TREE_HASH));
+        assert!(is_full_commit_hash(EMPTY_TREE_HASH_SHA256));
+        assert!(is_full_commit_hash(&"a".repeat(40)));
+        assert!(is_full_commit_hash(&"A".repeat(64)));
+        assert!(!is_full_commit_hash(&"g".repeat(40)));
+        assert!(!is_full_commit_hash(&"g".repeat(64)));
+        assert!(!is_full_commit_hash(&"a".repeat(39)));
+        assert!(!is_full_commit_hash(&"a".repeat(63)));
+        assert!(!is_full_commit_hash("HEAD"));
+    }
+}

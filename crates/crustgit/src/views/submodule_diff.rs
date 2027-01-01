@@ -11,7 +11,7 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Subscription, 
 
 use crate::fonts::{ICON_FONT, icons};
 use crate::git::command::strip_unc_prefix;
-use crate::git::constants::EMPTY_TREE_HASH;
+use crate::git::constants::is_empty_tree_hash;
 use crate::git::output::decode_git_output;
 use crate::git::repo::GitRepo;
 use crate::i18n::{Lang, TextKey, tr};
@@ -160,7 +160,7 @@ impl SubmoduleDiffViewApp {
                 .data
                 .as_ref()
                 .and_then(|d| d.right_commit.as_ref().map(|c| c.full_hash.as_str()))
-                .filter(|h| !h.is_empty() && *h != EMPTY_TREE_HASH)
+                .filter(|h| !h.is_empty() && !is_empty_tree_hash(h))
         {
             args.push("--target".into());
             args.push(hash.into());
@@ -582,7 +582,7 @@ fn resolve_gitlink_hash(
     rev: &str,
 ) -> Option<String> {
     // 空リビジョンや空ツリーは参照コミットなしとして扱う
-    if rev.is_empty() || rev == EMPTY_TREE_HASH {
+    if rev.is_empty() || is_empty_tree_hash(rev) {
         return None;
     }
     // Working Tree はサブモジュール自身の HEAD を参照

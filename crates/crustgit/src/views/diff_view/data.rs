@@ -8,7 +8,7 @@ use similar::{DiffOp, TextDiff};
 
 use crate::encoding::{FileFormat, LineEnding, detect_and_decode};
 use crate::git::command::strip_unc_prefix;
-use crate::git::constants::EMPTY_TREE_HASH;
+use crate::git::constants::is_empty_tree_hash;
 use crate::git::output::decode_git_output;
 use crate::git::repo::GitRepo;
 use crate::i18n::{Lang, TextKey, tr};
@@ -55,8 +55,8 @@ pub(super) fn load_and_compute_diff(req: &DiffRequest) -> DiffLoadResult {
 
     // 新規追加・削除ファイル（EMPTY_TREE_HASH または 0 バイト）は空側として扱い、
     // 0 バイトに対する UTF-8/None 判定で反対側との誤ったエンコード差異警告を出さない
-    let left_empty = req.left_rev == EMPTY_TREE_HASH || left_bytes.is_empty();
-    let right_empty = req.right_rev == EMPTY_TREE_HASH || right_bytes.is_empty();
+    let left_empty = is_empty_tree_hash(&req.left_rev) || left_bytes.is_empty();
+    let right_empty = is_empty_tree_hash(&req.right_rev) || right_bytes.is_empty();
 
     // 左右独立でエンコード・改行コード・バイナリ判定を行う（Shift_JIS -> UTF-8 等に対応）
     let mut left_dec = detect_and_decode(&left_bytes);
@@ -280,7 +280,7 @@ fn query_working_tree_encoding(
 
 /// 指定リビジョン（または `WORKING_TREE` / `EMPTY_TREE_HASH`）から対象ファイルの生バイト列を取得します。
 fn fetch_revision_bytes(working_dir: &Path, rev: &str, rel_path: &str) -> Result<Vec<u8>, String> {
-    if rev == EMPTY_TREE_HASH {
+    if is_empty_tree_hash(rev) {
         return Ok(Vec::new());
     }
     if rev == WORKING_TREE_REV {

@@ -1589,11 +1589,9 @@ pub(super) fn resolve_log_diff_revisions(
     let use_parent = selected_oldest_to_newest.len() == 1 || multi_include_parent;
     let (left_rev, left_label) = if use_parent {
         (
-            oldest
-                .parents
-                .first()
-                .cloned()
-                .unwrap_or_else(|| crate::git::constants::EMPTY_TREE_HASH.to_string()),
+            oldest.parents.first().cloned().unwrap_or_else(|| {
+                crate::git::constants::empty_tree_hash_for(&oldest.full_hash).to_string()
+            }),
             oldest
                 .parents
                 .first()

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Stdio;
 
-use crate::git::constants::EMPTY_TREE_HASH;
+use crate::git::constants::empty_tree_hash_for;
 use crate::git::output::format_git_command_error;
 use crate::git::repo::GitRepo;
 
@@ -42,7 +42,7 @@ pub fn fetch_commit_file_changes(
         if has_parent {
             format!("{oldest}^1")
         } else {
-            EMPTY_TREE_HASH.to_string()
+            empty_tree_hash_for(oldest).to_string()
         }
     } else {
         oldest.clone()

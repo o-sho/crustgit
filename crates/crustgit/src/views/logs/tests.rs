@@ -432,6 +432,16 @@ fn test_resolve_log_diff_revisions_single_root_merge_and_multi() {
     assert_eq!(res.left_label, "(Empty)");
     assert_eq!(res.right_label, "2222222");
     assert!(!res.remerge_diff);
+
+    // 4. SHA-256（64桁）の初回コミットは EMPTY_TREE_HASH_SHA256 を比較元として返す
+    let sha256_root_hash = "a".repeat(64);
+    let sha256_root = make_test_commit(&sha256_root_hash, vec![]);
+    let res = resolve_log_diff_revisions(&[&sha256_root], false, false).unwrap();
+    assert_eq!(res.left_rev, crate::git::constants::EMPTY_TREE_HASH_SHA256);
+    assert_eq!(res.right_rev, sha256_root_hash);
+    assert_eq!(res.left_label, "(Empty)");
+    assert_eq!(res.right_label, "aaaaaaa");
+    assert!(!res.remerge_diff);
 }
 
 /// ログ一覧の仮想スクロールウィンドウ計算の境界値を検証する。

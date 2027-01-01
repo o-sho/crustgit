@@ -320,7 +320,7 @@ pub fn fetch_logs_header_snapshot(working_dir: &Path) -> LogsHeaderSnapshot {
 
 /// 短縮ブランチ名を完全修飾参照（`refs/heads/...` / `refs/remotes/...`）へ解決します。
 ///
-/// 空文字・`HEAD`・既に `refs/` 始まり・40桁16進ハッシュはそのまま返します。
+/// 空文字・`HEAD`・既に `refs/` 始まり・完全長16進ハッシュ（40桁 / 64桁）はそのまま返します。
 /// 同名タグが存在する場合でもブランチ側を優先して解決します。
 pub(crate) fn resolve_branch_full_ref(working_dir: &Path, target_ref: &str) -> String {
     let target = target_ref.trim();
@@ -329,7 +329,7 @@ pub(crate) fn resolve_branch_full_ref(working_dir: &Path, target_ref: &str) -> S
     }
     if target == "HEAD"
         || target.starts_with("refs/")
-        || (target.len() == 40 && target.bytes().all(|b| b.is_ascii_hexdigit()))
+        || crate::git::constants::is_full_commit_hash(target)
     {
         return target.to_string();
     }
