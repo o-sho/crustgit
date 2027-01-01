@@ -607,9 +607,9 @@ pub struct FileFormat {
   - ホバー判定: 同一コミットの省略行でも行ごとのハッシュ参照を保持しているため、ハッシュ列セル全体でホバー判定を実施
   - 未コミット行: ハッシュ `0000000` の行は `Not Committed Yet` を表示
 - **外部画面ディスパッチ**:
-  - `View Commit Diff`: `process::spawn_self_detached` で `--internal-diff` を起動
+  - `View Commit Diff`: Settings の Diff ツール設定に従い内蔵 Diff または外部 Diff ツールを起動（`views::diff_view::launch_diff` 共通ディスパッチャ経由）
     - 比較対象: `<previous_hash>` 対 `<hash>`
-    - `previous` 欠如時: 左側へ `EMPTY_TREE_HASH` を指定
+    - `previous` 欠如時: 左側へ `empty_tree_hash_for(&meta.hash)` を指定
   - `Open Commit in Logs`: `process::spawn_self_detached` で `logs <WorkingDirectory> --target <hash>` を起動
 - **既存モジュールの維持**:
   - `git::query::launch_git_gui_blame` および `git::query::build_git_gui_blame_args` は `BlameToolKind::GitGui` 用として存置

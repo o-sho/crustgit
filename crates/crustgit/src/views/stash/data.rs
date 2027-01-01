@@ -335,13 +335,5 @@ pub(super) fn launch_stash_file_diff(
         remerge_diff: false,
     };
 
-    match tool_kind {
-        DiffMergeToolKind::BuiltIn => {
-            crate::views::diff_view::spawn_builtin_diff(&req);
-            None
-        }
-        DiffMergeToolKind::VsCode | DiffMergeToolKind::WinMerge => {
-            crate::views::diff_view::launch_external_diff_with(&req, tool_kind, detected, lang)
-        }
-    }
+    crate::views::diff_view::launch_diff_with(&req, tool_kind, detected, lang)
 }

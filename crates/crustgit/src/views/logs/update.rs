@@ -7,7 +7,7 @@ use iced::{Point, Task, keyboard, mouse};
 
 use crate::i18n::{TextKey, tr, tr_copy_details_limit_exceeded};
 use crate::settings::DiffMergeToolKind;
-use crate::views::diff_view::{DiffRequest, launch_external_diff, spawn_builtin_diff};
+use crate::views::diff_view::{DiffRequest, launch_diff};
 use crate::views::{load_last_cursor, store_last_cursor};
 
 use super::actions::{
@@ -1562,9 +1562,7 @@ impl LogsViewApp {
             right_label: revs.right_label,
             remerge_diff: revs.remerge_diff,
         };
-        if self.settings.tool_kind == DiffMergeToolKind::BuiltIn {
-            spawn_builtin_diff(&req);
-        } else if let Some(err) = launch_external_diff(&req, self.lang) {
+        if let Some(err) = launch_diff(&req, self.lang) {
             self.notice_dialog = Some(err);
         }
     }

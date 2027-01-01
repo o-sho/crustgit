@@ -150,6 +150,8 @@ pub enum Message {
     FindClear,
     /// `Escape` キーが押された。
     EscapePressed,
+    /// 通知モーダルを閉じる。
+    DismissNotice,
     /// ウィンドウサイズが変更された。
     WindowResized(iced::Size),
     /// ウィンドウを閉じる。
@@ -196,6 +198,8 @@ pub struct BlameViewApp {
     pub(super) window_height: f32,
     /// 読み込み完了後に一度だけ復元する予定の垂直スクロール位置（px）。
     pub(super) pending_restore_scroll_y: Option<f32>,
+    /// 外部 Diff ツール起動エラー等を表示する通知モーダルメッセージ。
+    pub(super) notice_dialog: Option<String>,
     /// 仮想スクロール領域のウィジェット ID。
     pub(super) scroll_id: Id,
     /// 検索入力欄のウィジェット ID。
@@ -226,6 +230,7 @@ impl BlameViewApp {
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
             pending_restore_scroll_y: None,
+            notice_dialog: None,
             scroll_id: Id::new("blame_view_scroll"),
             find_input_id: Id::new("blame_find_input"),
         };

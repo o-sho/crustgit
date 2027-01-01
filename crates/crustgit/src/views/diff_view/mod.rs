@@ -27,7 +27,8 @@ pub use crate::encoding::{
 };
 #[allow(unused_imports)]
 pub use data::{
-    build_diff_rows, compute_pane_format_badges, launch_external_diff, launch_external_diff_with,
+    build_diff_rows, compute_pane_format_badges, launch_diff, launch_diff_with,
+    launch_external_diff_with,
 };
 
 use data::load_and_compute_diff;
@@ -176,7 +177,9 @@ pub fn spawn_builtin_diff(req: &DiffRequest) {
     if req.remerge_diff {
         args.push("--remerge-diff".into());
     }
-    let _ = crate::process::spawn_self_detached(&args, None);
+    if let Err(e) = crate::process::spawn_self_detached(&args, None) {
+        crate::logger::log_line("ERROR", &e);
+    }
 }
 
 /// `DiffViewApp` のメッセージ。

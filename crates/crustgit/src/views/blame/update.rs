@@ -210,26 +210,19 @@ impl BlameViewApp {
                         None,
                     ),
                 };
-                let clean_dir = strip_unc_prefix(&self.working_dir);
-                let mut args: Vec<OsString> = vec![
-                    "--internal-diff".into(),
-                    clean_dir.into_os_string(),
-                    right_path.clone().into(),
-                    "--left-rev".into(),
-                    left_rev.into(),
-                    "--right-rev".into(),
-                    meta.hash.clone().into(),
-                    "--left-label".into(),
-                    left_label.into(),
-                    "--right-label".into(),
-                    meta.short_hash.clone().into(),
-                ];
-                if let Some(old) = old_path {
-                    args.push("--old-path".into());
-                    args.push(old.into());
-                }
-                if let Err(e) = spawn_self_detached(&args, None) {
-                    crate::logger::log_line("ERROR", &e);
+                let req = crate::views::diff_view::DiffRequest {
+                    working_dir: self.working_dir.clone(),
+                    path: right_path.clone(),
+                    old_path,
+                    left_rev,
+                    right_rev: meta.hash.clone(),
+                    left_label,
+                    right_label: meta.short_hash.clone(),
+                    remerge_diff: false,
+                };
+                if let Some(err) = crate::views::diff_view::launch_diff(&req, self.lang) {
+                    crate::logger::log_line("ERROR", &err);
+                    self.notice_dialog = Some(err);
                 }
                 Task::none()
             }
@@ -294,6 +287,10 @@ impl BlameViewApp {
                 Task::none()
             }
             Message::EscapePressed => {
+                if self.notice_dialog.is_some() {
+                    self.notice_dialog = None;
+                    return Task::none();
+                }
                 if self.context_menu.is_some() {
                     self.context_menu = None;
                     return Task::none();
@@ -306,6 +303,10 @@ impl BlameViewApp {
                     self.find_focused = false;
                     return Task::none();
                 }
+                Task::none()
+            }
+            Message::DismissNotice => {
+                self.notice_dialog = None;
                 Task::none()
             }
             Message::WindowResized(size) => {

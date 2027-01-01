@@ -71,32 +71,27 @@ impl ChangesApp {
             self.snapshot.branch.is_unborn,
         );
 
-        match self.settings.tool_kind {
-            DiffMergeToolKind::BuiltIn => {
-                if is_section_file_binary(
-                    &self.working_dir,
-                    fc,
-                    is_staged,
-                    self.snapshot.branch.is_unborn,
-                ) {
-                    self.active_modal = Some(ActiveModal::Error(
-                        tr(self.lang(), TextKey::BinaryFileSkipMessage).to_string(),
-                    ));
-                    return;
-                }
-                crate::views::diff_view::spawn_builtin_diff(&req);
-            }
-            DiffMergeToolKind::VsCode | DiffMergeToolKind::WinMerge => {
-                let detected = detect_external_tools();
-                if let Some(err) = crate::views::diff_view::launch_external_diff_with(
-                    &req,
-                    self.settings.tool_kind,
-                    &detected,
-                    self.lang(),
-                ) {
-                    self.active_modal = Some(ActiveModal::Error(err));
-                }
-            }
+        if self.settings.tool_kind == DiffMergeToolKind::BuiltIn
+            && is_section_file_binary(
+                &self.working_dir,
+                fc,
+                is_staged,
+                self.snapshot.branch.is_unborn,
+            )
+        {
+            self.active_modal = Some(ActiveModal::Error(
+                tr(self.lang(), TextKey::BinaryFileSkipMessage).to_string(),
+            ));
+            return;
+        }
+        let detected = detect_external_tools();
+        if let Some(err) = crate::views::diff_view::launch_diff_with(
+            &req,
+            self.settings.tool_kind,
+            &detected,
+            self.lang(),
+        ) {
+            self.active_modal = Some(ActiveModal::Error(err));
         }
     }
 

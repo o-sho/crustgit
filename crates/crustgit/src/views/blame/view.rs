@@ -15,6 +15,7 @@ use iced::{Alignment, Background, Border, Element, Length, Padding, mouse};
 use crate::fonts::{ICON_FONT, icons, mono_font};
 use crate::i18n::{Lang, TextKey, tr};
 use crate::theme::ColorKey;
+use crate::views::components::modal::{ModalSeverity, message_modal};
 use crate::views::components::styles::icon_menu_button;
 use crate::views::components::table_utils::select_shaping;
 use crate::views::components::tooltip::{info_tooltip, lazy_info_tooltip};
@@ -58,6 +59,20 @@ impl BlameViewApp {
         let mut root = stack![base].width(Length::Fill).height(Length::Fill);
         if let Some(menu) = &self.context_menu {
             root = root.push(self.view_context_menu(menu));
+        }
+        if let Some(msg) = &self.notice_dialog {
+            let ok_btn = button(text(tr(self.lang, TextKey::CloseButton)).size(12))
+                .padding([6, 16])
+                .on_press(Message::DismissNotice);
+            let modal = message_modal(
+                ModalSeverity::Error,
+                tr(self.lang, TextKey::ErrorLabel),
+                text(msg.clone()).size(12),
+                420.0,
+                None,
+                vec![ok_btn.into()],
+            );
+            root = root.push(modal);
         }
         root.into()
     }

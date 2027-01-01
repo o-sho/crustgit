@@ -16,7 +16,7 @@ use crate::settings::{AppSettings, DetectedTools, DiffMergeToolKind, detect_exte
 
 use super::{
     DiffLineKind, DiffLoadResult, DiffRequest, DiffRow, HeaderCellStyle, MAX_FILE_BYTES,
-    PaneFormatBadges, WORKING_TREE_REV,
+    PaneFormatBadges, WORKING_TREE_REV, spawn_builtin_diff,
 };
 use crate::encoding::has_oversized_line;
 use crate::views::sanitize_code_line;
@@ -473,12 +473,30 @@ fn format_line_ending_name(eol: LineEnding) -> String {
     eol.display_label().to_string()
 }
 
-/// 任意の `DiffRequest` を受け取り、外部 Diff ツール（VS Code / WinMerge）を直接起動します。
-/// ツール未設定・未検出の場合は案内メッセージを `Some(String)` で返します。
-pub fn launch_external_diff(req: &DiffRequest, lang: Lang) -> Option<String> {
+/// 任意の `DiffRequest` を受け取り、Settings の `tool_kind` に応じて内蔵 Diff または外部 Diff ツールを起動します。
+/// 外部ツール未検出などの起動エラー時は案内メッセージを `Some(String)` で返します。
+pub fn launch_diff(req: &DiffRequest, lang: Lang) -> Option<String> {
     let settings = AppSettings::load();
     let detected = detect_external_tools();
-    launch_external_diff_with(req, settings.tool_kind, &detected, lang)
+    launch_diff_with(req, settings.tool_kind, &detected, lang)
+}
+
+/// 事前に取得済みの設定・検出済みツール情報を使用して内蔵 Diff または外部 Diff ツールを起動します。
+pub fn launch_diff_with(
+    req: &DiffRequest,
+    tool_kind: DiffMergeToolKind,
+    detected: &DetectedTools,
+    lang: Lang,
+) -> Option<String> {
+    match tool_kind {
+        DiffMergeToolKind::BuiltIn => {
+            spawn_builtin_diff(req);
+            None
+        }
+        DiffMergeToolKind::VsCode | DiffMergeToolKind::WinMerge => {
+            launch_external_diff_with(req, tool_kind, detected, lang)
+        }
+    }
 }
 
 /// 事前に取得済みの設定・検出済みツール情報を使用して外部 Diff ツールを起動します。
