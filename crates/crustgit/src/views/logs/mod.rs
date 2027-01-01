@@ -104,6 +104,11 @@ pub enum LogsLoadRestore {
         last_clicked_hash: Option<String>,
         scroll_offset_y: f32,
     },
+    /// 選択コミット（ハッシュ群）を復元し、見つかった行が中央付近へ来るようスクロールする。
+    RestoreSelectionCenter {
+        selected_hashes: Vec<String>,
+        last_clicked_hash: Option<String>,
+    },
 }
 
 /// 変更ファイル一覧のソート対象カラム。
@@ -628,7 +633,7 @@ impl LogsViewApp {
             },
             commits_scroll_id: iced::widget::Id::unique(),
             commits_scroll_offset_y: 0.0,
-            commits_viewport_height: 260.0,
+            commits_viewport_height: 134.0,
             files_scroll_id: iced::widget::Id::unique(),
             files_scroll_offset_y: 0.0,
             files_viewport_height: 260.0,

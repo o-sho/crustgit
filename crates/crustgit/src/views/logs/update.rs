@@ -132,10 +132,7 @@ impl LogsViewApp {
 
     /// 上段コミット一覧を指定した縦スクロールオフセット（範囲内クランプ済み）へ移動します。
     fn scroll_commits_to_offset(&mut self, offset_y: f32) -> Task<Message> {
-        let vp_h = self
-            .commits_viewport_height
-            .max(self.top_pane_height)
-            .max(100.0);
+        let vp_h = self.commits_viewport_height.max(80.0);
         let max_y = ((self.commits.len() as f32 * COMMIT_ROW_HEIGHT) - vp_h).max(0.0);
         let target_y = offset_y.clamp(0.0, max_y);
         self.commits_scroll_offset_y = target_y;
@@ -150,10 +147,7 @@ impl LogsViewApp {
 
     /// 指定インデックスのコミットが可視範囲（中央付近）に入るようスクロールします。
     fn scroll_commits_to_index(&mut self, index: usize) -> Task<Message> {
-        let vp_h = self
-            .commits_viewport_height
-            .max(self.top_pane_height)
-            .max(100.0);
+        let vp_h = self.commits_viewport_height.max(80.0);
         let target_y =
             compute_commit_scroll_offset(index, self.commits.len(), COMMIT_ROW_HEIGHT, vp_h);
         self.commits_scroll_offset_y = target_y;
@@ -492,6 +486,35 @@ impl LogsViewApp {
                                 scroll_task = Some(self.scroll_commits_to_offset(scroll_offset_y));
                             }
                         }
+                        LogsLoadRestore::RestoreSelectionCenter {
+                            selected_hashes,
+                            last_clicked_hash,
+                        } => {
+                            let wanted: std::collections::HashSet<&str> =
+                                selected_hashes.iter().map(String::as_str).collect();
+                            let mut restored_first: Option<usize> = None;
+                            let mut restored_last_clicked: Option<usize> = None;
+                            for (idx, entry) in self.commits.iter().enumerate() {
+                                if wanted.contains(entry.full_hash.as_str()) {
+                                    self.commit_selection.selected.insert(idx);
+                                    if restored_first.is_none() {
+                                        restored_first = Some(idx);
+                                    }
+                                }
+                                if last_clicked_hash.as_deref() == Some(entry.full_hash.as_str()) {
+                                    restored_last_clicked = Some(idx);
+                                }
+                            }
+                            if let Some(target_idx) = restored_last_clicked.or(restored_first) {
+                                self.commit_selection.last_clicked = Some(target_idx);
+                                scroll_task = Some(self.scroll_commits_to_index(target_idx));
+                            } else {
+                                // 復元対象が見つからない場合は先頭へフォールバック
+                                self.commit_selection.selected.insert(0);
+                                self.commit_selection.last_clicked = Some(0);
+                                scroll_task = Some(self.reset_commits_scroll());
+                            }
+                        }
                     }
                     let mut tasks = vec![
                         self.trigger_fetch_selected_files(),
@@ -550,9 +573,18 @@ impl LogsViewApp {
                 if self.special_mode != SpecialViewMode::Normal {
                     return Task::none();
                 }
+                let (selected_hashes, last_clicked_hash) = self.capture_commit_selection();
                 self.search_query.clear();
                 self.saved_filters = None;
-                return self.trigger_fetch_logs(true);
+                let restore = if selected_hashes.is_empty() {
+                    LogsLoadRestore::SelectIndex(Some(0))
+                } else {
+                    LogsLoadRestore::RestoreSelectionCenter {
+                        selected_hashes,
+                        last_clicked_hash,
+                    }
+                };
+                return self.trigger_fetch_logs_with_restore(true, true, restore);
             }
             Message::OpenDateDialog => {
                 if self.special_mode != SpecialViewMode::Normal {
