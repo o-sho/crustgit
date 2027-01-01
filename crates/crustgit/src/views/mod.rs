@@ -2,6 +2,7 @@
 
 pub mod about;
 pub mod askpass;
+pub mod blame;
 pub mod branch_tag;
 pub mod changes;
 pub mod components;
