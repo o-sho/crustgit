@@ -99,7 +99,16 @@ impl ChangesApp {
 
     /// 競合ファイルの Merge ビュー（内蔵または外部ツール）を起動します。
     pub(super) fn launch_merge(&mut self, rel_path: &str) -> Task<Message> {
-        let full_path = self.working_dir.join(rel_path);
+        let safe_rel = match crate::temp_files::validate_safe_rel_path(rel_path) {
+            Ok(p) => p,
+            Err(e) => {
+                let msg = format!("Rejected unsafe merge path: {e}");
+                logger::log_line("ERROR", &msg);
+                self.active_modal = Some(ActiveModal::Error(msg));
+                return Task::none();
+            }
+        };
+        let full_path = self.working_dir.join(safe_rel);
         if !fs::symlink_metadata(&full_path).is_ok_and(|m| !m.is_dir()) {
             self.active_modal = Some(ActiveModal::Error(
                 tr(self.lang(), TextKey::MergeTargetFileNotFound).to_string(),
@@ -336,12 +345,10 @@ fn write_external_merge_temp_files(
             }
         }
     }
-    let mut iter = created.into_iter();
-    Ok((
-        iter.next().expect("base temp path"),
-        iter.next().expect("ours temp path"),
-        iter.next().expect("theirs temp path"),
-    ))
+    let [base, ours, theirs]: [PathBuf; 3] = created
+        .try_into()
+        .map_err(|_| "expected exactly 3 merge temp files".to_string())?;
+    Ok((base, ours, theirs))
 }
 
 #[cfg(test)]

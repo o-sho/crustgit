@@ -65,11 +65,12 @@ impl AskpassView {
             }
             Message::Submit => {
                 if let Ok(mut guard) = self.result.lock() {
-                    *guard = Some(self.input.clone());
+                    *guard = Some(std::mem::take(&mut self.input));
                 }
                 iced::window::latest().and_then(iced::window::close)
             }
             Message::Cancel => {
+                self.input.clear();
                 if let Ok(mut guard) = self.result.lock() {
                     *guard = None;
                 }
@@ -150,7 +151,7 @@ pub fn run_askpass_view(prompt: String) -> Option<String> {
         AskpassView::subscription,
     );
 
-    result.lock().ok().and_then(|g| g.clone())
+    result.lock().ok().and_then(|mut g| g.take())
 }
 
 /// プロンプト文字列がユーザー名要求かを判定します（パスワードマスク表示の判定に使用）。

@@ -130,7 +130,7 @@ where
 ///
 /// 成功した場合は `true`、COM 初期化失敗・`pidl` 生成失敗・API エラーの場合は `false` を返します。
 #[cfg(target_os = "windows")]
-fn try_sh_open_folder_and_select_item(normalized: &str) -> bool {
+fn try_sh_open_folder_and_select_item(normalized: &OsStr) -> bool {
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr::null_mut;
@@ -174,10 +174,7 @@ fn try_sh_open_folder_and_select_item(normalized: &str) -> bool {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    let file_wide: Vec<u16> = OsStr::new(normalized)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let file_wide: Vec<u16> = normalized.encode_wide().chain(std::iter::once(0)).collect();
 
     struct ComGuard(bool);
     impl Drop for ComGuard {
@@ -230,7 +227,7 @@ fn try_sh_open_folder_and_select_item(normalized: &str) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-fn spawn_explorer_exe(normalized: &str, select_file: bool) -> std::io::Result<()> {
+fn spawn_explorer_exe(normalized: &OsStr, select_file: bool) -> std::io::Result<()> {
     let Some(root) =
         std::env::var_os("SystemRoot").filter(|r| !r.is_empty() && Path::new(r).is_absolute())
     else {
@@ -242,7 +239,9 @@ fn spawn_explorer_exe(normalized: &str, select_file: bool) -> std::io::Result<()
     let explorer_path = Path::new(&root).join("explorer.exe");
     let mut cmd = Command::new(explorer_path);
     if select_file {
-        cmd.arg(format!("/select,{normalized}"));
+        let mut arg = std::ffi::OsString::from("/select,");
+        arg.push(normalized);
+        cmd.arg(arg);
     } else {
         cmd.arg(normalized);
     }
@@ -259,8 +258,15 @@ fn spawn_explorer_exe(normalized: &str, select_file: bool) -> std::io::Result<()
 pub fn open_in_explorer(path: &Path, select_file: bool) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
         let clean = strip_unc_prefix(path);
-        let normalized = clean.to_string_lossy().replace('/', "\\");
+        let wide: Vec<u16> = clean
+            .as_os_str()
+            .encode_wide()
+            .map(|c| if c == b'/' as u16 { b'\\' as u16 } else { c })
+            .collect();
+        let normalized = std::ffi::OsString::from_wide(&wide);
         if select_file {
             std::thread::spawn(move || {
                 if !try_sh_open_folder_and_select_item(&normalized)
@@ -268,7 +274,10 @@ pub fn open_in_explorer(path: &Path, select_file: bool) -> std::io::Result<()> {
                 {
                     crate::logger::log_line(
                         "ERROR",
-                        &format!("Failed to open explorer for {normalized}: {e}"),
+                        &format!(
+                            "Failed to open explorer for {}: {e}",
+                            normalized.to_string_lossy()
+                        ),
                     );
                 }
             });

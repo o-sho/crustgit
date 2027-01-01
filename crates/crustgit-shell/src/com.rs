@@ -435,7 +435,7 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             }
             .is_ok();
             let submenu_pos = if sep_inserted {
-                indexmenu + 1
+                indexmenu.checked_add(1).unwrap_or(u32::MAX)
             } else {
                 indexmenu
             };
@@ -469,7 +469,20 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
                 unsafe {
                     let _ = DestroyMenu(h_submenu);
                     if sep_inserted {
-                        let _ = RemoveMenu(hmenu, indexmenu, MF_BYPOSITION);
+                        let remove_pos = if indexmenu == u32::MAX {
+                            let count =
+                                windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount(hmenu);
+                            if count > 0 {
+                                Some((count - 1) as u32)
+                            } else {
+                                None
+                            }
+                        } else {
+                            Some(indexmenu)
+                        };
+                        if let Some(pos) = remove_pos {
+                            let _ = RemoveMenu(hmenu, pos, MF_BYPOSITION);
+                        }
                     }
                 }
                 return Err(Error::from(E_FAIL));
@@ -478,7 +491,7 @@ impl IContextMenu_Impl for CrustGitShellExt_Impl {
             let _ = unsafe {
                 InsertMenuW(
                     hmenu,
-                    submenu_pos + 1,
+                    submenu_pos.checked_add(1).unwrap_or(u32::MAX),
                     MF_BYPOSITION | MF_SEPARATOR,
                     0,
                     PCWSTR::null(),
@@ -688,7 +701,7 @@ fn resolve_crustgit_exe_path() -> Option<PathBuf> {
 fn create_crustgit_menu_bitmap() -> windows::Win32::Graphics::Gdi::HBITMAP {
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
-        DeleteDC, HBITMAP, SelectObject,
+        DeleteDC, DeleteObject, HBITMAP, SelectObject,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateIconFromResourceEx, DI_NORMAL, DestroyIcon, DrawIconEx, GetSystemMetrics,
@@ -772,6 +785,12 @@ fn create_crustgit_menu_bitmap() -> windows::Win32::Graphics::Gdi::HBITMAP {
             let _ = DestroyIcon(hicon);
             return HBITMAP::default();
         };
+        if bits.is_null() {
+            let _ = DeleteObject(hbmp);
+            let _ = DeleteDC(hdc);
+            let _ = DestroyIcon(hicon);
+            return HBITMAP::default();
+        }
 
         let old_obj = SelectObject(hdc, hbmp);
         let _ = DrawIconEx(hdc, 0, 0, hicon, cx, cy, 0, None, DI_NORMAL);
