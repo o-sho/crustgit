@@ -368,14 +368,7 @@ pub(super) fn is_file_binary(path: &Path) -> bool {
 /// 指定リビジョン（例: `":0"`, `"HEAD"`）のファイルがバイナリかを判定します（先頭8KBチェック）。
 pub(super) fn is_revision_binary(working_dir: &Path, rev: &str, rel_path: &str) -> bool {
     let spec = format!("{rev}:{rel_path}");
-    let Ok(out) = GitRepo::new(working_dir)
-        .command(false)
-        .args(["cat-file", "-p", "--", &spec])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-    else {
+    let Ok(out) = GitRepo::new(working_dir).cat_file_output(&spec) else {
         return false;
     };
     if !out.status.success() {

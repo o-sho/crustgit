@@ -127,13 +127,10 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
         }
         Some(r) => {
             let spec = format!("{r}:{rel_path}");
-            let mut cmd = GitRepo::new(working_dir).command(false);
-            cmd.args(["cat-file", "-p", "--", &spec])
-                .stdin(Stdio::null());
-            let out = match cmd.output() {
+            let out = match GitRepo::new(working_dir).cat_file_output(&spec) {
                 Ok(o) => o,
                 Err(e) => {
-                    return BlameLoadResult::Error(format!("Failed to run git cat-file: {e}"));
+                    return BlameLoadResult::Error(e);
                 }
             };
             if !out.status.success() {

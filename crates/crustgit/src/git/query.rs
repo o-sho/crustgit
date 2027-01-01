@@ -148,12 +148,8 @@ pub fn launch_git_gui_blame(
         let rev = rev.trim();
         validate_revision_arg(rev).map_err(|e| format!("Invalid revision '{rev}': {e}"))?;
         let spec = format!("{rev}:{rel_path}");
-        let mut cat_cmd = new_git_command(working_dir, false);
-        cat_cmd
-            .args(["cat-file", "-p", "--", &spec])
-            .stdin(Stdio::null());
-        cat_cmd
-            .output()
+        crate::git::repo::GitRepo::new(working_dir)
+            .cat_file_output(&spec)
             .ok()
             .filter(|out| out.status.success())
             .and_then(|out| {

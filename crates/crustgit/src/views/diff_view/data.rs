@@ -294,12 +294,7 @@ fn fetch_revision_bytes(working_dir: &Path, rev: &str, rel_path: &str) -> Result
     }
 
     let spec = format!("{rev}:{rel_path}");
-    let mut cmd = GitRepo::new(working_dir).command(false);
-    cmd.args(["cat-file", "-p", "--", &spec])
-        .stdin(Stdio::null());
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Failed to run git cat-file: {e}"))?;
+    let out = GitRepo::new(working_dir).cat_file_output(&spec)?;
     if !out.status.success() {
         let stderr = decode_git_output(&out.stderr);
         let lower = stderr.to_ascii_lowercase();

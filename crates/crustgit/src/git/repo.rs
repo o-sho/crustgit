@@ -1,7 +1,7 @@
 //! 作業ディレクトリ (`working_dir`) を束ねる Git 操作ファサード構造体。
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 
 use super::command::{new_git_command, new_git_command_with_askpass};
 use super::query::{
@@ -32,6 +32,15 @@ impl<'a> GitRepo<'a> {
     /// Askpass 認証委譲付きの Git コマンドを生成します。
     pub fn command_with_askpass(&self, force_color: bool) -> Command {
         new_git_command_with_askpass(self.working_dir, force_color)
+    }
+
+    /// `git cat-file -p -- <spec>` を実行し、その出力を返します。
+    pub fn cat_file_output(&self, spec: &str) -> Result<Output, String> {
+        self.command(false)
+            .args(["cat-file", "-p", "--", spec])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("Failed to run git cat-file: {e}"))
     }
 
     /// `.git` ディレクトリパス（`.git` ファイルの場合は `gitdir:` 先）を解決します。

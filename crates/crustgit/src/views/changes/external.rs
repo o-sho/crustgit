@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use iced::Task;
 
@@ -305,14 +305,7 @@ fn launch_external_merge(
 /// 指定ステージ番号（`1`=Base, `2`=Ours, `3`=Theirs）の Blob バイト列を `git cat-file -p` で取得します。
 fn fetch_stage_bytes(working_dir: &Path, stage: u8, rel_path: &str) -> Vec<u8> {
     let spec = format!(":{stage}:{rel_path}");
-    match GitRepo::new(working_dir)
-        .command(false)
-        .args(["cat-file", "-p", "--", &spec])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-    {
+    match GitRepo::new(working_dir).cat_file_output(&spec) {
         Ok(out) if out.status.success() => out.stdout,
         _ => Vec::new(),
     }

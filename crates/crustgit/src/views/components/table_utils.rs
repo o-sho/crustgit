@@ -829,6 +829,23 @@ pub fn sanitize_code_line(line: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
+/// Unix エポック（1970-01-01）からの経過日数をグレゴリオ暦の `(year, month, day)` に変換します。
+///
+/// 外部クレート（chrono 等）に依存せず日付計算を行うため、Howard Hinnant の `civil_from_days` を使用しています。
+pub fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (year, m as u32, d as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -927,5 +944,16 @@ mod tests {
                 .is_some()
         );
         assert_eq!(cache.total_len(), 2);
+    }
+
+    #[test]
+    fn test_civil_from_days_boundaries() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(-1), (1969, 12, 31));
+        assert_eq!(civil_from_days(19_782), (2024, 2, 29));
+        assert_eq!(civil_from_days(19_783), (2024, 3, 1));
+        assert_eq!(civil_from_days(20_147), (2025, 2, 28));
+        assert_eq!(civil_from_days(20_148), (2025, 3, 1));
+        assert_eq!(civil_from_days(20_818), (2026, 12, 31));
     }
 }
