@@ -225,17 +225,18 @@ impl DiffViewApp {
             ViewState::Ready {
                 rows,
                 line_no_cache,
-                max_chars,
+                max_code_width,
                 left_empty,
                 right_empty,
                 ..
             } => render_diff_table(
                 rows,
                 line_no_cache,
-                *max_chars,
+                *max_code_width,
                 *left_empty,
                 *right_empty,
                 self.scroll_offset_y,
+                self.viewport_width,
                 self.viewport_height,
                 self.scroll_id.clone(),
                 resolved_theme,
@@ -268,16 +269,18 @@ impl DiffViewApp {
 fn render_diff_table<'a>(
     rows: &'a [DiffRow],
     line_no_cache: &'a LineNumberCache,
-    max_chars: usize,
+    max_code_width: f32,
     left_empty: bool,
     right_empty: bool,
     scroll_offset_y: f32,
+    viewport_width: f32,
     viewport_height: f32,
     scroll_id: Id,
     resolved_theme: crate::theme::ResolvedTheme,
 ) -> Element<'a, Message> {
     const ROW_HEIGHT: f32 = 22.0;
     const OVERSCAN_ROWS: usize = 5;
+    const GUTTER_WIDTH: f32 = 116.0;
     // 仮想スクロールの可視範囲と上下スペーサー高さを計算
     let (start, end, top_spacer, bottom_spacer) = crate::views::compute_fixed_virtual_window(
         rows.len(),
@@ -288,8 +291,8 @@ fn render_diff_table<'a>(
     );
 
     let visible_count_actual = end.saturating_sub(start);
-    // 最長行の文字数から横幅を概算（最低 900px を確保）
-    let row_width = (140.0 + max_chars as f32 * 8.0).max(900.0);
+    // ガター幅＋実測最大コード幅＋右余白を算出し、下限は実ビューポート幅に合わせる
+    let row_width = (GUTTER_WIDTH + max_code_width + 24.0).max(viewport_width);
 
     let mono = crate::fonts::mono_font();
     let colors = DiffViewColors::from_theme(resolved_theme);

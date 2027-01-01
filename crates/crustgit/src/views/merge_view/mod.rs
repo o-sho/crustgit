@@ -207,6 +207,8 @@ pub struct MergeViewApp {
     pub(super) scroll_id: Id,
     pub(super) scroll_offset_y: f32,
     pub(super) viewport_height: f32,
+    pub(super) viewport_width: f32,
+    pub(super) max_code_width: f32,
     pub(super) window_width: f32,
     pub(super) visual_items: Vec<MergeVisualItem>,
     pub(super) conflict_y_map: HashMap<usize, f32>,
@@ -237,7 +239,9 @@ impl MergeViewApp {
             scroll_id: Id::new("merge_view_scroll"),
             scroll_offset_y: 0.0,
             viewport_height: 600.0,
-            window_width: 900.0,
+            viewport_width: DEFAULT_WINDOW_WIDTH,
+            max_code_width: 0.0,
+            window_width: DEFAULT_WINDOW_WIDTH,
             visual_items: Vec::new(),
             conflict_y_map: HashMap::new(),
             total_content_height: 0.0,
@@ -337,6 +341,36 @@ impl MergeViewApp {
             }
         }
         self.total_content_height = y + 8.0;
+        let mut sanitized_lines: Vec<std::borrow::Cow<'_, str>> = Vec::new();
+        for chunk in &self.chunks {
+            match chunk {
+                MergeChunk::Normal { lines, .. } => {
+                    for line in lines {
+                        sanitized_lines.push(crate::views::sanitize_code_line(line));
+                    }
+                }
+                MergeChunk::Conflict {
+                    ours, base, theirs, ..
+                } => {
+                    for line in ours {
+                        sanitized_lines.push(crate::views::sanitize_code_line(line));
+                    }
+                    if let Some(base_lines) = base {
+                        for line in base_lines {
+                            sanitized_lines.push(crate::views::sanitize_code_line(line));
+                        }
+                    }
+                    for line in theirs {
+                        sanitized_lines.push(crate::views::sanitize_code_line(line));
+                    }
+                }
+            }
+        }
+        self.max_code_width = crate::views::components::table_utils::measure_max_code_width(
+            sanitized_lines.iter().map(|s| s.as_ref()),
+            crate::fonts::mono_font(),
+            iced::Pixels(12.5),
+        );
         if !self.unresolved_indices.is_empty() {
             self.active_conflict_cursor %= self.unresolved_indices.len();
         } else {

@@ -33,8 +33,6 @@ const HEAT_BAR_WIDTH: f32 = 4.0;
 const HASH_COL_WIDTH: f32 = 68.0;
 /// 行番号列の固定幅（px）。
 const LINE_NO_COL_WIDTH: f32 = 54.0;
-/// 等幅フォント 1 セルあたりの概算幅（px）。厳密な文字計測を避けて横スクロール幅を決めるために使用。
-const CODE_CHAR_WIDTH: f32 = 7.4;
 /// 右クリックコンテキストメニューの固定幅（px）。
 const MENU_WIDTH: f32 = 230.0;
 
@@ -249,7 +247,7 @@ impl BlameViewApp {
                 lines,
                 commits,
                 heat_buckets,
-                max_chars,
+                max_code_width,
                 tooltip_cache,
                 line_no_cache,
                 ..
@@ -257,7 +255,7 @@ impl BlameViewApp {
                 lines,
                 commits,
                 heat_buckets,
-                *max_chars,
+                *max_code_width,
                 tooltip_cache,
                 line_no_cache,
             ),
@@ -270,7 +268,7 @@ impl BlameViewApp {
         lines: &'a [BlameLine],
         commits: &'a HashMap<String, BlameCommitMeta>,
         heat_buckets: &'a HashMap<String, u8>,
-        max_chars: usize,
+        max_code_width: f32,
         tooltip_cache: &'a HashMap<String, String>,
         line_no_cache: &'a [String],
     ) -> Element<'a, Message> {
@@ -289,10 +287,10 @@ impl BlameViewApp {
             .map(|l| l.commit_hash.as_str());
         let current_match_line = self.find.match_lines.get(self.find.active_cursor).copied();
 
-        // 非 ASCII を幅 2 として数えた概算値からコード列幅を決定し、短いファイルでも最小幅 520px を確保する
-        let code_width = (max_chars as f32 * CODE_CHAR_WIDTH + 32.0).max(520.0);
-        let total_row_width =
-            HEAT_BAR_WIDTH + HASH_COL_WIDTH + LINE_NO_COL_WIDTH + code_width + 24.0;
+        // 固定ガター幅＋実測最大コード幅＋右余白を算出し、下限は実ビューポート幅に合わせる
+        let gutter_width = HEAT_BAR_WIDTH + HASH_COL_WIDTH + LINE_NO_COL_WIDTH;
+        let total_row_width = (gutter_width + max_code_width + 24.0).max(self.viewport_width);
+        let code_width = (total_row_width - gutter_width).max(0.0);
 
         let mut col = Column::new().width(total_row_width);
         if top_pad > 0.0 {

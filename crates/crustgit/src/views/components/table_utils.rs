@@ -324,6 +324,36 @@ pub fn measure_text_width(text_str: &str, font: Font, size: Pixels) -> f32 {
     paragraph.min_bounds().width
 }
 
+/// 行イテレータから実フォント幅計測を用いて最大描画幅（px）を求めます。
+///
+/// 巨大ファイルでの全行シェーピングを避けるため、まず軽量な表示幅スコア
+/// （ASCII=1、非 ASCII=2）で上位 8 行だけを抽出し、その候補を実測して最大値を返します。
+pub fn measure_max_code_width<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    font: Font,
+    size: Pixels,
+) -> f32 {
+    const TOP_K: usize = 8;
+    let mut top: Vec<(usize, &'a str)> = Vec::with_capacity(TOP_K);
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let score: usize = line.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+        if top.len() < TOP_K {
+            let pos = top.partition_point(|&(s, _)| s >= score);
+            top.insert(pos, (score, line));
+        } else if score > top[TOP_K - 1].0 {
+            top.pop();
+            let pos = top.partition_point(|&(s, _)| s >= score);
+            top.insert(pos, (score, line));
+        }
+    }
+    top.into_iter()
+        .map(|(_, line)| measure_text_width(line, font, size))
+        .fold(0.0_f32, f32::max)
+}
+
 /// 実フォントの描画幅計測に基づき、`max_width` に収まるよう末尾 `...` で省略した文字列を返します。
 pub fn fit_text_with_ellipsis(s: &str, max_width: f32, font: Font, size: Pixels) -> String {
     if s.is_empty() || max_width <= 0.0 {
@@ -955,5 +985,33 @@ mod tests {
         assert_eq!(civil_from_days(20_147), (2025, 2, 28));
         assert_eq!(civil_from_days(20_148), (2025, 3, 1));
         assert_eq!(civil_from_days(20_818), (2026, 12, 31));
+    }
+
+    #[test]
+    fn test_measure_max_code_width_empty_ascii_and_japanese() {
+        let font = Font::DEFAULT;
+        let size = Pixels(13.0);
+
+        // 空入力は 0.0
+        assert_eq!(measure_max_code_width(std::iter::empty(), font, size), 0.0);
+        assert_eq!(measure_max_code_width(["", ""], font, size), 0.0);
+
+        // ASCII 行では最長行の実測幅と一致する
+        let ascii_lines = [
+            "short",
+            "medium length line",
+            "a very long ascii line for testing",
+        ];
+        let expected_ascii = measure_text_width(ascii_lines[2], font, size);
+        let measured_ascii = measure_max_code_width(ascii_lines, font, size);
+        assert!((measured_ascii - expected_ascii).abs() < 0.01);
+        assert!(measured_ascii > measure_text_width(ascii_lines[1], font, size));
+
+        // 日本語混在行は ASCII 同文字数より広く計測される
+        let mixed_lines = ["1234567890", "日本語混在テスト1234567890", "short"];
+        let expected_mixed = measure_text_width(mixed_lines[1], font, size);
+        let measured_mixed = measure_max_code_width(mixed_lines, font, size);
+        assert!((measured_mixed - expected_mixed).abs() < 0.01);
+        assert!(measured_mixed > measure_text_width(mixed_lines[0], font, size));
     }
 }

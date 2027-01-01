@@ -71,7 +71,6 @@ pub enum BlameLoadResult {
         commits: HashMap<String, BlameCommitMeta>,
         format: FileFormat,
         heat_buckets: HashMap<String, u8>,
-        max_chars: usize,
     },
     /// ファイルサイズが `MAX_FILE_BYTES` を超えたためスキップ。
     SkippedLargeFile,
@@ -185,25 +184,12 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
         return BlameLoadResult::SkippedOversizedLine;
     }
 
-    // 横スクロール幅の概算用。非 ASCII 文字は等幅フォントで概ね 2 セル幅として数える。
-    let max_chars = lines
-        .iter()
-        .map(|l| {
-            l.text
-                .chars()
-                .map(|c| if c.is_ascii() { 1 } else { 2 })
-                .sum::<usize>()
-        })
-        .max()
-        .unwrap_or(0);
-
     let heat_buckets = compute_heat_buckets(&commits);
     BlameLoadResult::Ready {
         lines,
         commits,
         format: decoded.format,
         heat_buckets,
-        max_chars,
     }
 }
 

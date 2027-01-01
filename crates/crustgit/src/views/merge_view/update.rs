@@ -105,9 +105,13 @@ impl MergeViewApp {
             }
             Message::Scrolled(vp) => {
                 let new_y = vp.absolute_offset().y;
+                let w = vp.bounds().width;
                 let h = vp.bounds().height;
                 if (self.scroll_offset_y - new_y).abs() > 0.5 {
                     self.scroll_offset_y = new_y;
+                }
+                if w > 0.0 && (self.viewport_width - w).abs() > 0.5 {
+                    self.viewport_width = w;
                 }
                 if h > 0.0 && (self.viewport_height - h).abs() > 0.5 {
                     self.viewport_height = h;

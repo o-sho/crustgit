@@ -336,7 +336,8 @@ impl MergeViewApp {
 
         let mono = crate::fonts::mono_font();
         let colors = MergeViewColors::from_theme(crate::theme::current_resolved_theme());
-        let content_width = (self.window_width - 32.0).max(300.0);
+        let content_width =
+            (self.max_code_width + 80.0).max((self.viewport_width - 16.0).max(300.0));
         let overscan = 180.0_f32;
         let visible_top = (self.scroll_offset_y - overscan).max(0.0);
         let visible_bottom = self.scroll_offset_y + self.viewport_height + overscan;
@@ -385,6 +386,7 @@ impl MergeViewApp {
                         elements.push(render_normal_line(
                             line_no,
                             line_text,
+                            content_width,
                             mono,
                             colors.line_number,
                         ));
@@ -436,7 +438,7 @@ impl MergeViewApp {
                 bottom: 0.0,
                 left: 8.0,
             })
-            .width(Length::Shrink);
+            .width(Length::Fixed(content_width + 16.0));
 
         scrollable(chunk_col)
             .id(self.scroll_id.clone())
@@ -671,6 +673,7 @@ impl MergeViewApp {
 fn render_normal_line<'a>(
     line_no: usize,
     line_text: &'a str,
+    content_width: f32,
     mono: iced::Font,
     line_no_color: Color,
 ) -> Element<'a, Message> {
@@ -687,6 +690,7 @@ fn render_normal_line<'a>(
         .spacing(8)
         .align_y(Alignment::Center),
     )
+    .width(Length::Fixed(content_width))
     .height(Length::Fixed(NORMAL_LINE_HEIGHT))
     .center_y(NORMAL_LINE_HEIGHT)
     .into()

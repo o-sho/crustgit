@@ -19,12 +19,13 @@ impl DiffViewApp {
                         left_empty,
                         right_empty,
                     } => {
-                        // 横スクロール幅の算出用に最長行の文字数を計算
-                        let max_chars = rows
-                            .iter()
-                            .map(|r| r.text.chars().count())
-                            .max()
-                            .unwrap_or(0);
+                        // 横スクロール幅の算出用に最長行の実描画幅（px）を計測
+                        let max_code_width =
+                            crate::views::components::table_utils::measure_max_code_width(
+                                rows.iter().map(|r| r.text.as_str()),
+                                crate::fonts::mono_font(),
+                                iced::Pixels(13.0),
+                            );
                         // Prev / Next ジャンプ用のハンク先頭行インデックスを抽出
                         self.hunk_indices = compute_hunk_indices(&rows);
                         self.active_hunk_cursor = 0;
@@ -33,7 +34,7 @@ impl DiffViewApp {
                             rows,
                             line_no_cache,
                             badges,
-                            max_chars,
+                            max_code_width,
                             left_empty,
                             right_empty,
                         };
@@ -54,13 +55,17 @@ impl DiffViewApp {
                 }
                 Task::none()
             }
-            // 仮想スクロール位置・ビューポート高さの更新イベント
+            // 仮想スクロール位置・ビューポートサイズの更新イベント
             Message::Scrolled(vp) => {
                 let new_y = vp.absolute_offset().y;
+                let w = vp.bounds().width;
                 let h = vp.bounds().height;
                 // 微小な浮動小数点誤差による不要な再描画を防ぐため 0.5px 以上の変化のみ反映
                 if (self.scroll_offset_y - new_y).abs() > 0.5 {
                     self.scroll_offset_y = new_y;
+                }
+                if w > 0.0 && (self.viewport_width - w).abs() > 0.5 {
+                    self.viewport_width = w;
                 }
                 if h > 0.0 && (self.viewport_height - h).abs() > 0.5 {
                     self.viewport_height = h;

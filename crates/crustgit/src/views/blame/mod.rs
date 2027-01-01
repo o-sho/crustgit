@@ -88,8 +88,8 @@ pub(super) enum ViewState {
         format: FileFormat,
         /// コミットハッシュごとの経過時間ヒートマップ段階（0..=4）。
         heat_buckets: HashMap<String, u8>,
-        /// 横スクロール幅の概算に使う最大表示文字幅。
-        max_chars: usize,
+        /// 横スクロール幅の算出に使う実測最大コード幅（px）。
+        max_code_width: f32,
         /// 描画のたびにフォーマットし直さないためのツールチップ文字列キャッシュ。
         tooltip_cache: HashMap<String, String>,
         /// 描画のたびに数値→文字列変換しないための行番号表示キャッシュ。
@@ -188,6 +188,8 @@ pub struct BlameViewApp {
     pub(super) scroll_offset_y: f32,
     /// 現在のスクロールビューポート高さ（px）。
     pub(super) viewport_height: f32,
+    /// 現在のスクロールビューポート幅（px）。
+    pub(super) viewport_width: f32,
     /// 現在のウィンドウ幅（メニューのはみ出し防止クランプに使用）。
     pub(super) window_width: f32,
     /// 現在のウィンドウ高さ（メニューのはみ出し防止クランプに使用）。
@@ -220,6 +222,7 @@ impl BlameViewApp {
             cursor_pos: Point::ORIGIN,
             scroll_offset_y: 0.0,
             viewport_height: 600.0,
+            viewport_width: DEFAULT_WINDOW_WIDTH - 24.0,
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
             pending_restore_scroll_y: None,

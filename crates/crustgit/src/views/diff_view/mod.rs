@@ -141,7 +141,7 @@ pub(in crate::views::diff_view) enum ViewState {
         rows: Vec<DiffRow>,
         line_no_cache: LineNumberCache,
         badges: PaneFormatBadges,
-        max_chars: usize,
+        max_code_width: f32,
         left_empty: bool,
         right_empty: bool,
     },
@@ -206,6 +206,8 @@ pub struct DiffViewApp {
     pub(super) scroll_offset_y: f32,
     /// 仮想スクロール用の現在のビューポート高さ。
     pub(super) viewport_height: f32,
+    /// 仮想スクロール用の現在のビューポート幅。
+    pub(super) viewport_width: f32,
     /// スクロール制御用 ID。
     pub(super) scroll_id: Id,
     /// 変更箇所（ハンク）の先頭行インデックス一覧。
@@ -242,6 +244,7 @@ impl DiffViewApp {
                 state: ViewState::Loading,
                 scroll_offset_y: 0.0,
                 viewport_height: 600.0,
+                viewport_width: DEFAULT_WINDOW_WIDTH - 24.0,
                 scroll_id: Id::new("diff_view_scroll"),
                 hunk_indices: Vec::new(),
                 active_hunk_cursor: 0,

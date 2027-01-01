@@ -34,8 +34,13 @@ impl BlameViewApp {
                         commits,
                         format,
                         heat_buckets,
-                        max_chars,
                     } => {
+                        let max_code_width =
+                            crate::views::components::table_utils::measure_max_code_width(
+                                lines.iter().map(|l| l.text.as_str()),
+                                crate::fonts::mono_font(),
+                                iced::Pixels(12.0),
+                            );
                         // 描画ループ内での毎フレーム整形を避けるため、ツールチップと行番号文字列を事前生成する
                         let tooltip_cache: HashMap<String, String> = commits
                             .iter()
@@ -61,7 +66,7 @@ impl BlameViewApp {
                             commits,
                             format,
                             heat_buckets,
-                            max_chars,
+                            max_code_width,
                             tooltip_cache,
                             line_no_cache,
                         };
@@ -90,10 +95,14 @@ impl BlameViewApp {
             }
             Message::Scrolled(vp) => {
                 let new_y = vp.absolute_offset().y;
+                let w = vp.bounds().width;
                 let h = vp.bounds().height;
                 // 浮動小数点誤差による微小変動で仮想ウィンドウを再計算しないよう 0.5px 以下の変化は無視する
                 if (self.scroll_offset_y - new_y).abs() > 0.5 {
                     self.scroll_offset_y = new_y;
+                }
+                if w > 0.0 && (self.viewport_width - w).abs() > 0.5 {
+                    self.viewport_width = w;
                 }
                 if h > 0.0 && (self.viewport_height - h).abs() > 0.5 {
                     self.viewport_height = h;
