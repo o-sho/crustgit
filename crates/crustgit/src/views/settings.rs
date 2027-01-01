@@ -7,13 +7,15 @@ use iced::{Alignment, Element, Length, Task};
 
 use crate::i18n::{Lang, TextKey, tr};
 use crate::logger;
-use crate::settings::{AppSettings, DetectedTools, DiffMergeToolKind, detect_external_tools};
+use crate::settings::{
+    AppSettings, BlameToolKind, DetectedTools, DiffMergeToolKind, detect_external_tools,
+};
 use crate::theme::{ColorKey, ResolvedTheme, ThemePreference, color};
 
 /// Settings 画面のデフォルトウィンドウ幅。
 const DEFAULT_WINDOW_WIDTH: f32 = 500.0;
 /// Settings 画面のデフォルトウィンドウ高さ。
-const DEFAULT_WINDOW_HEIGHT: f32 = 380.0;
+const DEFAULT_WINDOW_HEIGHT: f32 = 440.0;
 
 /// Settings 画面のメッセージ。
 #[derive(Debug, Clone)]
@@ -24,6 +26,8 @@ pub enum Message {
     ThemeSelected(ThemePreference),
     /// Diff / Merge ツールを変更する。
     ToolKindSelected(DiffMergeToolKind),
+    /// Blame ツールを変更する。
+    BlameToolKindSelected(BlameToolKind),
     /// `%TEMP%` 配下の一時ファイルを削除する。
     ClearTempFiles,
     /// 設定を保存してウィンドウを閉じる。
@@ -89,6 +93,10 @@ impl SettingsView {
                 }
                 Task::none()
             }
+            Message::BlameToolKindSelected(kind) => {
+                self.settings.blame_tool = kind;
+                Task::none()
+            }
             Message::ClearTempFiles => {
                 match crate::temp_files::clear_all_temp_files() {
                     Ok(0) => {
@@ -116,12 +124,16 @@ impl SettingsView {
                 latest.language = self.settings.language;
                 latest.theme = self.settings.theme;
                 latest.tool_kind = self.settings.tool_kind;
+                latest.blame_tool = self.settings.blame_tool;
                 match latest.save() {
                     Ok(()) => {
                         self.settings = latest;
                         logger::log_line(
                             "SETTINGS",
-                            &format!("Saved tool_kind={:?}", self.settings.tool_kind),
+                            &format!(
+                                "Saved tool_kind={:?}, blame_tool={:?}",
+                                self.settings.tool_kind, self.settings.blame_tool
+                            ),
                         );
                         iced::window::latest().and_then(iced::window::close)
                     }
@@ -256,6 +268,27 @@ impl SettingsView {
         ]
         .spacing(8);
 
+        let blame_tools_col = column![
+            text(tr(self.settings.language, TextKey::SettingsBlameToolLabel)).size(13),
+            radio(
+                tr(self.settings.language, TextKey::SettingsBuiltInViewer),
+                BlameToolKind::BuiltIn,
+                Some(self.settings.blame_tool),
+                Message::BlameToolKindSelected,
+            )
+            .size(15)
+            .text_size(13),
+            radio(
+                tr(self.settings.language, TextKey::SettingsBlameGitGui),
+                BlameToolKind::GitGui,
+                Some(self.settings.blame_tool),
+                Message::BlameToolKindSelected,
+            )
+            .size(15)
+            .text_size(13),
+        ]
+        .spacing(8);
+
         let temp_files_col = column![
             row![
                 text(tr(self.settings.language, TextKey::SettingsTempFilesLabel))
@@ -312,6 +345,7 @@ impl SettingsView {
             theme_row,
             rule::horizontal(1),
             tools_col,
+            blame_tools_col,
             rule::horizontal(1),
             temp_files_col,
             space::vertical(),

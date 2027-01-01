@@ -19,6 +19,15 @@ pub enum DiffMergeToolKind {
     BuiltIn,
 }
 
+/// 使用する Blame ツールの種類。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum BlameToolKind {
+    GitGui,
+    #[default]
+    #[serde(other)]
+    BuiltIn,
+}
+
 use crate::i18n::Lang;
 use crate::theme::ThemePreference;
 
@@ -30,6 +39,7 @@ pub const MAX_COMMIT_MESSAGE_HISTORY: usize = 20;
 #[serde(default)]
 pub struct AppSettings {
     pub tool_kind: DiffMergeToolKind,
+    pub blame_tool: BlameToolKind,
     pub language: Lang,
     pub theme: ThemePreference,
     pub commit_message_history: Vec<String>,
@@ -275,6 +285,7 @@ mod tests {
     fn test_settings_roundtrip() {
         let s = AppSettings {
             tool_kind: DiffMergeToolKind::WinMerge,
+            blame_tool: BlameToolKind::GitGui,
             language: Lang::Ja,
             commit_message_history: vec![
                 "feat: 全角メッセージのテスト🎉\n複数行も保持".to_string(),
@@ -285,6 +296,19 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let parsed: AppSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(s, parsed);
+    }
+
+    #[test]
+    fn test_settings_missing_blame_tool_defaults_to_builtin() {
+        let legacy_json =
+            r#"{"tool_kind":"VsCode","language":"Ja","theme":"Dark","commit_message_history":[]}"#;
+        let parsed: AppSettings = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.tool_kind, DiffMergeToolKind::VsCode);
+        assert_eq!(parsed.blame_tool, BlameToolKind::BuiltIn);
+
+        let unknown_json = r#"{"blame_tool":"UnknownTool"}"#;
+        let parsed_unknown: AppSettings = serde_json::from_str(unknown_json).unwrap();
+        assert_eq!(parsed_unknown.blame_tool, BlameToolKind::BuiltIn);
     }
 
     #[test]

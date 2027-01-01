@@ -220,6 +220,8 @@ pub enum TextKey {
     SettingsThemeDark,
     SettingsThemeLight,
     SettingsDiffMergeToolLabel,
+    SettingsBlameToolLabel,
+    SettingsBlameGitGui,
     SettingsNotDetected,
     SettingsTempFilesLabel,
     SettingsClearTempFilesButton,
@@ -313,6 +315,20 @@ pub enum TextKey {
     GitConfigEmpty,
     GitConfigNotGitRepo,
     GitConfigFileNotFound,
+    // Blame ビューア
+    BlameFindLabel,
+    BlameSearchPlaceholder,
+    BlameSelectedLabel,
+    BlameParentButton,
+    BlameViewDiffButton,
+    BlameOpenInLogsButton,
+    BlameMenuPreviousCommit,
+    BlameMenuViewCommitDiff,
+    BlameMenuOpenCommitInLogs,
+    BlameMenuCopyCommitHash,
+    BlameMenuCopyLine,
+    BlameNotCommittedYet,
+    BlameLineTooLongSkipMessage,
     // Context Menu 共通
     MenuDiff,
     MenuLog,
@@ -1224,6 +1240,42 @@ pub fn tr(lang: Lang, key: TextKey) -> &'static str {
         (Lang::En, TextKey::MenuCopyKeyValue) => "Copy \"key=value\"",
         (Lang::Ja, TextKey::MenuOpenConfigFileInExplorer) => "エクスプローラーで設定ファイルを表示",
         (Lang::En, TextKey::MenuOpenConfigFileInExplorer) => "Open Config File in Explorer",
+        // Settings: Blame Tool
+        (Lang::Ja, TextKey::SettingsBlameToolLabel) => "Blame ツール:",
+        (Lang::En, TextKey::SettingsBlameToolLabel) => "Blame Tool:",
+        (Lang::Ja, TextKey::SettingsBlameGitGui) => "Git GUI (git gui blame)",
+        (Lang::En, TextKey::SettingsBlameGitGui) => "Git GUI (git gui blame)",
+        // Blame ビューア
+        (Lang::Ja, TextKey::BlameFindLabel) => "検索:",
+        (Lang::En, TextKey::BlameFindLabel) => "Find:",
+        (Lang::Ja, TextKey::BlameSearchPlaceholder) => "テキスト検索 または :行番号",
+        (Lang::En, TextKey::BlameSearchPlaceholder) => "search text or :line",
+        (Lang::Ja, TextKey::BlameSelectedLabel) => "選択中:",
+        (Lang::En, TextKey::BlameSelectedLabel) => "Selected:",
+        (Lang::Ja, TextKey::BlameParentButton) => "親コミットを Blame",
+        (Lang::En, TextKey::BlameParentButton) => "Blame Parent",
+        (Lang::Ja, TextKey::BlameViewDiffButton) => "差分を表示",
+        (Lang::En, TextKey::BlameViewDiffButton) => "View Diff",
+        (Lang::Ja, TextKey::BlameOpenInLogsButton) => "Logs で開く",
+        (Lang::En, TextKey::BlameOpenInLogsButton) => "Open in Logs",
+        (Lang::Ja, TextKey::BlameMenuPreviousCommit) => "前のコミットを Blame",
+        (Lang::En, TextKey::BlameMenuPreviousCommit) => "Blame Previous Commit",
+        (Lang::Ja, TextKey::BlameMenuViewCommitDiff) => "コミットの差分を表示",
+        (Lang::En, TextKey::BlameMenuViewCommitDiff) => "View Commit Diff",
+        (Lang::Ja, TextKey::BlameMenuOpenCommitInLogs) => "Logs でコミットを開く",
+        (Lang::En, TextKey::BlameMenuOpenCommitInLogs) => "Open Commit in Logs",
+        (Lang::Ja, TextKey::BlameMenuCopyCommitHash) => "コミットハッシュをコピー",
+        (Lang::En, TextKey::BlameMenuCopyCommitHash) => "Copy Commit Hash",
+        (Lang::Ja, TextKey::BlameMenuCopyLine) => "行をコピー",
+        (Lang::En, TextKey::BlameMenuCopyLine) => "Copy Line",
+        (Lang::Ja, TextKey::BlameNotCommittedYet) => "未コミット",
+        (Lang::En, TextKey::BlameNotCommittedYet) => "Not Committed Yet",
+        (Lang::Ja, TextKey::BlameLineTooLongSkipMessage) => {
+            "1行の文字数が上限 (10,000文字) を超えているため、内蔵 Blame ビューアでの表示をスキップしました。"
+        }
+        (Lang::En, TextKey::BlameLineTooLongSkipMessage) => {
+            "Display in the built-in Blame viewer was skipped because a line exceeds the limit (10,000 characters)."
+        }
     }
 }
 

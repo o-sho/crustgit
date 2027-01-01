@@ -235,6 +235,21 @@ pub enum ColorKey {
     ConsoleBg,
     ConsoleBorder,
     ConsoleDefaultText,
+
+    // --- 内蔵 Blame 画面 ---
+    /// 年代ヒートマップ帯（最新・高彩度）
+    BlameAge0,
+    BlameAge1,
+    BlameAge2,
+    BlameAge3,
+    /// 年代ヒートマップ帯（最古・低彩度）
+    BlameAge4,
+    /// 同一コミット行の淡いアクセント背景
+    BlameSameCommitBg,
+    /// 検索一致行の淡いハイライト背景
+    BlameSearchMatchBg,
+    /// 検索フォーカス中（現在行）の濃いハイライト背景
+    BlameSearchCurrentBg,
 }
 
 impl ColorKey {
@@ -311,6 +326,14 @@ impl ColorKey {
         Self::ConsoleBg,
         Self::ConsoleBorder,
         Self::ConsoleDefaultText,
+        Self::BlameAge0,
+        Self::BlameAge1,
+        Self::BlameAge2,
+        Self::BlameAge3,
+        Self::BlameAge4,
+        Self::BlameSameCommitBg,
+        Self::BlameSearchMatchBg,
+        Self::BlameSearchCurrentBg,
     ];
 
     /// 指定された `ResolvedTheme` に対応する `iced::Color` を返します。
@@ -387,6 +410,14 @@ struct ThemePalette {
     log_remote_icon: Color,
     log_pin_icon: Color,
     console_border: Color,
+    blame_age_0: Color,
+    blame_age_1: Color,
+    blame_age_2: Color,
+    blame_age_3: Color,
+    blame_age_4: Color,
+    blame_same_commit_bg: Color,
+    blame_search_match_bg: Color,
+    blame_search_current_bg: Color,
 }
 const DARK_PALETTE: ThemePalette = ThemePalette {
     text_primary: Color::from_rgb(234.0 / 255.0, 237.0 / 255.0, 242.0 / 255.0),
@@ -448,6 +479,14 @@ const DARK_PALETTE: ThemePalette = ThemePalette {
     log_remote_icon: Color::from_rgb(130.0 / 255.0, 195.0 / 255.0, 1.0),
     log_pin_icon: Color::from_rgb(185.0 / 255.0, 155.0 / 255.0, 1.0),
     console_border: Color::from_rgb(50.0 / 255.0, 56.0 / 255.0, 66.0 / 255.0),
+    blame_age_0: Color::from_rgb(56.0 / 255.0, 165.0 / 255.0, 255.0 / 255.0),
+    blame_age_1: Color::from_rgb(66.0 / 255.0, 134.0 / 255.0, 200.0 / 255.0),
+    blame_age_2: Color::from_rgb(76.0 / 255.0, 110.0 / 255.0, 152.0 / 255.0),
+    blame_age_3: Color::from_rgb(80.0 / 255.0, 92.0 / 255.0, 114.0 / 255.0),
+    blame_age_4: Color::from_rgb(72.0 / 255.0, 76.0 / 255.0, 86.0 / 255.0),
+    blame_same_commit_bg: Color::from_rgba(88.0 / 255.0, 148.0 / 255.0, 220.0 / 255.0, 0.14),
+    blame_search_match_bg: Color::from_rgba(235.0 / 255.0, 195.0 / 255.0, 65.0 / 255.0, 0.20),
+    blame_search_current_bg: Color::from_rgba(245.0 / 255.0, 175.0 / 255.0, 45.0 / 255.0, 0.42),
 };
 
 const LIGHT_PALETTE: ThemePalette = ThemePalette {
@@ -510,6 +549,14 @@ const LIGHT_PALETTE: ThemePalette = ThemePalette {
     log_remote_icon: Color::from_rgb(16.0 / 255.0, 90.0 / 255.0, 178.0 / 255.0),
     log_pin_icon: Color::from_rgb(115.0 / 255.0, 45.0 / 255.0, 175.0 / 255.0),
     console_border: Color::from_rgb(180.0 / 255.0, 188.0 / 255.0, 200.0 / 255.0),
+    blame_age_0: Color::from_rgb(24.0 / 255.0, 118.0 / 255.0, 218.0 / 255.0),
+    blame_age_1: Color::from_rgb(64.0 / 255.0, 136.0 / 255.0, 206.0 / 255.0),
+    blame_age_2: Color::from_rgb(108.0 / 255.0, 152.0 / 255.0, 192.0 / 255.0),
+    blame_age_3: Color::from_rgb(148.0 / 255.0, 168.0 / 255.0, 186.0 / 255.0),
+    blame_age_4: Color::from_rgb(186.0 / 255.0, 194.0 / 255.0, 204.0 / 255.0),
+    blame_same_commit_bg: Color::from_rgba(32.0 / 255.0, 112.0 / 255.0, 208.0 / 255.0, 0.10),
+    blame_search_match_bg: Color::from_rgba(245.0 / 255.0, 205.0 / 255.0, 65.0 / 255.0, 0.28),
+    blame_search_current_bg: Color::from_rgba(245.0 / 255.0, 172.0 / 255.0, 35.0 / 255.0, 0.50),
 };
 
 /// 指定されたテーマとカラーキーに対応する `iced::Color` を返します。
@@ -613,6 +660,16 @@ pub fn color(theme: ResolvedTheme, key: ColorKey) -> Color {
         ColorKey::ConsoleDefaultText => {
             Color::from_rgb(218.0 / 255.0, 222.0 / 255.0, 228.0 / 255.0)
         }
+
+        // --- 内蔵 Blame 画面 ---
+        ColorKey::BlameAge0 => p.blame_age_0,
+        ColorKey::BlameAge1 => p.blame_age_1,
+        ColorKey::BlameAge2 => p.blame_age_2,
+        ColorKey::BlameAge3 => p.blame_age_3,
+        ColorKey::BlameAge4 => p.blame_age_4,
+        ColorKey::BlameSameCommitBg => p.blame_same_commit_bg,
+        ColorKey::BlameSearchMatchBg => p.blame_search_match_bg,
+        ColorKey::BlameSearchCurrentBg => p.blame_search_current_bg,
     }
 }
 
