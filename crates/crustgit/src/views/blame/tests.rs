@@ -158,7 +158,9 @@ fn test_compute_heat_buckets() {
             short_hash: "1111111".to_string(),
             author: "Alice".to_string(),
             author_time: 100,
+            author_tz: 0,
             summary: String::new(),
+            filename: String::new(),
             previous: None,
             is_uncommitted: false,
         },
@@ -170,7 +172,9 @@ fn test_compute_heat_buckets() {
             short_hash: "2222222".to_string(),
             author: "Bob".to_string(),
             author_time: 500,
+            author_tz: 0,
             summary: String::new(),
+            filename: String::new(),
             previous: None,
             is_uncommitted: false,
         },
@@ -182,7 +186,9 @@ fn test_compute_heat_buckets() {
             short_hash: "0000000".to_string(),
             author: "Not Committed Yet".to_string(),
             author_time: 999,
+            author_tz: 0,
             summary: String::new(),
+            filename: String::new(),
             previous: None,
             is_uncommitted: true,
         },
@@ -223,4 +229,80 @@ fn test_find_matching_lines_and_line_jump() {
     assert_eq!(parse_line_jump(":0"), None);
     assert_eq!(parse_line_jump("123"), None);
     assert_eq!(parse_line_jump(":abc"), None);
+}
+
+#[test]
+fn test_parse_porcelain_filename_and_author_tz() {
+    let raw = format!(
+        "{HASH_A} 1 1 1\n\
+author Alice\n\
+author-time 1700000000\n\
+author-tz +0900\n\
+summary tokyo\n\
+filename src/tokyo.rs\n\
+\tline 1\n\
+{HASH_B} 1 2 1\n\
+author Bob\n\
+author-time 1700001000\n\
+author-tz -0530\n\
+summary neg\n\
+filename src/neg.rs\n\
+\tline 2\n\
+{HASH_PREV} 1 3 1\n\
+author Carol\n\
+author-time 1700002000\n\
+author-tz +0000\n\
+summary utc\n\
+filename src/utc.rs\n\
+\tline 3\n"
+    );
+
+    let (lines, commits) = parse_blame_porcelain(raw.as_bytes(), UTF_8).unwrap();
+    assert_eq!(lines.len(), 3);
+
+    assert_eq!(commits[HASH_A].filename, "src/tokyo.rs");
+    assert_eq!(commits[HASH_A].author_tz, 9 * 3600);
+
+    assert_eq!(commits[HASH_B].filename, "src/neg.rs");
+    assert_eq!(commits[HASH_B].author_tz, -(5 * 3600 + 30 * 60));
+
+    assert_eq!(commits[HASH_PREV].filename, "src/utc.rs");
+    assert_eq!(commits[HASH_PREV].author_tz, 0);
+}
+
+#[test]
+fn test_parse_porcelain_utf16le_multiline_lf_and_crlf() {
+    // 2 lines with LF (0x0A 0x00)
+    let mut raw_lf = Vec::new();
+    raw_lf.extend_from_slice(
+        format!("{HASH_A} 1 1 1\nauthor Alice\nauthor-time 1700000000\nsummary utf16 lf\n\t")
+            .as_bytes(),
+    );
+    raw_lf.extend_from_slice(&[b'A', 0x00, b'1', 0x00, 0x0A, 0x00]);
+    raw_lf.extend_from_slice(format!("{HASH_A} 2 2\n\t").as_bytes());
+    raw_lf.extend_from_slice(&[b'B', 0x00, b'2', 0x00, 0x0A, 0x00]);
+
+    let (lines_lf, _) = parse_blame_porcelain(&raw_lf, UTF_16LE).unwrap();
+    assert_eq!(lines_lf.len(), 2);
+    assert_eq!(lines_lf[0].text, "A1");
+    assert_eq!(lines_lf[1].text, "B2");
+
+    // 2 lines with CRLF (0x0D 0x00 0x0A 0x00)
+    let mut raw_crlf = Vec::new();
+    raw_crlf.extend_from_slice(
+        format!("{HASH_A} 1 1 1\nauthor Alice\nauthor-time 1700000000\nsummary utf16 crlf\n\t")
+            .as_bytes(),
+    );
+    raw_crlf.extend_from_slice(&[b'H', 0x00, b'i', 0x00, 0x0D, 0x00, 0x0A, 0x00]);
+    raw_crlf.extend_from_slice(
+        format!("{HASH_B} 1 2 1\nauthor Bob\nauthor-time 1700001000\nsummary second\n\t")
+            .as_bytes(),
+    );
+    raw_crlf.extend_from_slice(&[b'O', 0x00, b'K', 0x00, 0x0D, 0x00, 0x0A, 0x00]);
+
+    let (lines_crlf, _) = parse_blame_porcelain(&raw_crlf, UTF_16LE).unwrap();
+    assert_eq!(lines_crlf.len(), 2);
+    assert_eq!(lines_crlf[0].text, "Hi");
+    assert_eq!(lines_crlf[1].text, "OK");
+    assert_eq!(lines_crlf[1].commit_hash, HASH_B);
 }

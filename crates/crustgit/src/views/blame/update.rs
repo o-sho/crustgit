@@ -29,12 +29,8 @@ impl BlameViewApp {
                         commits,
                         format,
                         heat_buckets,
+                        max_chars,
                     } => {
-                        let max_chars = lines
-                            .iter()
-                            .map(|l| l.text.chars().count())
-                            .max()
-                            .unwrap_or(0);
                         self.find.match_lines =
                             find_matching_lines(&lines, &commits, &self.find.query);
                         self.find.active_cursor = 0;

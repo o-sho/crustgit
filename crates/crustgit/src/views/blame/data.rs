@@ -1,6 +1,6 @@
 //! 内蔵 Blame 画面の非 UI ロジック（`git blame --porcelain` 実行・パース・ヒートマップ・検索）。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Stdio;
 
@@ -24,7 +24,11 @@ pub struct BlameCommitMeta {
     pub short_hash: String,
     pub author: String,
     pub author_time: i64,
+    /// `author-tz` ヘッダの秒単位オフセット（パース失敗時は `0`）。
+    pub author_tz: i32,
     pub summary: String,
+    /// `filename <path>` ヘッダの値。
+    pub filename: String,
     /// リネーム追従用の親コミットと旧パス `(previous_hash, previous_path)`。
     pub previous: Option<(String, String)>,
     pub is_uncommitted: bool,
@@ -52,6 +56,7 @@ pub enum BlameLoadResult {
         commits: HashMap<String, BlameCommitMeta>,
         format: FileFormat,
         heat_buckets: HashMap<String, u8>,
+        max_chars: usize,
     },
     SkippedLargeFile,
     SkippedBinary,
@@ -143,10 +148,12 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
         Err(e) => return BlameLoadResult::Error(e),
     };
 
-    if lines
+    let max_chars = lines
         .iter()
-        .any(|l| l.text.chars().count() > MAX_LINE_CHARS)
-    {
+        .map(|l| l.text.chars().count())
+        .max()
+        .unwrap_or(0);
+    if max_chars > MAX_LINE_CHARS {
         return BlameLoadResult::SkippedOversizedLine;
     }
 
@@ -156,6 +163,7 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
         commits,
         format: decoded.format,
         heat_buckets,
+        max_chars,
     }
 }
 
@@ -172,16 +180,41 @@ pub fn parse_blame_porcelain(
     let mut current_final_line: usize = 0;
     let mut prev_commit_hash: Option<String> = None;
 
-    for raw_line in raw.split(|&b| b == b'\n') {
+    let mut pos = 0;
+    while pos < raw.len() {
+        let line_end = raw[pos..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(raw.len(), |offset| pos + offset);
+        let raw_line = &raw[pos..line_end];
+        pos = if line_end < raw.len() {
+            line_end + 1
+        } else {
+            raw.len()
+        };
+
         if raw_line.is_empty() && current_hash.is_none() {
             continue;
         }
 
         if let Some(content_bytes) = raw_line.strip_prefix(b"\t") {
+            if encoding == encoding_rs::UTF_16LE && raw.get(pos) == Some(&0x00) {
+                pos += 1;
+            }
             let hash = current_hash
                 .take()
                 .ok_or_else(|| "Unexpected content line before commit header".to_string())?;
-            let content_bytes = content_bytes.strip_suffix(b"\r").unwrap_or(content_bytes);
+            let content_bytes = if encoding == encoding_rs::UTF_16LE {
+                content_bytes
+                    .strip_suffix(&[0x0D, 0x00])
+                    .unwrap_or(content_bytes)
+            } else if encoding == encoding_rs::UTF_16BE {
+                content_bytes
+                    .strip_suffix(&[0x00, 0x0D])
+                    .unwrap_or(content_bytes)
+            } else {
+                content_bytes.strip_suffix(b"\r").unwrap_or(content_bytes)
+            };
             let (cow, _) = encoding.decode_without_bom_handling(content_bytes);
             let text = sanitize_blame_line(&cow);
             let is_group_head = prev_commit_hash.as_deref() != Some(hash.as_str());
@@ -225,7 +258,9 @@ pub fn parse_blame_porcelain(
                     short_hash: hash[..7].to_string(),
                     author: String::new(),
                     author_time: 0,
+                    author_tz: 0,
                     summary: String::new(),
+                    filename: String::new(),
                     previous: None,
                     is_uncommitted,
                 });
@@ -242,8 +277,12 @@ pub fn parse_blame_porcelain(
                 if let Ok(ts) = time_str.trim().parse::<i64>() {
                     meta.author_time = ts;
                 }
+            } else if let Some(tz_str) = header.strip_prefix("author-tz ") {
+                meta.author_tz = parse_tz_offset_secs(tz_str);
             } else if let Some(summary) = header.strip_prefix("summary ") {
                 meta.summary = summary.to_string();
+            } else if let Some(filename) = header.strip_prefix("filename ") {
+                meta.filename = filename.to_string();
             } else if let Some(prev_rest) = header.strip_prefix("previous ")
                 && let Some((prev_hash, prev_path)) = prev_rest.split_once(' ')
             {
@@ -253,6 +292,23 @@ pub fn parse_blame_porcelain(
     }
 
     Ok((lines, commits))
+}
+
+fn parse_tz_offset_secs(raw: &str) -> i32 {
+    let s = raw.trim();
+    let (sign, digits) = if let Some(rest) = s.strip_prefix('+') {
+        (1, rest)
+    } else if let Some(rest) = s.strip_prefix('-') {
+        (-1, rest)
+    } else {
+        return 0;
+    };
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return 0;
+    }
+    let hours = digits[..2].parse::<i32>().unwrap_or(0);
+    let mins = digits[2..].parse::<i32>().unwrap_or(0);
+    sign * (hours * 3600 + mins * 60)
 }
 
 /// Blame 行テキストからタブ文字を半角スペース 4 つに展開し、制御文字を除去します。
@@ -326,16 +382,21 @@ pub fn find_matching_lines(
         return Vec::new();
     }
     let needle = trimmed.to_lowercase();
+    let matching_hashes: HashSet<&str> = commits
+        .iter()
+        .filter(|(_, meta)| {
+            meta.short_hash.to_lowercase().contains(&needle)
+                || meta.author.to_lowercase().contains(&needle)
+        })
+        .map(|(hash, _)| hash.as_str())
+        .collect();
     lines
         .iter()
         .enumerate()
         .filter_map(|(idx, line)| {
-            let text_match = line.text.to_lowercase().contains(&needle);
-            let meta_match = commits.get(&line.commit_hash).is_some_and(|meta| {
-                meta.short_hash.to_lowercase().contains(&needle)
-                    || meta.author.to_lowercase().contains(&needle)
-            });
-            if text_match || meta_match {
+            if matching_hashes.contains(line.commit_hash.as_str())
+                || line.text.to_lowercase().contains(&needle)
+            {
                 Some(idx)
             } else {
                 None
