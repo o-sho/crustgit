@@ -69,6 +69,8 @@ pub(super) enum ViewState {
         format: FileFormat,
         heat_buckets: HashMap<String, u8>,
         max_chars: usize,
+        tooltip_cache: HashMap<String, String>,
+        line_no_cache: Vec<String>,
     },
     SkippedLargeFile,
     SkippedBinary,
@@ -121,6 +123,8 @@ pub enum Message {
     FindClear,
     /// `Escape` キーが押された。
     EscapePressed,
+    /// ウィンドウサイズが変更された。
+    WindowResized(iced::Size),
     /// ウィンドウを閉じる。
     CloseRequested,
 }
@@ -142,6 +146,8 @@ pub struct BlameViewApp {
     pub(super) cursor_pos: Point,
     pub(super) scroll_offset_y: f32,
     pub(super) viewport_height: f32,
+    pub(super) window_width: f32,
+    pub(super) window_height: f32,
     pub(super) pending_restore_scroll_y: Option<f32>,
     pub(super) scroll_id: Id,
     pub(super) find_input_id: Id,
@@ -166,6 +172,8 @@ impl BlameViewApp {
             cursor_pos: Point::ORIGIN,
             scroll_offset_y: 0.0,
             viewport_height: 600.0,
+            window_width: DEFAULT_WINDOW_WIDTH,
+            window_height: DEFAULT_WINDOW_HEIGHT,
             pending_restore_scroll_y: None,
             scroll_id: Id::new("blame_view_scroll"),
             find_input_id: Id::new("blame_find_input"),

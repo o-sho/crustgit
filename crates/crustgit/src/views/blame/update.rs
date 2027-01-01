@@ -1,5 +1,6 @@
 //! 内蔵 Blame 画面の Elm `update` 実装・キーボード購読・外部画面ディスパッチ。
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 
 use iced::keyboard::{self, Event as KeyEvent, Key, key::Named};
@@ -12,7 +13,7 @@ use crate::process::spawn_self_detached;
 
 use super::{
     BlameContextMenuState, BlameHistoryEntry, BlameLoadResult, BlameViewApp, Message, ROW_HEIGHT,
-    ViewState, find_matching_lines, parse_line_jump,
+    ViewState, find_matching_lines, parse_line_jump, view,
 };
 
 impl BlameViewApp {
@@ -31,6 +32,17 @@ impl BlameViewApp {
                         heat_buckets,
                         max_chars,
                     } => {
+                        let tooltip_cache: HashMap<String, String> = commits
+                            .iter()
+                            .map(|(hash, meta)| {
+                                (
+                                    hash.clone(),
+                                    view::format_commit_tooltip_text(self.lang, meta),
+                                )
+                            })
+                            .collect();
+                        let line_no_cache: Vec<String> =
+                            lines.iter().map(|l| l.final_line.to_string()).collect();
                         self.find.match_lines =
                             find_matching_lines(&lines, &commits, &self.find.query);
                         self.find.active_cursor = 0;
@@ -41,6 +53,8 @@ impl BlameViewApp {
                             format,
                             heat_buckets,
                             max_chars,
+                            tooltip_cache,
+                            line_no_cache,
                         };
                         if let Some(restore_y) = self.pending_restore_scroll_y.take() {
                             return self.scroll_to_y(restore_y);
@@ -269,6 +283,11 @@ impl BlameViewApp {
                 }
                 Task::none()
             }
+            Message::WindowResized(size) => {
+                self.window_width = size.width;
+                self.window_height = size.height;
+                Task::none()
+            }
             Message::CloseRequested => iced::window::latest().and_then(iced::window::close),
         }
     }
@@ -286,13 +305,16 @@ impl BlameViewApp {
             },
             _ => None,
         });
-        let cursor = iced::event::listen_with(|event, _status, _window| match event {
+        let events = iced::event::listen_with(|event, _status, _window| match event {
             iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
                 Some(Message::CursorMoved(position))
             }
+            iced::Event::Window(iced::window::Event::Resized(size)) => {
+                Some(Message::WindowResized(size))
+            }
             _ => None,
         });
-        Subscription::batch([keys, cursor])
+        Subscription::batch([keys, events])
     }
 
     fn recompute_find_matches(&mut self) {

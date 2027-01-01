@@ -1,6 +1,6 @@
 //! 内蔵 Blame 画面の UI 描画（3 層固定レイアウト・仮想スクロール・ツールチップ・右クリックメニュー）。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use iced::widget::{
     Column, Space, button, column, container, mouse_area, row, rule, scrollable, stack, text,
@@ -10,9 +10,10 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Padding, mouse
 
 use crate::encoding::LineEnding;
 use crate::fonts::{ICON_FONT, icons, mono_font};
-use crate::i18n::{TextKey, tr};
+use crate::i18n::{Lang, TextKey, tr};
 use crate::theme::ColorKey;
 use crate::views::components::styles::icon_menu_button;
+use crate::views::components::table_utils::select_shaping;
 use crate::views::components::tooltip::lazy_info_tooltip;
 use crate::views::components::virtual_scroll::compute_fixed_virtual_window;
 
@@ -25,6 +26,7 @@ const HEAT_BAR_WIDTH: f32 = 4.0;
 const HASH_COL_WIDTH: f32 = 68.0;
 const LINE_NO_COL_WIDTH: f32 = 54.0;
 const CODE_CHAR_WIDTH: f32 = 7.4;
+const MENU_WIDTH: f32 = 230.0;
 
 impl BlameViewApp {
     /// 3 層固定レイアウト（上部ツールバー＋検索バー / 中央仮想スクロール一覧 / 下部フッター）を描画します。
@@ -154,27 +156,33 @@ impl BlameViewApp {
     }
 
     fn view_body(&self) -> Element<'_, Message> {
+        let resolved_theme = crate::theme::current_resolved_theme();
         match &self.state {
-            ViewState::Loading => container(text("Loading blame...").size(13))
+            ViewState::Loading => container(text(tr(self.lang, TextKey::LoadingLabel)).size(13))
                 .center_x(Length::Fill)
                 .center_y(Length::Fill)
                 .into(),
-            ViewState::SkippedLargeFile => {
-                container(text("Skipped: file exceeds 5 MB limit.").size(13))
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill)
-                    .into()
-            }
-            ViewState::SkippedBinary => container(text("Skipped: binary file.").size(13))
-                .center_x(Length::Fill)
-                .center_y(Length::Fill)
-                .into(),
-            ViewState::SkippedOversizedLine => {
-                container(text(tr(self.lang, TextKey::BlameLineTooLongSkipMessage)).size(13))
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill)
-                    .into()
-            }
+            ViewState::SkippedLargeFile => container(crate::views::badge_container(
+                text(tr(self.lang, TextKey::LargeFileSkipMessage)).size(13),
+                crate::theme::color(resolved_theme, ColorKey::BadgeWarningBg),
+            ))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into(),
+            ViewState::SkippedBinary => container(crate::views::badge_container(
+                text(tr(self.lang, TextKey::BinaryFileSkipMessage)).size(13),
+                crate::theme::color(resolved_theme, ColorKey::BadgeWarningBg),
+            ))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into(),
+            ViewState::SkippedOversizedLine => container(crate::views::badge_container(
+                text(tr(self.lang, TextKey::BlameLineTooLongSkipMessage)).size(13),
+                crate::theme::color(resolved_theme, ColorKey::BadgeWarningBg),
+            ))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into(),
             ViewState::Error(msg) => container(text(msg).size(13))
                 .padding(16)
                 .center_x(Length::Fill)
@@ -185,8 +193,17 @@ impl BlameViewApp {
                 commits,
                 heat_buckets,
                 max_chars,
+                tooltip_cache,
+                line_no_cache,
                 ..
-            } => self.view_blame_list(lines, commits, heat_buckets, *max_chars),
+            } => self.view_blame_list(
+                lines,
+                commits,
+                heat_buckets,
+                *max_chars,
+                tooltip_cache,
+                line_no_cache,
+            ),
         }
     }
 
@@ -196,6 +213,8 @@ impl BlameViewApp {
         commits: &'a HashMap<String, BlameCommitMeta>,
         heat_buckets: &'a HashMap<String, u8>,
         max_chars: usize,
+        tooltip_cache: &'a HashMap<String, String>,
+        line_no_cache: &'a [String],
     ) -> Element<'a, Message> {
         let total = lines.len();
         let (start, end, top_pad, bottom_pad) = compute_fixed_virtual_window(
@@ -210,7 +229,6 @@ impl BlameViewApp {
             .selected_line
             .and_then(|idx| lines.get(idx))
             .map(|l| l.commit_hash.as_str());
-        let match_set: HashSet<usize> = self.find.match_lines.iter().copied().collect();
         let current_match_line = self.find.match_lines.get(self.find.active_cursor).copied();
 
         let code_width = (max_chars as f32 * CODE_CHAR_WIDTH + 32.0).max(520.0);
@@ -227,9 +245,14 @@ impl BlameViewApp {
             let is_uncommitted = meta.is_some_and(|m| m.is_uncommitted);
             let is_selected = self.selected_line == Some(idx);
             let is_same_commit = selected_hash == Some(line.commit_hash.as_str());
-            let is_match = match_set.contains(&idx);
+            let is_match = self.find.match_lines.binary_search(&idx).is_ok();
             let is_current_match = current_match_line == Some(idx);
             let heat_bucket = heat_buckets.get(&line.commit_hash).copied();
+            let tip = tooltip_cache
+                .get(&line.commit_hash)
+                .map(String::as_str)
+                .unwrap_or("");
+            let line_no = line_no_cache.get(idx).map(String::as_str).unwrap_or("");
 
             let row_el = self.view_blame_row(
                 idx,
@@ -242,6 +265,8 @@ impl BlameViewApp {
                 is_current_match,
                 heat_bucket,
                 code_width,
+                tip,
+                line_no,
             );
             col = col.push(row_el);
         }
@@ -275,6 +300,8 @@ impl BlameViewApp {
         is_current_match: bool,
         heat_bucket: Option<u8>,
         code_width: f32,
+        tip: &'a str,
+        line_no: &'a str,
     ) -> Element<'a, Message> {
         let heat_bar = container(Space::new().width(HEAT_BAR_WIDTH).height(ROW_HEIGHT)).style(
             move |theme: &iced::Theme| container::Style {
@@ -301,7 +328,6 @@ impl BlameViewApp {
         } else {
             ""
         };
-        let tip_text = self.format_commit_tooltip(meta, is_uncommitted);
         let hash_cell = container(text(hash_label).size(12).font(mono_font()).style(
             move |theme: &iced::Theme| text::Style {
                 color: Some(if is_uncommitted {
@@ -315,16 +341,13 @@ impl BlameViewApp {
         .height(ROW_HEIGHT)
         .padding(Padding::from([0, 6]))
         .align_y(Alignment::Center);
-        let hash_with_tip = lazy_info_tooltip(hash_cell, tip_text);
+        let hash_with_tip = lazy_info_tooltip(hash_cell, tip);
 
-        let line_no_cell = container(
-            text(line.final_line.to_string())
-                .size(12)
-                .font(mono_font())
-                .style(|theme: &iced::Theme| text::Style {
-                    color: Some(ColorKey::TextMuted.from_iced(theme)),
-                }),
-        )
+        let line_no_cell = container(text(line_no).size(12).font(mono_font()).style(
+            |theme: &iced::Theme| text::Style {
+                color: Some(ColorKey::TextMuted.from_iced(theme)),
+            },
+        ))
         .width(LINE_NO_COL_WIDTH)
         .height(ROW_HEIGHT)
         .padding(Padding::from([0, 6]))
@@ -335,6 +358,7 @@ impl BlameViewApp {
             text(&line.text)
                 .size(12)
                 .font(mono_font())
+                .shaping(select_shaping(&line.text))
                 .wrapping(text::Wrapping::None)
                 .style(move |theme: &iced::Theme| text::Style {
                     color: Some(if is_uncommitted {
@@ -377,28 +401,6 @@ impl BlameViewApp {
             .on_right_press(Message::LineRightClicked(idx))
             .interaction(mouse::Interaction::Pointer)
             .into()
-    }
-
-    fn format_commit_tooltip(
-        &self,
-        meta: Option<&BlameCommitMeta>,
-        is_uncommitted: bool,
-    ) -> String {
-        if is_uncommitted {
-            return tr(self.lang, TextKey::BlameNotCommittedYet).to_string();
-        }
-        let Some(m) = meta else {
-            return String::new();
-        };
-        let dt = format_unix_timestamp(m.author_time);
-        if m.summary.is_empty() {
-            format!("Commit: {}\nAuthor: {}\nDate: {}", m.hash, m.author, dt)
-        } else {
-            format!(
-                "Commit: {}\nAuthor: {}\nDate: {}\n\n{}",
-                m.hash, m.author, dt, m.summary
-            )
-        }
     }
 
     fn view_footer(&self) -> Element<'_, Message> {
@@ -480,8 +482,10 @@ impl BlameViewApp {
         let can_commit_actions = !is_uncommitted;
         let can_blame_parent = !is_uncommitted && has_previous;
 
-        let mut items = Column::new().spacing(2).width(230);
+        let mut items = Column::new().spacing(2).width(MENU_WIDTH);
+        let mut item_count: usize = 1; // CopyLine is always present
         if can_blame_parent {
+            item_count += 1;
             items = items.push(icon_menu_button(
                 icons::ARROW_LEFT,
                 tr(self.lang, TextKey::BlameMenuPreviousCommit),
@@ -489,6 +493,7 @@ impl BlameViewApp {
             ));
         }
         if can_commit_actions {
+            item_count += 3;
             items = items.push(icon_menu_button(
                 icons::DIFF,
                 tr(self.lang, TextKey::BlameMenuViewCommitDiff),
@@ -529,9 +534,19 @@ impl BlameViewApp {
                 ..Default::default()
             });
 
+        let estimated_menu_height = item_count as f32 * 30.0 + 16.0;
+        let menu_x = menu
+            .pos
+            .x
+            .clamp(0.0, (self.window_width - MENU_WIDTH - 12.0).max(0.0));
+        let menu_y = menu.pos.y.clamp(
+            0.0,
+            (self.window_height - estimated_menu_height - 12.0).max(0.0),
+        );
+
         let positioned = column![
-            Space::new().height(menu.pos.y.max(0.0)),
-            row![Space::new().width(menu.pos.x.max(0.0)), menu_box],
+            Space::new().height(menu_y),
+            row![Space::new().width(menu_x), menu_box],
         ]
         .width(Length::Fill)
         .height(Length::Fill);
@@ -543,18 +558,37 @@ impl BlameViewApp {
     }
 }
 
-fn format_unix_timestamp(ts: i64) -> String {
+pub(super) fn format_commit_tooltip_text(lang: Lang, meta: &BlameCommitMeta) -> String {
+    if meta.is_uncommitted {
+        return tr(lang, TextKey::BlameNotCommittedYet).to_string();
+    }
+    let dt = format_unix_timestamp(meta.author_time, meta.author_tz);
+    if meta.summary.is_empty() {
+        format!(
+            "Commit: {}\nAuthor: {}\nDate: {}",
+            meta.hash, meta.author, dt
+        )
+    } else {
+        format!(
+            "Commit: {}\nAuthor: {}\nDate: {}\n\n{}",
+            meta.hash, meta.author, dt, meta.summary
+        )
+    }
+}
+
+pub(super) fn format_unix_timestamp(ts: i64, tz_offset_secs: i32) -> String {
     if ts <= 0 {
         return "-".to_string();
     }
+    let local_ts = ts + tz_offset_secs as i64;
     let secs_per_day = 86_400_i64;
-    let days = ts.div_euclid(secs_per_day);
-    let rem = ts.rem_euclid(secs_per_day);
+    let days = local_ts.div_euclid(secs_per_day);
+    let rem = local_ts.rem_euclid(secs_per_day);
     let hour = rem / 3600;
     let min = (rem % 3600) / 60;
     let sec = rem % 60;
     let (year, month, day) = civil_from_days(days);
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{min:02}:{sec:02} UTC")
+    format!("{year:04}/{month:02}/{day:02} {hour:02}:{min:02}:{sec:02}")
 }
 
 fn civil_from_days(z: i64) -> (i64, u32, u32) {

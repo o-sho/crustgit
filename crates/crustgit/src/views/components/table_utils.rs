@@ -279,7 +279,7 @@ pub fn app_default_font() -> Font {
 /// ASCII のみの文字列は `Shaping::Basic` で高速に計測・描画し、
 /// 非 ASCII 文字（日本語や絵文字等）を含む場合のみ `Shaping::Advanced` を使用します。
 #[inline]
-fn select_shaping(text_str: &str) -> adv_text::Shaping {
+pub fn select_shaping(text_str: &str) -> adv_text::Shaping {
     if text_str.is_ascii() {
         adv_text::Shaping::Basic
     } else {
