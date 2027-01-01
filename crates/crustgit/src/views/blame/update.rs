@@ -15,8 +15,8 @@ use crate::git::constants::empty_tree_hash_for;
 use crate::process::spawn_self_detached;
 
 use super::{
-    BlameContextMenuState, BlameHistoryEntry, BlameLoadResult, BlameViewApp, Message, ROW_HEIGHT,
-    ViewState, find_matching_lines, parse_line_jump, view,
+    BlameContextMenuState, BlameHistoryEntry, BlameLoadResult, BlameViewApp, CODE_FONT_SIZE,
+    Message, ROW_HEIGHT, ViewState, find_matching_lines, parse_line_jump, view,
 };
 
 impl BlameViewApp {
@@ -39,7 +39,7 @@ impl BlameViewApp {
                             crate::views::components::table_utils::measure_max_code_width(
                                 lines.iter().map(|l| l.text.as_str()),
                                 crate::fonts::mono_font(),
-                                iced::Pixels(12.0),
+                                iced::Pixels(CODE_FONT_SIZE),
                             );
                         // 描画ループ内での毎フレーム整形を避けるため、ツールチップと行番号文字列を事前生成する
                         let tooltip_cache: HashMap<String, String> = commits

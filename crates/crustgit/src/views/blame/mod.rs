@@ -40,6 +40,8 @@ const MIN_WINDOW_HEIGHT: f32 = 480.0;
 
 /// 仮想スクロールの 1 行あたりの固定高さ（px）。
 pub(super) const ROW_HEIGHT: f32 = 22.0;
+/// コード本文・ガター部（ハッシュ・行番号）のフォントサイズ（px）。
+pub(super) const CODE_FONT_SIZE: f32 = 13.0;
 
 /// 内蔵 Blame 画面への起動リクエスト。
 #[derive(Debug, Clone)]

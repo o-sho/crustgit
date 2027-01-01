@@ -22,8 +22,8 @@ use crate::views::components::tooltip::{info_tooltip, lazy_info_tooltip};
 use crate::views::components::virtual_scroll::compute_fixed_virtual_window;
 
 use super::{
-    BlameCommitMeta, BlameContextMenuState, BlameLine, BlameViewApp, Message, ROW_HEIGHT,
-    ViewState, parse_line_jump,
+    BlameCommitMeta, BlameContextMenuState, BlameLine, BlameViewApp, CODE_FONT_SIZE, Message,
+    ROW_HEIGHT, ViewState, parse_line_jump,
 };
 
 /// 仮想スクロール時にビューポート上下へ余分に描画する行数（スクロール時のチラつき防止）。
@@ -31,9 +31,9 @@ const OVERSCAN_ROWS: usize = 8;
 /// 左端の経過時間ヒートマップバーの幅（px）。
 const HEAT_BAR_WIDTH: f32 = 4.0;
 /// 短縮コミットハッシュ列の固定幅（px）。
-const HASH_COL_WIDTH: f32 = 68.0;
+const HASH_COL_WIDTH: f32 = 74.0;
 /// 行番号列の固定幅（px）。
-const LINE_NO_COL_WIDTH: f32 = 54.0;
+const LINE_NO_COL_WIDTH: f32 = 58.0;
 /// 右クリックコンテキストメニューの固定幅（px）。
 const MENU_WIDTH: f32 = 230.0;
 
@@ -386,26 +386,34 @@ impl BlameViewApp {
         } else {
             ""
         };
-        let hash_cell = container(text(hash_label).size(12).font(mono_font()).style(
-            move |theme: &iced::Theme| text::Style {
-                color: Some(if is_uncommitted {
-                    ColorKey::TextMuted.from_iced(theme)
-                } else {
-                    ColorKey::TextSecondary.from_iced(theme)
+        let hash_cell = container(
+            text(hash_label)
+                .size(CODE_FONT_SIZE)
+                .font(mono_font())
+                .wrapping(text::Wrapping::None)
+                .style(move |theme: &iced::Theme| text::Style {
+                    color: Some(if is_uncommitted {
+                        ColorKey::TextMuted.from_iced(theme)
+                    } else {
+                        ColorKey::TextSecondary.from_iced(theme)
+                    }),
                 }),
-            },
-        ))
+        )
         .width(HASH_COL_WIDTH)
         .height(ROW_HEIGHT)
         .padding(Padding::from([0, 6]))
         .align_y(Alignment::Center);
         let hash_with_tip = lazy_info_tooltip(hash_cell, tip);
 
-        let line_no_cell = container(text(line_no).size(12).font(mono_font()).style(
-            |theme: &iced::Theme| text::Style {
-                color: Some(ColorKey::TextMuted.from_iced(theme)),
-            },
-        ))
+        let line_no_cell = container(
+            text(line_no)
+                .size(CODE_FONT_SIZE)
+                .font(mono_font())
+                .wrapping(text::Wrapping::None)
+                .style(|theme: &iced::Theme| text::Style {
+                    color: Some(ColorKey::TextMuted.from_iced(theme)),
+                }),
+        )
         .width(LINE_NO_COL_WIDTH)
         .height(ROW_HEIGHT)
         .padding(Padding::from([0, 6]))
@@ -414,7 +422,7 @@ impl BlameViewApp {
 
         let code_cell = container(
             text(&line.text)
-                .size(12)
+                .size(CODE_FONT_SIZE)
                 .font(mono_font())
                 .shaping(select_shaping(&line.text))
                 .wrapping(text::Wrapping::None)
