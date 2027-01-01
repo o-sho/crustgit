@@ -50,11 +50,11 @@ DLL からの起動および専用 UI からのディスパッチ起動には、
 
 ヘッドレス Reword 処理では、空白やシングルクォートを含むパスによるコマンド崩れを防ぎます。
 
-- 一時ファイルパスの受け渡し: 環境変数 `CRUSTGIT_EDIT_MSG_FILE` 経由で伝達
-- エディタ環境変数の設定: `GIT_SEQUENCE_EDITOR` と `GIT_EDITOR` には、区切り文字 `\` を `/` に正規化してシングルクォートで囲んだ実行パスのみを設定
-- 設定例:
-  - `GIT_SEQUENCE_EDITOR="'C:/Program Files/CrustGit/crustgit.exe' --internal-reword-todo"`
-  - `GIT_EDITOR="'C:/Program Files/CrustGit/crustgit.exe' --internal-apply-msg"`
+1. 一時ファイルパスは環境変数 `CRUSTGIT_EDIT_MSG_FILE` 経由で伝達
+2. `GIT_SEQUENCE_EDITOR` と `GIT_EDITOR` には、区切り文字 `\` を `/` に正規化してシングルクォートで囲んだ実行パスのみを設定
+3. 設定例:
+   - `GIT_SEQUENCE_EDITOR="'C:/Program Files/CrustGit/crustgit.exe' --internal-reword-todo"`
+   - `GIT_EDITOR="'C:/Program Files/CrustGit/crustgit.exe' --internal-apply-msg"`
 
 ---
 
@@ -150,9 +150,20 @@ DLL 自体は自己登録関数を持たず、`register.bat` と `unregister.bat
     - 定数管理: Unicode コードポイント定数を `crustgit-common::icons` に集約し、`crustgit` 側の `fonts.rs` で `ICON_FONT` と `icons` を再エクスポート
   - 日本語・一般テキストフォント:
     - フォールバック構成: 配布サイズ削減のため外部フォントは同梱せず、`cosmic-text` のシステムフォントフォールバックを使用
-    - Windows 優先順: `Meiryo` → `Yu Gothic UI` → `Yu Gothic` → `MS Gothic`（絵文字は `Segoe UI Emoji` 等、豆腐化環境では Codicons グリフまたは ASCII バッジへフォールバック可能）
+    - Windows 優先順:
+      1. `Meiryo`
+      2. `Yu Gothic UI`
+      3. `Yu Gothic`
+      4. `MS Gothic`
+    - 絵文字フォント: `Segoe UI Emoji` を使用
 - **日本語 IME 入力ガード**:
-  - 制御対象: 検索ボックスや単一行入力モーダル（Askpass / Rename / Create Tag / Create New Branch / Create Stash 等）
+  - 制御対象:
+    - 検索ボックス
+    - Askpass
+    - Rename
+    - Create Tag
+    - Create New Branch
+    - Create Stash
   - 制御内容: `text_input::on_submit` と IME 変換確定の `Enter` を区別して処理し、誤送信やフォーカス喪失を防止
 - **ASCII 入力フィルタリングと引数インジェクション対策**:
 
@@ -165,11 +176,22 @@ DLL 自体は自己登録関数を持たず、`register.bat` と `unregister.bat
 
 **拒否する不正値:**
 - 先頭 `-`、制御文字、空白、ディレクトリ名のパス区切りおよび `..`
-- 不正 URL スキーム: `ext::` / `fd::` / `file://` 等（許可は `http://` / `https://` / `ssh://` / `git://` / `user@host:path` のみ）
+- 不正 URL スキーム: `ext::` / `fd::` / `file://` 等
+  - 許可 URL スキーム:
+    - `http://`
+    - `https://`
+    - `ssh://`
+    - `git://`
+    - `user@host:path`
 
 - **参照衝突ガード・完全修飾参照化**:
   - 衝突検証: ブランチ・タグ作成およびリネームの全経路で `git::refs::check_ref_name_conflict` を呼び出し、既存参照との同名・大文字小文字違い・階層衝突を事前ブロック（エラー文言は `i18n::tr_ref_conflict` で日英表示）
-  - 完全修飾参照: `Switch` / `Merge` / `DeleteRemoteBranch` / `FastForwardPull` / `Logs`（`logs::data::resolve_branch_full_ref`）では `refs/heads/...` 等の完全修飾参照を用い、同名タグ・ブランチ併存時の曖昧参照を防止
+  - 完全修飾参照対象:
+    - `Switch`
+    - `Merge`
+    - `DeleteRemoteBranch`
+    - `FastForwardPull`
+    - `Logs`（`logs::data::resolve_branch_full_ref`）
 - **多言語モジュール (`i18n.rs`)**:
   - 実装方式: 外部クレートを使わず、`enum Lang { Ja, En }` と `enum TextKey` によるコンパイル時網羅チェック付き関数 `tr(lang: Lang, key: TextKey) -> &'static str` で実装
   - 初期言語判定: `GetUserDefaultUILanguage()` のプライマリ言語 ID が `LANG_JAPANESE` (`0x11`) なら `Lang::Ja`、それ以外は `Lang::En` を選択
@@ -179,7 +201,11 @@ DLL 自体は自己登録関数を持たず、`register.bat` と `unregister.bat
   - システム連動: `System` 選択時は Windows レジストリ `AppsUseLightTheme` から `Dark` / `Light` を自動判定
 - **設定の永続化**:
   - 保存先: `%APPDATA%\CrustGit\settings.json` へ JSON 形式で保存（`#[serde(default)]` で後方互換維持）
-  - 保存項目: 言語、テーマ、Diff / Merge ツール、コミットメッセージ履歴（最大 20 件）
+  - 保存項目:
+    - 言語
+    - テーマ
+    - Diff / Merge ツール
+    - コミットメッセージ履歴（最大 20 件）
   - ウィンドウ起動位置: 毎回デフォルトサイズかつ画面中央（`iced::window::Position::Centered`）で起動
 
 #### 2.2.2. コアデータ構造・共通選択モデル・共通 UI コンポーネント
@@ -195,7 +221,10 @@ enum ViewState<T> {
 ```
 
 - **共通複数選択モデル (`SelectionState`)**:
-  - 対象画面: Changes 画面の各タブ、Logs 画面のコミット一覧および変更ファイル一覧
+  - 対象画面:
+    - Changes 画面の各タブ
+    - Logs 画面のコミット一覧
+    - Logs 画面の変更ファイル一覧
   - 状態フィールド: `selected: HashSet<usize>`、`last_clicked: Option<usize>`
   - 操作判定: `iced::keyboard::Modifiers` と行の `mouse_area` を組み合わせて制御
 
@@ -232,10 +261,17 @@ enum ViewState<T> {
   - 保護維持: 悪意あるリポジトリの `.git/config` や `.git/hooks` 実行を防ぐため、`safe.directory` 保護はバイパスせず信頼できるリポジトリのみを対象とする前提
   - エラー案内: `fatal: detected dubious ownership in repository` 時は 0 件扱いせず、`git config --global --add safe.directory ...` の案内を表示
 - **既定リモート解決 (`resolve_default_remote`)**:
-  - 優先順: `git remote` 結果に `origin` があれば `Some("origin")`、なければ先頭 1 件、0 件時は `None`
+  1. `git remote` 結果に `origin` があれば `Some("origin")` を返却
+  2. なければ先頭 1 件を返却
+  3. 0 件時は `None` を返却
 - **パス正規化**: `std::fs::canonicalize()` が返す `\\?\` プレフィックスは MSYS2/MinGW 版 `git.exe` でエラーとなるため、実行前に必ず除去
 - **共通エンコード判定 (`encoding.rs`)**:
-  - 判定順: `BOM チェック → UTF-8 検証 → BOM なし UTF-16LE 判定 → バイナリ判定 → Shift-JIS フォールバック`
+  - 判定手順:
+    1. BOM チェック
+    2. UTF-8 検証
+    3. BOM なし UTF-16LE 判定
+    4. バイナリ判定
+    5. Shift-JIS フォールバック
   - Blame 連携: `git gui blame` 起動時は `-c gui.encoding=<utf-8|cp932|utf-16le|utf-16be>` を付与
 - **引数インジェクション対策**:
   - セパレータ付与: 位置引数を渡すサブコマンドではオプションと位置引数の間に必ず `--` を付与
@@ -265,7 +301,14 @@ enum ViewState<T> {
 
 画面更新時および `Ignored` タブ初回選択時に以下の順序で実行します。
 
-1. **特殊状態・ロック検知**: `git_dir` 配下の `MERGE_HEAD`、`CHERRY_PICK_HEAD`、`REVERT_HEAD`、`rebase-merge/`、`rebase-apply/`、`index.lock` の存在をチェック
+1. **特殊状態・ロック検知**: `git_dir` 配下の特殊ファイル・ディレクトリ存在をチェック
+   - 検知対象:
+     - `MERGE_HEAD`
+     - `CHERRY_PICK_HEAD`
+     - `REVERT_HEAD`
+     - `rebase-merge/`
+     - `rebase-apply/`
+     - `index.lock`
 2. **デフォルトメッセージの読込・補完**: 以下の優先順位で取得
 
    | 優先度 | 条件 | 読込元・処理 |
@@ -312,18 +355,18 @@ enum ViewState<T> {
 - **Unborn HEAD 対応**: `git rev-parse --verify HEAD` で判定し、Unborn 時は Unstage に `git rm --cached -f -r --` を使用
 - **パスコピー**: 削除済みファイルにも対応するため `fs::canonicalize` は使わず、`working_dir` の `\\?\` 除去・末尾スラッシュトリム・セパレータ正規化で結合
 - **バイナリ・Submodule Diff**:
-  - 非 Submodule ディレクトリは Diff 起動を抑止
-  - 先頭 8KB バイナリ判定で `BuiltIn` 選択時のみ Diff / Merge をスキップ
-  - Submodule はツール設定に関わらず `--internal-submodule-diff` を別プロセス起動（`Revert` は `git submodule update --force`）
+  - 非 Submodule ディレクトリ: Diff 起動を抑止
+  - 先頭 8KB バイナリ判定: `BuiltIn` 選択時のみ Diff / Merge をスキップ
+  - Submodule 差分: ツール設定に関わらず `--internal-submodule-diff` を別プロセス起動（`Revert` は `git submodule update --force`）
 - **一括コマンドのチャンク分割**: `git::command::build_chunked_git_commands` により安全長 8,192 bytes 単位でパス引数を分割
 - **コミット・履歴・Stash 連携**:
-  - メッセージ入力欄は初期高さ `180.0px`・最小 `128.0px` でタイトルとボディを分離し、結合時は `
+  - メッセージ入力欄: 初期高さ `180.0px`・最小 `128.0px` でタイトルとボディを分離し、結合時は `
 
 ` で連結
-  - コミット成功時は `AppSettings::record_commit_message` で最大 20 件を `settings.json` へ自動保存
-  - `Amend` ON 時は `git commit --amend` を実行（既存入力あり時は `views::message_modal` で上書き確認）
-  - `[Commit & Push]` は成功後に `crustgit.exe push <working_dir> --exec` を別プロセス起動
-  - `[Stashes (N)]` は独立ウィンドウ `crustgit.exe stash-manager` を起動し、`-u` 未追跡 Diff は空ツリーハッシュ `4b825dc642cb6eb9a060e54bf8d69288fbee4904` vs `<stash@{n}>^3` を比較
+  - コミット履歴保存: コミット成功時に `AppSettings::record_commit_message` で最大 20 件を `settings.json` へ自動保存
+  - `Amend` 実行: `git commit --amend` を実行（既存入力あり時は `views::message_modal` で上書き確認）
+  - `[Commit & Push]`: 成功後に `crustgit.exe push <working_dir> --exec` を別プロセス起動
+  - `[Stashes (N)]`: 独立ウィンドウ `crustgit.exe stash-manager` を起動し、`-u` 未追跡 Diff は空ツリーハッシュ `4b825dc642cb6eb9a060e54bf8d69288fbee4904` vs `<stash@{n}>^3` を比較
 
 ---
 
@@ -337,13 +380,13 @@ enum ViewState<T> {
   - `Message` / `Author`: `--fixed-strings` と `-i` を併用したリテラル部分一致
   - `Path`: `:(top,icase)` pathspec を組み立て、ワイルドカード未指定時は `*<pattern>*` を適用
 - **大規模リポジトリ・Ref パース・進行可視化**:
-  - 初期条件は日付未指定・上限 `-n 1000` とし、上限到達時のみ `[さらに読み込む (+1000件)]` を表示
-  - `--decorate=full` で `tag: refs/tags/...` と `refs/remotes/...`（`*/HEAD` 除外）を抽出
-  - `git rev-list <upstream>..<target>`（未 Push＝薄い青）と `<target>..<upstream>`（未 Pull / 分岐＝薄い赤）で Hash セル背景を塗り分け
+  - 初期条件: 日付未指定・上限 `-n 1000` とし、上限到達時のみ `[さらに読み込む (+1000件)]` を表示
+  - Ref 抽出: `--decorate=full` で `tag: refs/tags/...` と `refs/remotes/...`（`*/HEAD` 除外）を抽出
+  - 進行背景色: `git rev-list <upstream>..<target>`（未 Push＝薄い青）と `<target>..<upstream>`（未 Pull / 分岐＝薄い赤）で Hash セル背景を塗り分け
 - **変更ファイル取得とマージ差分絞り込み**:
-  - 単一・複数共通で `<oldest>^1`（初回コミット時は空ツリーハッシュ）と `<newest>` を比較
-  - `Copy Details` は最大 100 件上限で `git diff-tree --stdin` を `--name-status` / `--numstat` の 2 プロセス並列実行
-  - マージコミット単一選択時の「マージ時の手動修正のみ表示」ON 時は `git show --remerge-diff --format=` で自動マージ結果との差分のみ絞り込み
+  - 比較対象: 単一・複数共通で `<oldest>^1`（初回コミット時は空ツリーハッシュ）と `<newest>` を比較
+  - `Copy Details`: 最大 100 件上限で `git diff-tree --stdin` を `--name-status` / `--numstat` の 2 プロセス並列実行
+  - マージ差分絞り込み: マージコミット単一選択時の「マージ時の手動修正のみ表示」ON 時は `git show --remerge-diff --format=` で自動マージ結果との差分のみ絞り込み
 
 | ペイン | 初期高さ | 最小高さ | 備考 |
 |---|---|---|---|
@@ -394,12 +437,19 @@ enum ViewState<T> {
 ローカルブランチ、リモートブランチ、タグの一覧管理とディスパッチを行います。
 
 - **データ取得とソート順 (`git for-each-ref`)**:
-  - ローカルブランチ: デフォルトブランチ（`<remote>/HEAD` → `init.defaultBranch` → `main` → `master`）を先頭固定し、他は自然順・昇順（大文字小文字非区別）
+  - ローカルブランチ:
+    - 先頭固定順:
+      1. `<remote>/HEAD`
+      2. `init.defaultBranch`
+      3. `main`
+      4. `master`
+    - その他: 自然順・昇順（大文字小文字非区別）
   - リモートブランチ: 自然順・昇順（大文字小文字非区別）
   - タグ: 自然順・降順（大文字小文字非区別、注釈付きタグはデリファレンス先のコミット情報を取得）
 - **ローカル限定タグ判定**:
-  - 非同期判定: 一覧先行描画後、`git ls-remote --tags <remote>` をバックグラウンド実行して `[local only]` を付与
-  - 認証抑止: 誤ポップアップ防止のため Askpass 系環境変数を除去し、`GIT_TERMINAL_PROMPT=0` のみで実行
+  1. 一覧を先行描画
+  2. `git ls-remote --tags <remote>` をバックグラウンド実行（Askpass 系環境変数を除去し `GIT_TERMINAL_PROMPT=0` のみで実行）
+  3. リモート未存在タグへ `[local only]` を付与
 - **状態ガードと有効化条件**:
   - 特殊状態ロック: 右クリック操作を一括ロックし、ヘッダーに `[Open Changes]` を表示
   - ダブルクリック禁止: ダブルクリックによる `Switch` は非実装
@@ -411,7 +461,12 @@ enum ViewState<T> {
 ### 3.5. Settings 画面 / About 画面 / 共通サブダイアログ
 
 - **Settings 画面 (`AppSettings`)**:
-  - 保存項目: `language`、`tool_kind`（既定 `BuiltIn`）、`theme`、`commit_message_history`（最大 20 件）を `%APPDATA%\CrustGit\settings.json` へ保存
+  - 保存先: `%APPDATA%\CrustGit\settings.json`
+  - 保存項目:
+    - `language`
+    - `tool_kind`（既定 `BuiltIn`）
+    - `theme`
+    - `commit_message_history`（最大 20 件）
   - UI 制御: 未検出ツールのラジオボタン（`iced::widget::radio`）は非活性
 
 | ツール | 自動検出パス・レジストリ探索順 | Diff 起動引数 | Merge 起動引数 |
@@ -475,7 +530,15 @@ pub struct FileFormat {
 
 - **起動とパース**: `crustgit.exe git-config <WorkingDirectory>` で起動し、`git config --list --show-origin --show-scope -z` を `decode_git_output` でデコード
 - **除外とパス解決**: 内部付与の `command` スコープ（`origin == "command line:"`）は除外し、相対パスは `working_dir` 基準で絶対パスへ解決
-- **優先解決とソート**: `Active` タブは `worktree` / `local` > `global` > `system` の優先順で解決し、`user.name` と `user.email` を先頭 2 行に固定（他はキー名昇順）
+- **優先解決とソート**:
+  - スコープ優先順位:
+    1. `worktree` / `local`
+    2. `global`
+    3. `system`
+  - キーソート順:
+    1. `user.name`
+    2. `user.email`
+    3. その他のキー（キー名昇順・大文字小文字非区別）
 - **セキュリティと補助操作**: URL 認証情報は `logger::mask_url_credentials` でマスクし、右クリックからコピーおよび `Open Config File in Explorer` を提供
 
 ---
@@ -489,5 +552,11 @@ pub struct FileFormat {
   - 排他制御: ファイルロックで同時書き込みを防止（ロック取得失敗時はエラー無視で続行）
   - ローテーション: 起動時に 4MB 超過していれば `crustgit.log.old` へリネームして新規作成
 - **記録内容とマスキング**:
-  - 記録項目: プロセス ID（PID）、DLL 起動引数、実行 Git コマンド完全文字列、終了コード、`stderr`、パニック時スタックトレース
+  - 記録項目:
+    - プロセス ID（PID）
+    - DLL 起動引数
+    - 実行 Git コマンド完全文字列
+    - 終了コード
+    - `stderr`
+    - パニック時スタックトレース
   - 機密マスキング: `logger::mask_url_credentials` で URL userinfo 部を `scheme://***@host` に置換（ログ、コンソール表示、`[Copy Log]`、`command_preview`、エラーダイアログに適用し、実行引数自体や SSH 形式は対象外）
