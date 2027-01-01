@@ -1,4 +1,8 @@
 //! 内蔵 Blame 画面の非 UI ロジック（`git blame --porcelain` 実行・パース・ヒートマップ・検索）。
+//!
+//! iced などの UI 依存を持たず、`tests.rs` から直接単体テストできる構成になっている。
+//! 対象ファイルは事前にサイズ・バイナリ・最大行長を検査し、巨大な自動生成ファイルや
+//! バイナリファイルに対して無駄な `git blame` 実行を行わない。
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -20,17 +24,23 @@ pub const UNCOMMITTED_HASH: &str = "0000000000000000000000000000000000000000";
 /// Blame 出力内のコミットメタ情報。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlameCommitMeta {
+    /// 40 桁の完全コミットハッシュ（未コミット行は `UNCOMMITTED_HASH`）。
     pub hash: String,
+    /// 表示用の 7 桁短縮ハッシュ。
     pub short_hash: String,
+    /// コミット作成者名（`author` ヘッダ）。
     pub author: String,
+    /// コミット作成日時（Unix 秒、`author-time` ヘッダ）。
     pub author_time: i64,
     /// `author-tz` ヘッダの秒単位オフセット（パース失敗時は `0`）。
     pub author_tz: i32,
+    /// コミットメッセージ 1 行目（`summary` ヘッダ）。
     pub summary: String,
     /// `filename <path>` ヘッダの値。
     pub filename: String,
     /// リネーム追従用の親コミットと旧パス `(previous_hash, previous_path)`。
     pub previous: Option<(String, String)>,
+    /// 作業ツリーの未コミット行かどうか。
     pub is_uncommitted: bool,
 }
 
@@ -41,6 +51,7 @@ pub struct BlameLine {
     pub final_line: usize,
     /// 元コミット上の行番号（1 始まり）。
     pub orig_line: usize,
+    /// この行の最終変更コミットハッシュ。
     pub commit_hash: String,
     /// デコード・サニタイズ済みの本文テキスト。
     pub text: String,
@@ -51,6 +62,7 @@ pub struct BlameLine {
 /// Blame 読み込み結果。
 #[derive(Debug, Clone)]
 pub enum BlameLoadResult {
+    /// 読み込み・パースに成功し表示可能な状態。
     Ready {
         lines: Vec<BlameLine>,
         commits: HashMap<String, BlameCommitMeta>,
@@ -58,23 +70,34 @@ pub enum BlameLoadResult {
         heat_buckets: HashMap<String, u8>,
         max_chars: usize,
     },
+    /// ファイルサイズが `MAX_FILE_BYTES` を超えたためスキップ。
     SkippedLargeFile,
+    /// バイナリファイルと判定されたためスキップ。
     SkippedBinary,
+    /// 1 行の文字数が `MAX_LINE_CHARS` を超えたためスキップ。
     SkippedOversizedLine,
+    /// 読み込み・実行・パース失敗時のエラーメッセージ。
     Error(String),
 }
 
 /// 軽量検索の状態。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BlameFindState {
+    /// 検索バーの現在の入力文字列（`:123` 形式の場合は行ジャンプとして解釈）。
     pub query: String,
+    /// 検索クエリに一致した行の 0 始まりインデックス一覧（昇順）。
     pub match_lines: Vec<usize>,
+    /// `match_lines` 内で現在アクティブな一致位置。
     pub active_cursor: usize,
+    /// 初回検索ジャンプ済みかどうか（初回は先頭一致へ移動し、以降は循環移動する）。
     pub has_jumped: bool,
 }
 
 /// 指定ファイル（作業ツリーまたは指定リビジョン）の Blame を同期的に読み込みます。
+///
+/// 入力検証と事前ガード（サイズ・バイナリ・最大行長）を通過した場合のみ `git blame` を実行する。
 pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) -> BlameLoadResult {
+    // 1. パスとリビジョン引数の安全性検証
     let safe_rel = match validate_safe_rel_path(rel_path) {
         Ok(p) => p,
         Err(e) => return BlameLoadResult::Error(e),
@@ -85,6 +108,7 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
         return BlameLoadResult::Error(e.to_string());
     }
 
+    // 2. 対象ファイルの生バイト列を先行取得（巨大・バイナリ・超長行で git blame を避けるため）
     let target_bytes = match rev {
         None => {
             let clean_dir = strip_unc_prefix(working_dir);
@@ -117,6 +141,7 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
         }
     };
 
+    // 3. 事前ガード（サイズ上限・バイナリ判定・超長行判定）
     if target_bytes.len() > MAX_FILE_BYTES {
         return BlameLoadResult::SkippedLargeFile;
     }
@@ -129,6 +154,7 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
         return BlameLoadResult::SkippedOversizedLine;
     }
 
+    // 4. git blame --porcelain の実行
     let mut cmd = GitRepo::new(working_dir).command(false);
     cmd.arg("blame").arg("--porcelain");
     if let Some(r) = rev {
@@ -144,6 +170,7 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
         return BlameLoadResult::Error(format_git_command_error(&out, "git blame"));
     }
 
+    // 5. porcelain 出力のパースとタブ展開後の行長再チェック
     let (lines, commits) = match parse_blame_porcelain(&out.stdout, decoded.format.encoding) {
         Ok(parsed) => parsed,
         Err(e) => return BlameLoadResult::Error(e),
@@ -158,6 +185,7 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
         return BlameLoadResult::SkippedOversizedLine;
     }
 
+    // 横スクロール幅の概算用。非 ASCII 文字は等幅フォントで概ね 2 セル幅として数える。
     let max_chars = lines
         .iter()
         .map(|l| {
@@ -180,6 +208,10 @@ pub fn load_blame_sync(working_dir: &Path, rel_path: &str, rev: Option<&str>) ->
 }
 
 /// `git blame --porcelain` の生バイト列を解析し、行一覧とコミットメタ情報マップを構築します。
+///
+/// 本文行は `encoding` でデコードされる一方、porcelain ヘッダは ASCII/UTF-8 として解釈する。
+/// UTF-16LE / UTF-16BE は 0x0A バイトでの行分割時にヌルバイトが隣接して残るため、
+/// ここで明示的に読み飛ばし・除去してデコードずれを防いでいる。
 pub fn parse_blame_porcelain(
     raw: &[u8],
     encoding: &'static Encoding,
@@ -209,7 +241,9 @@ pub fn parse_blame_porcelain(
             continue;
         }
 
+        // 本文行（先頭タブ '\t' で始まる）の処理
         if let Some(content_bytes) = raw_line.strip_prefix(b"\t") {
+            // UTF-16LE の LF は [0x0A, 0x00] なので、0x0A で分割した直後に残る 0x00 を読み飛ばす。
             if encoding == encoding_rs::UTF_16LE && raw.get(pos) == Some(&0x00) {
                 pos += 1;
             }
@@ -221,6 +255,7 @@ pub fn parse_blame_porcelain(
                     .strip_suffix(&[0x0D, 0x00])
                     .unwrap_or(content_bytes)
             } else if encoding == encoding_rs::UTF_16BE {
+                // UTF-16BE の LF は [0x00, 0x0A] なので、0x0A 分割後は奇数長スライスの末尾に 0x00 が残る。
                 let content_bytes = if content_bytes.len() % 2 == 1 {
                     content_bytes.strip_suffix(&[0x00]).unwrap_or(content_bytes)
                 } else {
@@ -233,6 +268,7 @@ pub fn parse_blame_porcelain(
                 content_bytes.strip_suffix(b"\r").unwrap_or(content_bytes)
             };
             let (cow, _) = encoding.decode_without_bom_handling(content_bytes);
+            // ファイル先頭の BOM のみ除去する（2 行目以降の U+FEFF は本文として保持）。
             let decoded_str = if lines.is_empty() {
                 cow.strip_prefix('\u{FEFF}').unwrap_or(&cow)
             } else {
@@ -252,10 +288,12 @@ pub fn parse_blame_porcelain(
             continue;
         }
 
+        // ヘッダ行（コミット行またはメタ情報行）の処理
         let header_bytes = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
         let header = String::from_utf8_lossy(header_bytes);
 
         if current_hash.is_none() {
+            // 新しいブロックの先頭: `<40桁ハッシュ> <orig_line> <final_line> [num_lines]`
             let mut parts = header.split_ascii_whitespace();
             let hash = match parts.next() {
                 Some(h) if h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()) => h,
@@ -293,6 +331,7 @@ pub fn parse_blame_porcelain(
         } else if let Some(hash) = current_hash.as_deref()
             && let Some(meta) = commits.get_mut(hash)
         {
+            // コミットに付随するメタ情報ヘッダ（未知のヘッダは無視する）
             if let Some(author) = header.strip_prefix("author ") {
                 meta.author = author.to_string();
             } else if let Some(time_str) = header.strip_prefix("author-time ") {
@@ -316,6 +355,9 @@ pub fn parse_blame_porcelain(
     Ok((lines, commits))
 }
 
+/// `+0900` / `-0530` 形式の `author-tz` 文字列を秒単位オフセットに変換します。
+///
+/// 不正な形式の場合は `0`（UTC 扱い）へフォールバックする。
 fn parse_tz_offset_secs(raw: &str) -> i32 {
     let s = raw.trim();
     let (sign, digits) = if let Some(rest) = s.strip_prefix('+') {
@@ -347,6 +389,8 @@ pub fn sanitize_blame_line(line: &str) -> String {
 }
 
 /// 全コミット（未コミット除外）の `author_time` から 0..=4 の 5 段階ヒートマップバケットを算出します。
+///
+/// 全コミットが同一時刻（または単一コミットのみ）の場合はゼロ除算を避けるため中央値 `2` を返す。
 pub fn compute_heat_buckets(commits: &HashMap<String, BlameCommitMeta>) -> HashMap<String, u8> {
     let mut min_t = i64::MAX;
     let mut max_t = i64::MIN;

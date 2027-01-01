@@ -1,4 +1,8 @@
 //! `views::blame::data` の単体テスト。
+//!
+//! `git blame --porcelain` のパース、各種文字エンコーディング（UTF-8 BOM / Shift-JIS /
+//! UTF-16LE / UTF-16BE）のデコード、事前ガード（サイズ・バイナリ・超長行）、
+//! ヒートマップ算出、および検索・行ジャンプの挙動を検証する。
 
 use std::collections::HashMap;
 use std::fs;
@@ -12,10 +16,14 @@ use super::data::{
     load_blame_sync, parse_blame_porcelain, parse_line_jump, sanitize_blame_line,
 };
 
+/// テスト用のダミーコミットハッシュ（1 番目のコミット）。
 const HASH_A: &str = "1111111111111111111111111111111111111111";
+/// テスト用のダミーコミットハッシュ（2 番目のコミット）。
 const HASH_B: &str = "2222222222222222222222222222222222222222";
+/// テスト用のダミー親コミットハッシュ（`previous` ヘッダ検証用）。
 const HASH_PREV: &str = "3333333333333333333333333333333333333333";
 
+/// 複数コミットの porcelain 出力をパースし、連続行の `is_group_head` と `previous`（空白含むパス）を検証する。
 #[test]
 fn test_parse_porcelain_multiple_commits_and_group_head() {
     let raw = format!(
@@ -70,6 +78,7 @@ filename src/main.rs\n\
     );
 }
 
+/// 40 桁ゼロハッシュの未コミット行が `is_uncommitted = true` として解釈されることを検証する。
 #[test]
 fn test_parse_porcelain_uncommitted_line() {
     let raw = format!(
@@ -85,6 +94,7 @@ summary Version of file\n\
     assert!(commits[UNCOMMITTED_HASH].is_uncommitted);
 }
 
+/// Shift-JIS / UTF-16LE のデコードと、タブ展開・制御文字除去のサニタイズを検証する。
 #[test]
 fn test_decode_shift_jis_and_utf16le_with_sanitization() {
     // "テスト" in Shift-JIS: 83 65 83 58 83 67
@@ -111,6 +121,7 @@ fn test_decode_shift_jis_and_utf16le_with_sanitization() {
     assert_eq!(sanitize_blame_line("a\tb\x00\x1bc"), "a    bc");
 }
 
+/// `load_blame_sync` の事前ガード（サイズ超過・バイナリ・1 行文字数超過）がスキップ結果を返すことを検証する。
 #[test]
 fn test_load_blame_sync_guards() {
     let dir = std::env::temp_dir().join(format!("crustgit_blame_guards_{}", std::process::id()));
@@ -148,6 +159,7 @@ fn test_load_blame_sync_guards() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// ヒートマップバケットが未コミットを除外し、0..=4 の範囲（単一コミット時は 2）で算出されることを検証する。
 #[test]
 fn test_compute_heat_buckets() {
     let mut commits = HashMap::new();
@@ -206,6 +218,7 @@ fn test_compute_heat_buckets() {
     assert_eq!(single_buckets.get(HASH_A), Some(&2));
 }
 
+/// 本文・短縮ハッシュ・作成者名の大文字小文字無視検索と、`:line` ジャンプ文字列の解析を検証する。
 #[test]
 fn test_find_matching_lines_and_line_jump() {
     let raw = format!(
@@ -231,6 +244,7 @@ fn test_find_matching_lines_and_line_jump() {
     assert_eq!(parse_line_jump(":abc"), None);
 }
 
+/// `filename` ヘッダと正・負・UTC の `author-tz` オフセット（秒）が正しくパースされることを検証する。
 #[test]
 fn test_parse_porcelain_filename_and_author_tz() {
     let raw = format!(
@@ -270,6 +284,7 @@ filename src/utc.rs\n\
     assert_eq!(commits[HASH_PREV].author_tz, 0);
 }
 
+/// UTF-16LE の複数行入力（LF / CRLF）で `0x0A` 分割後に残る `0x00` を正しく読み飛ばせることを検証する。
 #[test]
 fn test_parse_porcelain_utf16le_multiline_lf_and_crlf() {
     // 2 lines with LF (0x0A 0x00)
@@ -307,6 +322,7 @@ fn test_parse_porcelain_utf16le_multiline_lf_and_crlf() {
     assert_eq!(lines_crlf[1].commit_hash, HASH_B);
 }
 
+/// UTF-16BE の複数行入力（LF / CRLF）で `0x0A` 分割後に末尾に残る `0x00` を正しく除去できることを検証する。
 #[test]
 fn test_parse_porcelain_utf16be_multiline_lf_and_crlf() {
     // 2 lines with LF (0x00 0x0A) -> split on 0x0A leaves trailing 0x00 on odd-length slice
@@ -344,6 +360,7 @@ fn test_parse_porcelain_utf16be_multiline_lf_and_crlf() {
     assert_eq!(lines_crlf[1].commit_hash, HASH_B);
 }
 
+/// UTF-8 BOM がファイル先頭行でのみ除去され、2 行目以降の `\u{FEFF}` は本文として保持されることを検証する。
 #[test]
 fn test_parse_porcelain_utf8_bom_stripped_on_first_line() {
     let mut raw = Vec::new();

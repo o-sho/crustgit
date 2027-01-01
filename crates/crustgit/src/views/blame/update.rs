@@ -1,4 +1,7 @@
 //! 内蔵 Blame 画面の Elm `update` 実装・キーボード購読・外部画面ディスパッチ。
+//!
+//! 非同期読み込み完了時の状態更新、戻る・進む履歴スタック管理、検索・行ジャンプ、
+//! および親コミット差分（内蔵 Diff）や Logs 画面への外部プロセス起動を担当する。
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -21,6 +24,7 @@ impl BlameViewApp {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::BlameLoaded(req_id, result) => {
+                // 後続の再読み込みが既に発行されている場合は古い結果を破棄する
                 if req_id != self.req_id {
                     return Task::none();
                 }
@@ -32,6 +36,7 @@ impl BlameViewApp {
                         heat_buckets,
                         max_chars,
                     } => {
+                        // 描画ループ内での毎フレーム整形を避けるため、ツールチップと行番号文字列を事前生成する
                         let tooltip_cache: HashMap<String, String> = commits
                             .iter()
                             .map(|(hash, meta)| {
@@ -43,6 +48,7 @@ impl BlameViewApp {
                             .collect();
                         let line_no_cache: Vec<String> =
                             lines.iter().map(|l| l.final_line.to_string()).collect();
+                        // リロード前の検索クエリを維持して再計算する（:line ジャンプ形式はハイライト対象外）
                         self.find.match_lines = if parse_line_jump(&self.find.query).is_some() {
                             Vec::new()
                         } else {
@@ -85,6 +91,7 @@ impl BlameViewApp {
             Message::Scrolled(vp) => {
                 let new_y = vp.absolute_offset().y;
                 let h = vp.bounds().height;
+                // 浮動小数点誤差による微小変動で仮想ウィンドウを再計算しないよう 0.5px 以下の変化は無視する
                 if (self.scroll_offset_y - new_y).abs() > 0.5 {
                     self.scroll_offset_y = new_y;
                 }
@@ -187,6 +194,7 @@ impl BlameViewApp {
                         let old = (prev_path != right_path).then(|| prev_path.clone());
                         (prev_hash.clone(), short_prev, old)
                     }
+                    // ルートコミットなど親が存在しない場合は空ツリーとの差分として表示する
                     None => (EMPTY_TREE_HASH.to_string(), "(Empty)".to_string(), None),
                 };
                 let clean_dir = strip_unc_prefix(&self.working_dir);
@@ -251,6 +259,7 @@ impl BlameViewApp {
                 operation::focus(self.find_input_id.clone())
             }
             Message::FindSubmit => {
+                // `:123` 形式はテキスト検索ではなく指定行への直接ジャンプとして扱う
                 if let Some(target_idx) = parse_line_jump(&self.find.query) {
                     let clamped = self.clamp_line_index(target_idx);
                     if let Some(idx) = clamped {
@@ -320,6 +329,7 @@ impl BlameViewApp {
         Subscription::batch([keys, events])
     }
 
+    /// 現在の検索クエリから一致行一覧を再計算し、カーソルを先頭へリセットします。
     fn recompute_find_matches(&mut self) {
         if parse_line_jump(&self.find.query).is_some() {
             self.find.match_lines.clear();
@@ -338,10 +348,12 @@ impl BlameViewApp {
         }
     }
 
+    /// 検索結果の次の一致行へ循環移動し、対象行を選択してスクロールします。
     fn jump_to_next_match(&mut self) -> Task<Message> {
         if self.find.match_lines.is_empty() {
             return Task::none();
         }
+        // 初回は先頭一致（index 0）に移動し、2 回目以降から次へ進める
         if self.find.has_jumped {
             self.find.active_cursor = (self.find.active_cursor + 1) % self.find.match_lines.len();
         } else {
@@ -353,6 +365,7 @@ impl BlameViewApp {
         self.scroll_to_line(line_idx)
     }
 
+    /// 検索結果の前の一致行へ循環移動し、対象行を選択してスクロールします。
     fn jump_to_prev_match(&mut self) -> Task<Message> {
         if self.find.match_lines.is_empty() {
             return Task::none();
@@ -368,6 +381,7 @@ impl BlameViewApp {
         self.scroll_to_line(line_idx)
     }
 
+    /// 指定行インデックスを表示可能な範囲 `0..lines.len()` にクランプします。
     fn clamp_line_index(&self, idx: usize) -> Option<usize> {
         match &self.state {
             ViewState::Ready { lines, .. } if !lines.is_empty() => Some(idx.min(lines.len() - 1)),
@@ -375,16 +389,19 @@ impl BlameViewApp {
         }
     }
 
+    /// 指定行がビューポート上端から少し余白を空けた位置に見えるようスクロールします。
     fn scroll_to_line(&mut self, line_idx: usize) -> Task<Message> {
         let total = match &self.state {
             ViewState::Ready { lines, .. } => lines.len(),
             _ => 0,
         };
         let max_y = (total as f32 * ROW_HEIGHT - self.viewport_height).max(0.0);
+        // 対象行が上端に張り付いて前後文脈が隠れないよう 2 行分の余白を持たせる
         let target_y = (line_idx.saturating_sub(2) as f32 * ROW_HEIGHT).clamp(0.0, max_y);
         self.scroll_to_y(target_y)
     }
 
+    /// 仮想スクロール位置を絶対 Y 座標（px）へ移動し、内部状態も同期します。
     fn scroll_to_y(&mut self, target_y: f32) -> Task<Message> {
         self.scroll_offset_y = target_y;
         operation::scroll_to(

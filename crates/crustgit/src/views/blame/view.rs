@@ -1,4 +1,8 @@
 //! 内蔵 Blame 画面の UI 描画（3 層固定レイアウト・仮想スクロール・ツールチップ・右クリックメニュー）。
+//!
+//! 大きなファイルでも描画負荷を抑えるため、表示中ウィンドウの前後 `OVERSCAN_ROWS` 行のみを
+//! ウィジェットとして生成する固定行高の仮想スクロールを採用している。
+//! また、ツールチップ文字列・行番号文字列は `Ready` 遷移時に生成したキャッシュを再利用する。
 
 use std::collections::HashMap;
 
@@ -22,11 +26,17 @@ use super::{
     ViewState, parse_line_jump,
 };
 
+/// 仮想スクロール時にビューポート上下へ余分に描画する行数（スクロール時のチラつき防止）。
 const OVERSCAN_ROWS: usize = 8;
+/// 左端の経過時間ヒートマップバーの幅（px）。
 const HEAT_BAR_WIDTH: f32 = 4.0;
+/// 短縮コミットハッシュ列の固定幅（px）。
 const HASH_COL_WIDTH: f32 = 68.0;
+/// 行番号列の固定幅（px）。
 const LINE_NO_COL_WIDTH: f32 = 54.0;
+/// 等幅フォント 1 セルあたりの概算幅（px）。厳密な文字計測を避けて横スクロール幅を決めるために使用。
 const CODE_CHAR_WIDTH: f32 = 7.4;
+/// 右クリックコンテキストメニューの固定幅（px）。
 const MENU_WIDTH: f32 = 230.0;
 
 impl BlameViewApp {
@@ -47,6 +57,7 @@ impl BlameViewApp {
         }
     }
 
+    /// 上部ツールバー（履歴操作・対象パス・文字コード/改行バッジ）と検索バーを描画します。
     fn view_header(&self) -> Element<'_, Message> {
         let back_btn = button(text(icons::ARROW_LEFT).font(ICON_FONT).size(13))
             .padding([3, 8])
@@ -163,6 +174,7 @@ impl BlameViewApp {
             .into()
     }
 
+    /// 現在の `ViewState` に応じて読み込み中・スキップ・エラー・Blame 一覧を描画します。
     fn view_body(&self) -> Element<'_, Message> {
         let resolved_theme = crate::theme::current_resolved_theme();
         match &self.state {
@@ -215,6 +227,7 @@ impl BlameViewApp {
         }
     }
 
+    /// 固定行高の仮想スクロール領域内に可視範囲の Blame 行のみを構築します。
     fn view_blame_list<'a>(
         &'a self,
         lines: &'a [BlameLine],
@@ -239,6 +252,7 @@ impl BlameViewApp {
             .map(|l| l.commit_hash.as_str());
         let current_match_line = self.find.match_lines.get(self.find.active_cursor).copied();
 
+        // 非 ASCII を幅 2 として数えた概算値からコード列幅を決定し、短いファイルでも最小幅 520px を確保する
         let code_width = (max_chars as f32 * CODE_CHAR_WIDTH + 32.0).max(520.0);
         let total_row_width =
             HEAT_BAR_WIDTH + HASH_COL_WIDTH + LINE_NO_COL_WIDTH + code_width + 24.0;
@@ -295,6 +309,7 @@ impl BlameViewApp {
             .into()
     }
 
+    /// 1 行分の Blame 表示（ヒートバー・短縮ハッシュ・行番号・コード本文）を構築します。
     #[allow(clippy::too_many_arguments)]
     fn view_blame_row<'a>(
         &'a self,
@@ -411,6 +426,7 @@ impl BlameViewApp {
             .into()
     }
 
+    /// 下部フッター（選択中コミット表示・親遡り・差分・Logs・閉じる）を描画します。
     fn view_footer(&self) -> Element<'_, Message> {
         let selected_meta = self.selected_commit();
         let has_committed = selected_meta.is_some_and(|m| !m.is_uncommitted);
@@ -470,6 +486,7 @@ impl BlameViewApp {
         .into()
     }
 
+    /// 右クリック座標付近にコンテキストメニューをオーバーレイ描画します。
     fn view_context_menu(&self, menu: &BlameContextMenuState) -> Element<'_, Message> {
         let (line_text, commit_hash, is_uncommitted, has_previous) = match &self.state {
             ViewState::Ready { lines, commits, .. } => match lines.get(menu.line_idx) {
@@ -542,6 +559,7 @@ impl BlameViewApp {
                 ..Default::default()
             });
 
+        // ウィンドウ外にはみ出さないようメニュー高さを概算して表示座標をクランプする
         let estimated_menu_height = item_count as f32 * 30.0 + 16.0;
         let menu_x = menu
             .pos
@@ -566,6 +584,7 @@ impl BlameViewApp {
     }
 }
 
+/// コミットメタ情報をハッシュ列ツールチップ向けの複数行テキストへ整形します。
 pub(super) fn format_commit_tooltip_text(lang: Lang, meta: &BlameCommitMeta) -> String {
     if meta.is_uncommitted {
         return tr(lang, TextKey::BlameNotCommittedYet).to_string();
@@ -584,6 +603,9 @@ pub(super) fn format_commit_tooltip_text(lang: Lang, meta: &BlameCommitMeta) -> 
     }
 }
 
+/// Unix 秒とタイムゾーンオフセット（秒）から `YYYY/MM/DD HH:MM:SS` 形式の文字列を生成します。
+///
+/// `ts <= 0` の場合は日時不明とみなして `"-"` を返す。
 pub(super) fn format_unix_timestamp(ts: i64, tz_offset_secs: i32) -> String {
     if ts <= 0 {
         return "-".to_string();
@@ -599,6 +621,9 @@ pub(super) fn format_unix_timestamp(ts: i64, tz_offset_secs: i32) -> String {
     format!("{year:04}/{month:02}/{day:02} {hour:02}:{min:02}:{sec:02}")
 }
 
+/// Unix エポック（1970-01-01）からの経過日数をグレゴリオ暦の `(year, month, day)` に変換します。
+///
+/// 外部クレート（chrono 等）に依存せず日付計算を行うため、Howard Hinnant の `civil_from_days` を使用している。
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;

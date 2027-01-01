@@ -1,4 +1,11 @@
 //! 内蔵 Blame 画面モジュール（UI・状態管理・非同期読み込み・履歴遷移）。
+//!
+//! 独立ウィンドウとして起動され、`git blame --porcelain` の結果を仮想スクロールで
+//! 高速に描画する。サブモジュール構成は以下のとおり:
+//! - `data`: `git blame` の同期実行・porcelain パース・ヒートマップ・検索ロジック（非 UI）
+//! - `update`: Elm アーキテクチャの `update` 実装・キーボード購読・外部画面ディスパッチ
+//! - `view`: 3 層固定レイアウト・仮想スクロール一覧・ツールチップ・右クリックメニュー描画
+//! - `tests`: `data` モジュールの単体テスト
 
 pub mod data;
 #[cfg(test)]
@@ -46,35 +53,55 @@ pub struct BlameRequest {
 }
 
 /// 戻る・進むナビゲーション用の履歴エントリ。
+///
+/// 親コミットへ遡る際や履歴移動時に、表示対象とスクロール位置を復元するために保持する。
 #[derive(Debug, Clone)]
 pub(super) struct BlameHistoryEntry {
+    /// 履歴時点のリポジトリ相対パス（リネーム追従で変化しうる）。
     pub(super) rel_path: String,
+    /// 履歴時点のリビジョン（`None` の場合は作業ツリー）。
     pub(super) rev: Option<String>,
+    /// 履歴時点の垂直スクロール位置（px）。
     pub(super) scroll_offset_y: f32,
 }
 
 /// 右クリックコンテキストメニューの表示状態。
 #[derive(Debug, Clone)]
 pub(super) struct BlameContextMenuState {
+    /// 右クリック時のマウス座標（ウィンドウ内座標系）。
     pub(super) pos: Point,
+    /// 右クリックされた行の 0 始まりインデックス。
     pub(super) line_idx: usize,
 }
 
 /// Blame ビューアの表示状態。
 pub(super) enum ViewState {
+    /// バックグラウンドで `git blame` を取得中。
     Loading,
+    /// 読み込み成功・一覧描画可能。
     Ready {
+        /// Blame 対象ファイルの全行データ。
         lines: Vec<BlameLine>,
+        /// コミットハッシュをキーとしたメタ情報マップ。
         commits: HashMap<String, BlameCommitMeta>,
+        /// 検出された文字エンコーディングと改行コード。
         format: FileFormat,
+        /// コミットハッシュごとの経過時間ヒートマップ段階（0..=4）。
         heat_buckets: HashMap<String, u8>,
+        /// 横スクロール幅の概算に使う最大表示文字幅。
         max_chars: usize,
+        /// 描画のたびにフォーマットし直さないためのツールチップ文字列キャッシュ。
         tooltip_cache: HashMap<String, String>,
+        /// 描画のたびに数値→文字列変換しないための行番号表示キャッシュ。
         line_no_cache: Vec<String>,
     },
+    /// ファイルサイズが上限を超えたため表示をスキップした状態。
     SkippedLargeFile,
+    /// バイナリファイルと判定されたため表示をスキップした状態。
     SkippedBinary,
+    /// 1 行の文字数が上限を超えたため表示をスキップした状態。
     SkippedOversizedLine,
+    /// 読み込みやパースに失敗した状態（エラーメッセージを保持）。
     Error(String),
 }
 
@@ -131,31 +158,52 @@ pub enum Message {
 
 /// 内蔵 Blame ビューアアプリケーション（独立ウィンドウ）。
 pub struct BlameViewApp {
+    /// リポジトリのルート作業ディレクトリ。
     pub(super) working_dir: PathBuf,
+    /// 現在表示中のリポジトリ相対パス。
     pub(super) rel_path: String,
+    /// 現在表示中のリビジョン（`None` の場合は作業ツリー）。
     pub(super) rev: Option<String>,
+    /// UI 表示言語。
     pub(super) lang: Lang,
+    /// 現在のビュー状態。
     pub(super) state: ViewState,
+    /// 発行済み読み込みリクエストの連番（古い非同期結果の破棄に使用）。
     pub(super) req_id: u64,
+    /// 戻る履歴スタック。
     pub(super) back_stack: Vec<BlameHistoryEntry>,
+    /// 進む履歴スタック。
     pub(super) forward_stack: Vec<BlameHistoryEntry>,
+    /// 現在選択中の行インデックス（0 始まり）。
     pub(super) selected_line: Option<usize>,
+    /// 軽量検索のクエリおよび一致行状態。
     pub(super) find: BlameFindState,
+    /// 検索入力欄がフォーカス中とみなされているか。
     pub(super) find_focused: bool,
+    /// 表示中の右クリックコンテキストメニュー（非表示時は `None`）。
     pub(super) context_menu: Option<BlameContextMenuState>,
+    /// 最新のマウスカーソル位置（右クリックメニューの表示位置決定に使用）。
     pub(super) cursor_pos: Point,
+    /// 現在の垂直スクロールオフセット（px）。
     pub(super) scroll_offset_y: f32,
+    /// 現在のスクロールビューポート高さ（px）。
     pub(super) viewport_height: f32,
+    /// 現在のウィンドウ幅（メニューのはみ出し防止クランプに使用）。
     pub(super) window_width: f32,
+    /// 現在のウィンドウ高さ（メニューのはみ出し防止クランプに使用）。
     pub(super) window_height: f32,
+    /// 読み込み完了後に一度だけ復元する予定の垂直スクロール位置（px）。
     pub(super) pending_restore_scroll_y: Option<f32>,
+    /// 仮想スクロール領域のウィジェット ID。
     pub(super) scroll_id: Id,
+    /// 検索入力欄のウィジェット ID。
     pub(super) find_input_id: Id,
 }
 
 impl BlameViewApp {
     /// リクエストを受け取り、バックグラウンドで Blame 取得を開始します。
     pub fn new(req: BlameRequest) -> (Self, Task<Message>) {
+        // 初期状態を構築（viewport_height は初回スクロールイベント前の仮値）
         let mut app = Self {
             working_dir: req.working_dir,
             rel_path: req.rel_path,
@@ -183,7 +231,11 @@ impl BlameViewApp {
     }
 
     /// 現在の `rel_path` / `rev` を対象に非同期 Blame 読み込みを開始します。
+    ///
+    /// 連番の `req_id` をインクリメントして返し、後続の再読み込み中に届いた
+    /// 古いレスポンスは `update` 側で破棄できるようにしている。
     pub(super) fn start_load(&mut self) -> Task<Message> {
+        // wrapping_add により長期稼働時のオーバーフローを避ける
         self.req_id = self.req_id.wrapping_add(1);
         let current_req_id = self.req_id;
         let working_dir = self.working_dir.clone();
@@ -193,6 +245,8 @@ impl BlameViewApp {
         self.context_menu = None;
         self.selected_line = None;
 
+        // 同期の git blame 実行で UI スレッドをブロックしないよう別スレッドで実行し、
+        // oneshot チャネル経由で結果を iced の Task へ受け渡す。
         let (tx, rx) = oneshot::channel();
         thread::spawn(move || {
             let result = load_blame_sync(&working_dir, &rel_path, rev.as_deref());
