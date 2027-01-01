@@ -17,10 +17,10 @@ OS にインストールされた `git.exe` を直接駆動する、軽量な Wi
 - **軽量 2 層構成**:
   - プロセス分離: エクスプローラー統合用 COM DLL（`crustgit_shell.dll`）と UI・Git 実行用 EXE（`crustgit.exe`）に分離
   - 省リソース設計: アイコンオーバーレイおよび常駐ポーリングを非実装
-- **内蔵 Diff / Merge ビューア**:
+- **内蔵 Diff / Merge / Blame ビューア**:
   - ゼロコンフィグ利用: 外部ツール不要で導入直後から利用可能
   - 文字コード対応: UTF-8 / UTF-16 / Shift-JIS の自動判定と改行コード保持に対応
-  - 外部ツール連携: Settings から **VS Code** / **WinMerge** へ切替可能
+  - 外部ツール連携: Settings から Diff/Merge は **VS Code** / **WinMerge**、Blame は **`git gui blame`** へ切替可能
 - **多言語・GUI 認証**:
   - 表示言語: EXE 側は日本語 / 英語に対応（OS の表示言語から自動判定し、Settings から切替可能）
   - 右クリックメニュー言語: 英語固定
@@ -93,6 +93,7 @@ OS にインストールされた `git.exe` を直接駆動する、軽量な Wi
   - Unified 1 ペイン Diff
   - インライン 3 マージ（`zdiff3` 対応）
   - Submodule Diff 専用画面
+  - 内蔵 Blame ビューア（経過時間ヒートマップ、親コミット遡及・リネーム追従、履歴ナビゲーション、テキスト検索・`:line` ジャンプ、Diff / Logs 連携）
 
 ## スクリーンショット
 
@@ -116,7 +117,7 @@ OS にインストールされた `git.exe` を直接駆動する、軽量な Wi
     </td>
     <td width="50%" align="center" valign="top">
       <img src="docs/images/setting01.png" alt="Settings 画面" /><br />
-      <sub><b>Settings 画面</b><br />言語・テーマ設定、外部 Diff/Merge ツール自動検出、一時ファイル削除</sub>
+      <sub><b>Settings 画面</b><br />言語・テーマ設定、外部 Diff/Merge/Blame ツール設定、一時ファイル削除</sub>
     </td>
   </tr>
 </table>
@@ -219,7 +220,7 @@ CrustGit/
 ## 設定ファイルとログ
 
 - **設定**: `%APPDATA%\CrustGit\settings.json`
-  - 保存内容: 言語・テーマ・Diff/Merge ツール設定を保存
+  - 保存内容: 言語・テーマ・Diff/Merge/Blame ツール設定を保存
 - **ログ**: `crustgit.log`（`crustgit.exe` と同階層）
   - フォールバック先: 書き込み権限がない場合は自動的に `%TEMP%\crustgit\crustgit.log` へ切替
   - ローテーション: 4MB 超過時に自動ローテーション

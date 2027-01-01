@@ -17,10 +17,10 @@ A lightweight Windows shell extension GUI wrapper that drives your installed `gi
 - **Lightweight two-layer architecture**:
   - Process separation: Separates the Explorer integration COM DLL (`crustgit_shell.dll`) from the UI and Git execution binary (`crustgit.exe`)
   - Resource efficiency: Uses no icon overlays and no background polling
-- **Built-in Diff / Merge viewer**:
+- **Built-in Diff / Merge / Blame viewer**:
   - Zero-config setup: Works out of the box with no external tools required
   - Encoding support: Supports automatic UTF-8 / UTF-16 / Shift-JIS detection and line-ending preservation
-  - External tool option: Allows switching to **VS Code** or **WinMerge** in Settings
+  - External tool option: Allows switching Diff/Merge to **VS Code** or **WinMerge**, and Blame to **`git gui blame`**, in Settings
 - **Localization & GUI authentication**:
   - Multi-language UI: Supports English and Japanese (auto-detected from OS display language and switchable in Settings)
   - Context menu language: Fixed to English
@@ -93,6 +93,7 @@ A lightweight Windows shell extension GUI wrapper that drives your installed `gi
   - Unified 1-pane Diff
   - Inline 3-way Merge with `zdiff3` support
   - Dedicated Submodule Diff view
+  - Built-in Blame viewer with age heatmap, parent commit / rename traversal, history navigation, text search & `:line` jump, and Diff / Logs integration
 
 ## Screenshots
 
@@ -116,7 +117,7 @@ A lightweight Windows shell extension GUI wrapper that drives your installed `gi
     </td>
     <td width="50%" align="center" valign="top">
       <img src="docs/images/setting01.png" alt="Settings view" /><br />
-      <sub><b>Settings View</b><br />Configures language, theme, external Diff/Merge tools, and temp file cleanup</sub>
+      <sub><b>Settings View</b><br />Configures language, theme, external Diff/Merge/Blame tools, and temp file cleanup</sub>
     </td>
   </tr>
 </table>
@@ -219,7 +220,7 @@ CrustGit/
 ## Configuration & Logs
 
 - **Settings**: `%APPDATA%\CrustGit\settings.json`
-  - Stored preferences: Language, theme, and Diff/Merge tool settings
+  - Stored preferences: Language, theme, and Diff/Merge/Blame tool settings
 - **Logs**: `crustgit.log` next to `crustgit.exe`
   - Fallback path: Automatically switches to `%TEMP%\crustgit\crustgit.log` when the executable directory is not writable
   - Rotation threshold: Automatically rotates at 4 MB
