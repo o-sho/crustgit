@@ -138,7 +138,7 @@ DLL 自体は自己登録関数を持たず、`register.bat` と `unregister.bat
 
 `clap` による引数解析後、`iced` による Elm アーキテクチャ（`State` / `Message` / `update` / `view`）GUI ループを起動します。
 
-#### 2.2.1. レンダラー・フォント・IME・入力検証・多言語・永続化
+#### 2.2.1. レンダラー・フォント・IME・入力検証・多言語・永続化・設定モデル
 
 - **レンダリングバックエンド制御**:
   - 目的: ハードウェアアクセラレーション非対応 VM での CPU 負荷増大と DXGI/GPU エラーを防止
@@ -207,6 +207,13 @@ DLL 自体は自己登録関数を持たず、`register.bat` と `unregister.bat
     - Diff / Merge ツール
     - コミットメッセージ履歴（最大 20 件）
   - ウィンドウ起動位置: 毎回デフォルトサイズかつ画面中央（`iced::window::Position::Centered`）で起動
+- **Blame ツール設定 (`BlameToolKind`)**:
+  - 定義場所: `settings.rs`
+  - 選択肢:
+    - `BuiltIn`: 内蔵 Blame 画面を起動（`#[default]` および `#[serde(other)]` 指定）
+    - `GitGui`: 既存の `git::query::launch_git_gui_blame` を起動
+  - 保持フィールド: `AppSettings.blame_tool`
+    - 既存 `settings.json` との互換性: フィールド未定義時は `#[serde(default)]` により `BuiltIn` へフォールバック
 
 #### 2.2.2. コアデータ構造・共通選択モデル・共通 UI コンポーネント
 
@@ -272,7 +279,7 @@ enum ViewState<T> {
     3. BOM なし UTF-16LE 判定
     4. バイナリ判定
     5. Shift-JIS フォールバック
-  - Blame 連携: `git gui blame` 起動時は `-c gui.encoding=<utf-8|cp932|utf-16le|utf-16be>` を付与
+  - Blame 連携: `GitGui` 選択時の `git gui blame` 起動では `-c gui.encoding=<utf-8|cp932|utf-16le|utf-16be>` を付与
 - **引数インジェクション対策**:
   - セパレータ付与: 位置引数を渡すサブコマンドではオプションと位置引数の間に必ず `--` を付与
   - 例外コマンド: `git reset` / `git rev-parse` / コミット指定時の `git gui blame` では `--` を前置せず、`validate_revision_arg` 等で先頭 `-`・制御文字・空白を拒否
@@ -407,7 +414,7 @@ enum ViewState<T> {
 | **`Create new branch...`** | 単一選択・特殊状態外 | 切替 ON 時は `git switch -c`、OFF 時は `git branch` を実行 |
 | **`Export`** | 削除・Submodule 以外 | `git cat-file --batch` で相対構造を維持してストリーミング書き出し後、ファイラで開く |
 | **`Restore to this commit`** | 削除・Submodule・特殊状態以外 | チャンク分割した `git checkout <hash> -- <file>` を実行 |
-| **`Blame`** | 削除・Submodule 以外の単一選択 | `git cat-file -p` で文字コード判定後、`git gui blame <hash> <file>` を起動 |
+| **`Blame`** | 削除・Submodule 以外の単一選択 | `AppSettings.blame_tool` に応じて内蔵 Blame 画面または `git gui blame` を起動 |
 
 ---
 
@@ -540,6 +547,72 @@ pub struct FileFormat {
     2. `user.email`
     3. その他のキー（キー名昇順・大文字小文字非区別）
 - **セキュリティと補助操作**: URL 認証情報は `logger::mask_url_credentials` でマスクし、右クリックからコピーおよび `Open Config File in Explorer` を提供
+
+### 3.9. 内蔵 Blame 画面 (`views/blame/`)
+
+`git blame --porcelain` の生出力を非同期で解析し、既存の仮想スクロールおよび文字コード判定基盤を再利用して描画するモジュールです。
+
+- **モジュール構成**:
+  - `views/blame/mod.rs`: 画面状態、起動エントリポイント、履歴スタック管理
+  - `views/blame/data.rs`: `git blame --porcelain` 実行、パース、エンコードデコード、年代ヒートマップ算出
+  - `views/blame/update.rs`: 非同期読み込み、履歴遷移、検索・行ジャンプ、右クリックアクション制御
+  - `views/blame/view.rs`: 仮想スクロール一覧、ツールバー、検索バー、フッター、コンテキストメニュー描画
+  - `views/blame/tests.rs`: ポーセリンパーサ、エンコード、検索、リネーム追従の単体テスト
+- **起動引数**:
+  - 作業ツリー基準: `crustgit.exe blame <WorkingDirectory> <AnchorPath>`
+  - 指定コミット基準: `crustgit.exe blame <WorkingDirectory> <AnchorPath> --target <Rev>`
+- **ツール選択による起動分岐**:
+  - 判定箇所:
+    - `main.rs`（`Action::Blame`）: `AppSettings::load().blame_tool` を参照
+    - `views/logs/update.rs`（`Message::BlameSelectedFile`）: `AppSettings::load().blame_tool` を参照
+  - `BlameToolKind::BuiltIn` 選択時:
+    - `main.rs`: `views::blame::run` を直接起動
+    - `Logs` 画面: `process::spawn_self_detached` で `crustgit.exe blame <WorkingDirectory> <FilePath> --target <FullHash>` を起動
+  - `BlameToolKind::GitGui` 選択時:
+    - 既存の `GitRepo::launch_blame` を呼び出し
+- **データ取得およびパース手順**:
+  1. 入力検証: `temp_files::validate_safe_rel_path` で相対パスを検証
+     - リビジョン指定ありの場合: `git::validate::validate_revision_arg` で対象リビジョンを検証
+  2. 事前サイズ・エンコード判定: 対象バイト列を取得し `encoding::detect_and_decode` で `FileFormat` を確定
+     - 取得元: リビジョン未指定はディスク実ファイル、指定時は `git cat-file -p <rev>:<path>`
+     - 上限超過またはバイナリ判定時: `git blame` を実行せずスキップ状態へ遷移
+  3. Blame 実行: `git blame --porcelain` をバックグラウンドスレッドで実行
+     - 作業ツリー基準: `git blame --porcelain -- <rel_path>`
+     - 指定コミット基準: `git blame --porcelain <rev> -- <rel_path>`
+  4. ポーセリン解析: ヘッダ行と `\t` 始まりの本文行を走査して行データとコミットメタ情報のマップを構築
+     - 本文行のデコード: 手順 2 で確定した `FileFormat.encoding` を用いて生バイト列をデコード
+     - タブ・制御文字の無害化: `diff_view` と同様にタブを展開し制御文字を可視化
+     - リネーム追従情報: `previous <parent_hash> <prev_path>` ヘッダを保持
+  5. 年代ヒートマップ算出: 全コミットの `author-time` 最小値・最大値から 5 段階の年代バケットを算出
+- **主要データ構造**:
+
+| 構造体 | 役割 |
+|---|---|
+| `BlameCommitMeta` | ハッシュ、作成者、`author-time`、要約、`previous` 親ハッシュと旧パスを保持 |
+| `BlameLine` | 最終行番号、元行番号、所属ハッシュ、デコード済み本文テキストを保持 |
+| `BlameHistoryEntry` | 履歴スタック 1 件分のリビジョン、対象パス、スクロール位置を保持 |
+| `BlameFindState` | 検索クエリ、一致行インデックス一覧、現在カーソル位置を保持 |
+
+- **履歴スタックと親コミット遷移**:
+  - 遷移先解決: 選択行の `BlameCommitMeta.previous` を参照して親ハッシュと変更前パスを取得
+  - 履歴管理: 遷移前のリビジョン・相対パス・スクロール位置を `back_stack` へ積み、`forward_stack` をクリア
+  - リクエスト競合防止: `req_id: u64` を単調増加させ、古い非同期結果を破棄
+- **軽量検索とジャンプ実装**:
+  - 検索実行: `find_query` 変更時に全 `BlameLine` と紐づく `BlameCommitMeta` を走査して `match_lines: Vec<usize>` を再構築
+    - 検索対象: 本文テキスト / 短縮ハッシュ / 作成者名（画面上は非表示のメタ情報を含む）
+  - 行番号ジャンプ: `:` で始まる正の整数入力を検知し、1 始まりの行番号を 0 始まりインデックスへ変換してスクロール
+  - スクロール制御: `components::virtual_scroll::compute_fixed_virtual_window` の固定行高計算と `scrollable::scroll_to` で対象行を画面中央付近へ移動
+- **ハッシュ列ツールチップ描画**:
+  - 既存踏襲: 既存の `branch_tag` 画面におけるコミット情報ツールチップ表示ロジックおよび共通コンポーネント（`components/tooltip.rs` 等）を踏襲
+  - ホバー判定: 同一コミットの省略行でも行ごとのハッシュ参照を保持しているため、ハッシュ列セル全体でホバー判定を実施
+  - 未コミット行: ハッシュ `0000000` の行は `Not Committed Yet` を表示
+- **外部画面ディスパッチ**:
+  - `View Commit Diff`: `process::spawn_self_detached` で `--internal-diff` を起動
+    - 比較対象: `<previous_hash>` 対 `<hash>`
+    - `previous` 欠如時: 左側へ `EMPTY_TREE_HASH` を指定
+  - `Open Commit in Logs`: `process::spawn_self_detached` で `logs <WorkingDirectory> --target <hash>` を起動
+- **既存モジュールの維持**:
+  - `git::query::launch_git_gui_blame` および `git::query::build_git_gui_blame_args` は `BlameToolKind::GitGui` 用として存置
 
 ---
 
