@@ -37,6 +37,14 @@ fi
 
 VERSION="${TAG#v}"
 
+# Prevent running outside main branch
+BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+if [[ "$BRANCH" != "main" ]]; then
+    echo "Error: release.sh must be run on 'main' branch (current: '${BRANCH}')." >&2
+    echo "Merge your changes into 'main' first (e.g. git checkout main && git merge --ff-only develop)." >&2
+    exit 1
+fi
+
 # 2. Ensure tag does not already exist
 if git rev-parse "$TAG" >/dev/null 2>&1; then
     echo "Error: Tag '$TAG' already exists." >&2

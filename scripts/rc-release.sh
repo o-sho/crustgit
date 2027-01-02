@@ -53,7 +53,7 @@ if [[ "$CURRENT_VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-dev$ ]]; then
     AUTO_RC=1
 elif [[ "$CURRENT_VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-rc\.([0-9]+)$ ]]; then
     BASE_VERSION="${BASH_REMATCH[1]}"
-    AUTO_RC=$(( BASH_REMATCH[2] + 1 ))
+    AUTO_RC=$(( 10#${BASH_REMATCH[2]} + 1 ))
 else
     echo "Error: Current Cargo.toml version '${CURRENT_VERSION}' is not in 'X.Y.Z-dev' or 'X.Y.Z-rc.M' format." >&2
     echo "Run './scripts/bump-version.sh <X.Y.Z-dev>' first to start a development cycle." >&2
