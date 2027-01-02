@@ -217,11 +217,12 @@ Windows 実機上でビルドおよびテストを行う場合の手順です。
 | 4 | パッケージ組み立て | 配布ファイルを配置し、`THIRD_PARTY_LICENSES.txt` を生成 |
 | 5 | 圧縮・チェックサム生成 | Zip 圧縮および `SHA256SUMS.txt` を生成し、内容をログ出力 |
 | 6 | Artifact 保存 | 成果物を `CrustGit-package` としてアップロード |
-| 7 | GitHub Release 作成 | ドラフト Release を作成し、Zip と `SHA256SUMS.txt` を添付 |
+| 7 | Attest build provenance | 配布 Zip に対する GitHub Artifact Attestations（ビルド来歴証明）を生成 |
+| 8 | GitHub Release 作成 | ドラフト Release を作成し、Zip と `SHA256SUMS.txt` を添付 |
 
 **例外条件:**
 
-* 手動実行 `workflow_dispatch` の場合、GitHub Release は作成されません。Artifact のみアップロードされます。
+* 手動実行 `workflow_dispatch` の場合、`Attest build provenance` および GitHub Release 作成はスキップされます。Artifact のみアップロードされます。
 * RC タグの場合、Release には `--prerelease` フラグが付与されます。
 
 #### 配布 Zip パッケージのディレクトリ構成
@@ -247,6 +248,7 @@ CrustGit/
 1. GitHub Release または Artifact から Zip と `SHA256SUMS.txt` を取得します。
 2. Windows 実機へ展開し、以下の項目を確認します。
    * `SHA256SUMS.txt` と Zip ファイルのハッシュ値が一致すること
+   * `gh attestation verify CrustGit-v<version>-win-x64.zip -R o-sho/crustgit` でビルド来歴検証が通ること
    * `crustgit.exe` が正常に起動すること
    * About 画面のバージョン表記が更新されていること
    * `register.bat` でコンテキストメニューとアイコンが正しく登録されること

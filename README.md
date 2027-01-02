@@ -234,6 +234,13 @@ CrustGit/
 
 ## Security Considerations
 
+- **Verifying release archives**:
+  - Checksum verification: Compare the downloaded Zip archive's SHA-256 hash against `SHA256SUMS.txt` attached to the release
+  - Build provenance verification: Verify GitHub Artifact Attestations using GitHub CLI:
+    ```bash
+    gh attestation verify CrustGit-v<version>-win-x64.zip -R o-sho/crustgit
+    ```
+  - Note: GitHub Artifact Attestations proves that the archive was built on GitHub Actions without tampering. It is separate from Windows Authenticode code signing and does not suppress SmartScreen warnings.
 - **Install directory permissions (Binary Planting mitigation)**:
   - Mechanism: `register.bat` registers the path to `crustgit_shell.dll` system-wide in the registry (`HKCR\CLSID\...` and `HKLM\...\Shell Extensions\Approved`)
   - Risk: Placing files in a directory writable by standard users allows binary replacement and arbitrary code execution in elevated processes

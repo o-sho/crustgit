@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -158,6 +160,12 @@ jobs:
           path: |
             dist/${{ steps.meta.outputs.zip_name }}
             dist/SHA256SUMS.txt
+
+      - name: Attest build provenance
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/${{ steps.meta.outputs.zip_name }}
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')

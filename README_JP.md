@@ -234,6 +234,13 @@ CrustGit/
 
 ## セキュリティ上の注意
 
+- **配布 Zip の検証**:
+  - チェックサム検証: リリースに添付された `SHA256SUMS.txt` とダウンロードした Zip の SHA-256 ハッシュ値を照合
+  - ビルド来歴検証: GitHub CLI で GitHub Artifact Attestations を検証:
+    ```bash
+    gh attestation verify CrustGit-v<version>-win-x64.zip -R o-sho/crustgit
+    ```
+  - ※ 注意：GitHub Artifact Attestations は GitHub Actions 上で改ざんなくビルドされたことを証明します。Windows の Authenticode コード署名とは別物のため、SmartScreen の警告は抑制されません。
 - **配置ディレクトリの権限境界（Binary Planting 対策）**:
   - 仕組み: `register.bat` はシステム全体のレジストリ（`HKCR\CLSID\...` および `HKLM\...\Shell Extensions\Approved`）へ `crustgit_shell.dll` のパスを登録
   - リスク: 一般ユーザーが書き込み可能なフォルダに配置すると、バイナリ差し替えにより管理者権限プロセスへ任意コードを読み込ませられる危険性あり
