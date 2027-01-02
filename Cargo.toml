@@ -10,3 +10,6 @@ members = [
 version = "1.4.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+
+[workspace.metadata.crustgit]
+file_version_build = 0

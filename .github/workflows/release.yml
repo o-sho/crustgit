@@ -43,19 +43,25 @@ jobs:
           }
           $version = $Matches[1]
 
-          # タグプッシュ時はタグ形式 (vX.X.X) と Cargo.toml の一致を検証
+          $isPrerelease = "false"
+
+          # タグプッシュ時はタグ形式 (vX.X.X または vX.X.X-rc.N) と Cargo.toml の一致を検証
           if ($env:GITHUB_REF -like "refs/tags/*") {
-            if ($env:GITHUB_REF_NAME -notmatch '^v\d+\.\d+\.\d+$') {
-              throw "タグ ($($env:GITHUB_REF_NAME)) の形式が不正です。vX.X.X 形式で指定してください。"
+            if ($env:GITHUB_REF_NAME -notmatch '^v\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$') {
+              throw "タグ ($($env:GITHUB_REF_NAME)) の形式が不正です。vX.X.X または vX.X.X-rc.N 形式で指定してください。"
             }
             $expectedTag = "v$version"
             if ($env:GITHUB_REF_NAME -ne $expectedTag) {
               throw "タグ ($($env:GITHUB_REF_NAME)) と Cargo.toml ($expectedTag) が一致しません。"
             }
+            if ($env:GITHUB_REF_NAME -match '-rc\.') {
+              $isPrerelease = "true"
+            }
           }
 
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "zip_name=CrustGit-v$version-win-x64.zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "is_prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Run tests
         run: cargo test --workspace --target x86_64-pc-windows-msvc --locked
@@ -169,6 +175,8 @@ jobs:
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @assets --clobber
+          } elseif ("${{ steps.meta.outputs.is_prerelease }}" -eq "true") {
+            gh release create $tag --draft --prerelease --generate-notes @assets
           } else {
             gh release create $tag --draft --generate-notes @assets
           }

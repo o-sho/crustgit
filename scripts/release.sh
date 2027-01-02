@@ -26,6 +26,10 @@ if [[ $# -eq 2 ]]; then
 fi
 
 # 1. Validate tag format (vX.X.X)
+if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\. ]]; then
+    echo "Error: RC tags are not supported by release.sh (got: '$TAG'). Use './scripts/rc-release.sh' instead." >&2
+    exit 1
+fi
 if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "Error: Tag must match format 'vX.X.X' (got: '$TAG')" >&2
     exit 1
@@ -46,13 +50,27 @@ if [[ -n "$(git status --porcelain)" ]]; then
     exit 1
 fi
 
-# 4. Update workspace version in root Cargo.toml
-echo "Updating workspace version to ${VERSION} in Cargo.toml..."
-sed -i -E "s/^version = \"[^\"]+\"/version = \"${VERSION}\"/" Cargo.toml
+# 4. Update workspace version (and file_version_build if base version changed) in root Cargo.toml
+CURRENT_VERSION="$(sed -n '/^\[workspace\.package\]/,/^\[/p' Cargo.toml | sed -nE 's/^version = "([^"]+)"$/\1/p' | head -n 1)"
+CURRENT_BASE="${CURRENT_VERSION%%-*}"
 
-if ! grep -q "^version = \"${VERSION}\"$" Cargo.toml; then
-    echo "Error: Failed to update version in Cargo.toml" >&2
+echo "Updating workspace version to ${VERSION} in Cargo.toml..."
+sed -i -E '/^\[workspace\.package\]/,/^\[/{s/^version = "[^"]+"/version = "'"${VERSION}"'"/}' Cargo.toml
+
+if ! sed -n '/^\[workspace\.package\]/,/^\[/p' Cargo.toml | grep -q "^version = \"${VERSION}\"$"; then
+    echo "Error: Failed to update version in [workspace.package] of Cargo.toml" >&2
     exit 1
+fi
+
+if [[ "$CURRENT_BASE" == "$VERSION" ]]; then
+    echo "Base version matches (${CURRENT_BASE}); keeping file_version_build unchanged."
+else
+    echo "Base version changed (${CURRENT_BASE} -> ${VERSION}); resetting file_version_build to 0."
+    sed -i -E '/^\[workspace\.metadata\.crustgit\]/,/^\[/{s/^file_version_build = [0-9]+/file_version_build = 0/}' Cargo.toml
+    if ! sed -n '/^\[workspace\.metadata\.crustgit\]/,/^\[/p' Cargo.toml | grep -q "^file_version_build = 0$"; then
+        echo "Error: Failed to reset file_version_build in [workspace.metadata.crustgit] of Cargo.toml" >&2
+        exit 1
+    fi
 fi
 
 # 5. Sync Cargo.lock and verify workspace compiles
